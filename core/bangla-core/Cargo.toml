@@ -1,0 +1,16 @@
+[package]
+name = "bangla-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Pure-Rust offline Bengali phonetic transliteration, fixed layouts, and bounded FST dictionary engine"
+
+[dependencies]
+bitflags.workspace = true
+fst.workspace = true
+memmap2.workspace = true
+thiserror.workspace = true
+unicode-normalization.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

@@ -1,0 +1,11 @@
+[package]
+name = "bangla-dict-builder"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Offline FST dictionary compiler for bangla-core"
+
+[dependencies]
+fst.workspace = true
+thiserror.workspace = true
+unicode-normalization.workspace = true

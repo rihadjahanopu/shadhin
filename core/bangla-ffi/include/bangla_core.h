@@ -1,0 +1,88 @@
+#ifndef BANGLA_CORE_H
+#define BANGLA_CORE_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct BanglaEngine BanglaEngine;
+
+enum BanglaStatus {
+    BANGLA_OK = 0,
+    BANGLA_ERR_NULL = -1,
+    BANGLA_ERR_INVALID_ARG = -2,
+    BANGLA_ERR_IO = -3,
+    BANGLA_ERR_PANIC = -99
+};
+
+enum BanglaLayout {
+    BANGLA_LAYOUT_PHONETIC = 0,
+    BANGLA_LAYOUT_PROBHAT = 1,
+    BANGLA_LAYOUT_JATIYA = 2
+};
+
+enum BanglaKeyCode {
+    BANGLA_KEY_CHAR = 0,
+    BANGLA_KEY_BACKSPACE = 1,
+    BANGLA_KEY_ENTER = 2,
+    BANGLA_KEY_SPACE = 3,
+    BANGLA_KEY_ESCAPE = 4,
+    BANGLA_KEY_TAB = 5,
+    BANGLA_KEY_UP = 6,
+    BANGLA_KEY_DOWN = 7,
+    BANGLA_KEY_LEFT = 8,
+    BANGLA_KEY_RIGHT = 9,
+    BANGLA_KEY_PAGE_UP = 10,
+    BANGLA_KEY_PAGE_DOWN = 11,
+    BANGLA_KEY_UNKNOWN = 255
+};
+
+enum BanglaModifiers {
+    BANGLA_MOD_SHIFT = 1u << 0,
+    BANGLA_MOD_CTRL  = 1u << 1,
+    BANGLA_MOD_ALT   = 1u << 2,
+    BANGLA_MOD_SUPER = 1u << 3
+};
+
+typedef struct BanglaKeyEvent {
+    uint32_t keyval;
+    uint8_t ascii;
+    uint32_t modifiers;
+    uint8_t is_press;
+} BanglaKeyEvent;
+
+typedef struct BanglaOutput {
+    int32_t status;
+    uint8_t consume;
+    const uint8_t *preedit_utf8;
+    size_t preedit_len;
+    const uint8_t *commit_utf8;
+    size_t commit_len;
+    size_t candidate_count;
+    size_t selected_candidate;
+    size_t cursor_chars;
+} BanglaOutput;
+
+BanglaEngine *bangla_engine_new(void);
+BanglaEngine *bangla_engine_new_with_dict_path(const char *dict_path_utf8);
+void bangla_engine_free(BanglaEngine *engine);
+
+int32_t bangla_engine_set_layout(BanglaEngine *engine, uint8_t layout);
+BanglaOutput bangla_engine_process_key(BanglaEngine *engine, BanglaKeyEvent event);
+BanglaOutput bangla_engine_reset(BanglaEngine *engine);
+BanglaOutput bangla_engine_commit_preedit(BanglaEngine *engine);
+BanglaOutput bangla_engine_select_candidate(BanglaEngine *engine, size_t index);
+const uint8_t *bangla_engine_get_candidate(
+    const BanglaEngine *engine,
+    size_t index,
+    size_t *out_len
+);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* BANGLA_CORE_H */

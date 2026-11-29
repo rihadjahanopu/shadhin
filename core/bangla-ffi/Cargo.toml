@@ -1,0 +1,15 @@
+[package]
+name = "bangla-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "C-ABI staticlib and cdylib facade over bangla-core with panic guards"
+
+[lib]
+name = "bangla_ffi"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[dependencies]
+bangla-core = { path = "../bangla-core" }
+bitflags.workspace = true
+libc.workspace = true

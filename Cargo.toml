@@ -1,0 +1,22 @@
+[workspace]
+resolver = "2"
+members = [
+    "core/bangla-core",
+    "core/bangla-dict-builder",
+    "core/bangla-ffi",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+authors = ["Bangla IME Contributors"]
+
+[workspace.dependencies]
+bitflags = "2.6"
+fst = { version = "0.4", features = ["levenshtein"] }
+libc = "0.2"
+memmap2 = "0.9"
+thiserror = "2.0"
+unicode-normalization = "0.1"
+proptest = "1.5"
