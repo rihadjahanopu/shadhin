@@ -1,0 +1,8 @@
+[Addon]
+Name=Bangla IME
+Category=InputMethod
+Version=@PROJECT_VERSION@
+Library=bangla
+Type=SharedLibrary
+Configurable=False
+OnDemand=True

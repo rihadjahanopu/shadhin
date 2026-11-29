@@ -1,0 +1,17 @@
+[package]
+name = "bangla-ibus"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Bengali IME IBus D-Bus engine adapter for GNOME Wayland, X11, and XWayland"
+
+[[bin]]
+name = "bangla-ibus"
+path = "src/main.rs"
+
+[dependencies]
+bangla-core = { path = "../../core/bangla-core" }
+zbus = "5"
+futures-lite = "2"
+thiserror.workspace = true

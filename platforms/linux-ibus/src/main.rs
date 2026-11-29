@@ -1,0 +1,77 @@
+//! Bangla IME IBus D-Bus engine daemon (`bangla-ibus`).
+//!
+//! Serves GNOME Wayland, Linux X11, and XWayland (`XMODIFIERS=@im=ibus`) via
+//! `org.freedesktop.IBus.Factory` and `org.freedesktop.IBus.Engine`.
+
+pub mod engine;
+pub mod keymap;
+
+use std::env;
+use std::error::Error;
+use std::future::pending;
+
+use engine::{parse_ibus_bus_file, BanglaIbusEngine, BanglaIbusFactory};
+use zbus::connection::Builder;
+
+fn resolve_ibus_address() -> Option<String> {
+    if let Ok(addr) = env::var("IBUS_ADDRESS") {
+        if !addr.is_empty() {
+            return Some(addr);
+        }
+    }
+    if let Ok(display) = env::var("DISPLAY") {
+        let config_dir = env::var("XDG_CONFIG_HOME")
+            .ok()
+            .filter(|s| !s.is_empty())
+            .or_else(|| env::var("HOME").ok().map(|h| format!("{h}/.config")));
+        if let (Some(cfg), Ok(machine_id)) = (config_dir, std::fs::read_to_string("/etc/machine-id")) {
+            let machine = machine_id.trim();
+            let disp_sanitized = display
+                .split('.')
+                .next()
+                .unwrap_or(&display)
+                .replace(':', "-");
+            let bus_dir = format!("{cfg}/ibus/bus");
+            if let Ok(entries) = std::fs::read_dir(&bus_dir) {
+                for entry in entries.flatten() {
+                    let name = entry.file_name();
+                    let name = name.to_string_lossy();
+                    if name.starts_with(machine) && name.contains(&disp_sanitized) {
+                        if let Ok(raw) = std::fs::read_to_string(entry.path()) {
+                            if let Some(addr) = parse_ibus_bus_file(&raw) {
+                                return Some(addr);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+async fn run() -> Result<(), Box<dyn Error>> {
+    let conn = if let Some(addr) = resolve_ibus_address() {
+        Builder::address(addr.as_str())?
+            .name("org.freedesktop.IBus.Bangla")?
+            .serve_at("/org/freedesktop/IBus/Factory", BanglaIbusFactory::new())?
+            .serve_at("/org/freedesktop/IBus/Engine/1", BanglaIbusEngine::new())?
+            .build()
+            .await?
+    } else {
+        Builder::session()?
+            .name("org.freedesktop.IBus.Bangla")?
+            .serve_at("/org/freedesktop/IBus/Factory", BanglaIbusFactory::new())?
+            .serve_at("/org/freedesktop/IBus/Engine/1", BanglaIbusEngine::new())?
+            .build()
+            .await?
+    };
+
+    let _keep_alive = conn;
+    pending::<()>().await;
+    Ok(())
+}
+
+fn main() -> Result<(), Box<dyn Error>> {
+    zbus::block_on(run())
+}

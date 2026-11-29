@@ -1,0 +1,53 @@
+/* SPDX-License-Identifier: LGPL-2.1-or-later */
+/* Isolated Fcitx5 C++20 InputMethodEngineV2 plugin linking MIT/Apache-2.0 libbangla_ffi.a. */
+
+#pragma once
+
+#include <fcitx/addonfactory.h>
+#include <fcitx/addoninstance.h>
+#include <fcitx/inputcontext.h>
+#include <fcitx/inputcontextproperty.h>
+#include <fcitx/inputmethodengine.h>
+#include <fcitx/instance.h>
+
+extern "C" {
+#include "bangla_core.h"
+}
+
+namespace bangla_fcitx5 {
+
+class BanglaSession final : public fcitx::InputContextProperty {
+public:
+    explicit BanglaSession(uint8_t layout);
+    ~BanglaSession() override;
+
+    BanglaSession(const BanglaSession&) = delete;
+    BanglaSession& operator=(const BanglaSession&) = delete;
+
+    BanglaEngine* handle() const noexcept { return engine_; }
+
+private:
+    BanglaEngine* engine_ = nullptr;
+};
+
+class BanglaEnginePlugin final : public fcitx::InputMethodEngineV2 {
+public:
+    explicit BanglaEnginePlugin(fcitx::Instance* instance);
+
+    void keyEvent(const fcitx::InputMethodEntry& entry, fcitx::KeyEvent& event) override;
+    void reset(const fcitx::InputMethodEntry& entry, fcitx::InputContextEvent& event) override;
+    void deactivate(const fcitx::InputMethodEntry& entry, fcitx::InputContextEvent& event) override;
+
+private:
+    fcitx::Instance* instance_;
+    fcitx::FactoryFor<BanglaSession> factory_;
+
+    void applyOutput(fcitx::InputContext* ic, BanglaSession* session, const BanglaOutput& out);
+};
+
+class BanglaEngineFactory final : public fcitx::AddonFactory {
+public:
+    fcitx::AddonInstance* create(fcitx::AddonManager* manager) override;
+};
+
+} // namespace bangla_fcitx5

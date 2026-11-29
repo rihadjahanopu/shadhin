@@ -4,6 +4,8 @@ members = [
     "core/bangla-core",
     "core/bangla-dict-builder",
     "core/bangla-ffi",
+    "platforms/linux-ibus",
+    "platforms/linux-wayland",
 ]
 
 [workspace.package]
