@@ -1,11 +1,19 @@
 #![deny(unsafe_code)]
 
+pub mod config;
 pub mod dict;
 pub mod engine;
 pub mod error;
 pub mod layout;
 pub mod phonetic;
 
+pub use config::{
+    autocorrect_from_tsv, autocorrect_to_tsv, config_dir_mtime, default_config_dir,
+    layout_to_str, load_config_dir, save_config_dir, str_to_layout, user_words_from_tsv,
+    user_words_to_tsv, AppConfig, CandidateScale, CloseAction, FixedLayoutOptions, HotkeyBinding,
+    LocaleVariant, OutputEncoding, PhoneticOptions, ThemeKind, MAX_AUTOCORRECT_RULES,
+    MAX_CONFIG_BYTES,
+};
 pub use dict::{
     fold_bengali_key, Dict, DictCandidate, FST_MAGIC, MAX_LEVENSHTEIN_DISTANCE,
     MAX_LEVENSHTEIN_QUERY_BYTES, MAX_LEVENSHTEIN_STATES,
@@ -15,5 +23,5 @@ pub use engine::{
     MAX_RAW_BUFFER_LEN, MAX_RECENT_PICKS, MAX_SESSION_BIGRAMS, MAX_USER_WORDS,
 };
 pub use error::BanglaError;
-pub use layout::LayoutKind;
-pub use phonetic::PhoneticTransliterator;
+pub use layout::{layout_keycaps, map_fixed_ascii, map_fixed_ascii_with_options, KeycapSpec, LayoutKind};
+pub use phonetic::{builtin_shortcuts, PhoneticTransliterator};

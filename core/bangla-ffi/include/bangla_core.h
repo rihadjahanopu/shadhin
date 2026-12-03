@@ -76,6 +76,18 @@ int32_t bangla_engine_add_user_word(
     const char *word_utf8,
     uint64_t freq
 );
+int32_t bangla_engine_apply_config_ini_utf8(
+    BanglaEngine *engine,
+    const uint8_t *ini_utf8,
+    size_t len
+);
+int32_t bangla_engine_add_autocorrect_rule(
+    BanglaEngine *engine,
+    const char *roman_utf8,
+    const char *bangla_utf8
+);
+int32_t bangla_engine_clear_user_data(BanglaEngine *engine);
+int32_t bangla_engine_reload_default_config(BanglaEngine *engine);
 BanglaOutput bangla_engine_process_key(BanglaEngine *engine, BanglaKeyEvent event);
 BanglaOutput bangla_engine_reset(BanglaEngine *engine);
 BanglaOutput bangla_engine_commit_preedit(BanglaEngine *engine);

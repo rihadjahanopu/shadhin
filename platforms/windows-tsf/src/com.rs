@@ -8,6 +8,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::SystemTime;
 
 use bangla_core::{Engine, LayoutKind};
 use windows::core::{implement, Interface, IUnknownImpl, Ref, Result, BOOL, BSTR, GUID};
@@ -52,6 +53,7 @@ pub const GUID_BANGLA_DISPLAY_ATTR: GUID = GUID::from_values(
 struct TextServiceState {
     hinstance: HINSTANCE,
     engine: Engine,
+    last_config_mtime: Option<SystemTime>,
     thread_mgr: Option<ITfThreadMgr>,
     client_id: u32,
     thread_mgr_cookie: u32,
@@ -61,15 +63,24 @@ struct TextServiceState {
 
 impl TextServiceState {
     fn new(hinstance: HINSTANCE) -> Self {
+        let mut engine = Engine::new();
+        let mut last_config_mtime = None;
+        engine.reload_default_config_if_changed(&mut last_config_mtime);
         Self {
             hinstance,
-            engine: Engine::new(),
+            engine,
+            last_config_mtime,
             thread_mgr: None,
             client_id: 0,
             thread_mgr_cookie: 0,
             tracker: Rc::new(RefCell::new(CompositionTracker::default())),
             popup: None,
         }
+    }
+
+    fn reload_config_readonly(&mut self) {
+        self.engine
+            .reload_default_config_if_changed(&mut self.last_config_mtime);
     }
 
     fn key_modifiers_snapshot() -> (bool, bool, bool, bool, bool) {
@@ -123,6 +134,7 @@ impl BanglaTextService_Impl {
             .map_err(|_| windows::core::Error::from(E_FAIL))?;
         st.thread_mgr = Some(tm.clone());
         st.client_id = tid;
+        st.reload_config_readonly();
 
         // Register display attribute GUID atom cleanly; non-fatal if unavailable in restricted hosts.
         if let Ok(cat_mgr) = unsafe {
@@ -216,7 +228,11 @@ impl ITfTextInputProcessorEx_Impl for BanglaTextService_Impl {
 
 impl ITfKeyEventSink_Impl for BanglaTextService_Impl {
     fn OnSetFocus(&self, fforeground: BOOL) -> Result<()> {
-        if !fforeground.as_bool() {
+        if fforeground.as_bool() {
+            if let Ok(mut st) = self.inner.try_borrow_mut() {
+                st.reload_config_readonly();
+            }
+        } else {
             self.clear_composition_on_focus_change();
         }
         Ok(())
@@ -246,16 +262,20 @@ impl ITfKeyEventSink_Impl for BanglaTextService_Impl {
                 if st.engine.is_composing() || st.engine.layout() != LayoutKind::Phonetic {
                     true
                 } else {
-                    ch.is_ascii_alphanumeric() || matches!(ch, '.' | '`' | '^' | ':' | '\'')
+                    ch.is_ascii_alphanumeric()
+                        || matches!(ch, '.' | '`' | '^' | ':' | '\'')
+                        || (ch == '|' && st.engine.config().phonetic.pipe_to_dot)
                 }
             }
             bangla_core::KeyCode::Backspace
             | bangla_core::KeyCode::Enter
             | bangla_core::KeyCode::Space
             | bangla_core::KeyCode::Escape
-            | bangla_core::KeyCode::Tab
             | bangla_core::KeyCode::Up
             | bangla_core::KeyCode::Down => st.engine.is_composing(),
+            bangla_core::KeyCode::Tab => {
+                st.engine.is_composing() && st.engine.config().phonetic.tab_browses_candidates
+            }
             _ => false,
         };
         Ok(BOOL(if might_consume { 1 } else { 0 }))

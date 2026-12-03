@@ -18,6 +18,13 @@ Write-Host "Applying AppContainer read+execute ACLs on $DllDir and $ResolvedDll.
 & icacls $ResolvedDll /grant "*S-1-15-2-1:(RX)" | Out-Host
 & icacls $ResolvedDll /setintegritylevel Low | Out-Host
 
+$ConfigDir = Join-Path $env:LOCALAPPDATA "BanglaIME"
+if (-not (Test-Path $ConfigDir)) {
+    New-Item -ItemType Directory -Path $ConfigDir -Force | Out-Null
+}
+& icacls $ConfigDir /grant "*S-1-15-2-1:(OI)(CI)(RX)" /T | Out-Host
+& icacls $ConfigDir /setintegritylevel Low | Out-Host
+
 Write-Host "Registering Bangla TSF COM server via regsvr32.exe..."
 $proc = Start-Process -FilePath "regsvr32.exe" -ArgumentList "/s `"$ResolvedDll`"" -Wait -PassThru
 if ($proc.ExitCode -ne 0) {

@@ -19,6 +19,10 @@ platforms/
   linux-fcitx5         Isolated LGPL-2.1-or-later C++20 addon linking `libbangla_ffi.a`
   windows-tsf          Rust `windows-rs` TSF COM DLL (Win32 & UWP AppContainer S-1-16-4096)
   macos-imk            Universal Binary `@MainActor` InputMethodKit `.app` bundle
+  bangla-gui-support   Non-windowing `wgpu`/WGSL shaders, Avro themes, `tray-icon` (`ksni`),
+                       autostart manifests & Bijoy/Unicode ANSI converter
+  bangla-gui           Cross-platform `xgpui` + `wgpu` Avro-parity Settings UI, Floating
+                       Top Bar & Interactive Layout Viewer / Avro Mouse
 ```
 
 ## Build & Verification Commands
@@ -35,8 +39,11 @@ cc -Wall -Wextra -Werror -Icore/bangla-ffi/include tests/ffi_smoke.c target/debu
 # Linux Wayland / IBus adapters
 cargo test -p bangla-ibus -p bangla-wayland --all-targets
 
-# Cross-check Windows TSF & macOS targets
+# Cross-check Windows TSF, macOS targets & GUI companion
 cargo test -p bangla-windows-tsf --lib
+cargo test -p bangla-gui-support --all-targets
+cargo check -p bangla-gui
+# Note: linking `bangla-gui` binary on Linux requires `libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev`
 cargo check -p bangla-windows-tsf --target x86_64-pc-windows-gnu
 cargo check -p bangla-ffi --target aarch64-apple-darwin
 cargo check -p bangla-ffi --target x86_64-apple-darwin

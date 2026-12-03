@@ -23,6 +23,7 @@ final class BanglaSessionPool {
 
     private var sessions: [UInt: BanglaSession] = [:]
     private var currentLayout: BanglaLayout = BANGLA_LAYOUT_PHONETIC
+    private var lastAppliedSuiteIni: String = ""
 
     private init() {}
 
@@ -74,6 +75,19 @@ final class BanglaSessionPool {
 
     func activeLayout() -> BanglaLayout {
         currentLayout
+    }
+
+    func syncConfig(session: BanglaSession) {
+        session.bridge.reloadDefaultConfig()
+        let bundleId = Bundle.main.bundleIdentifier ?? "dev.bangla.inputmethod.Bangla"
+        if let defaults = UserDefaults(suiteName: bundleId),
+           let ini = defaults.string(forKey: "BanglaIMEConfigINI"),
+           !ini.isEmpty,
+           ini != lastAppliedSuiteIni
+        {
+            lastAppliedSuiteIni = ini
+            session.bridge.applyConfigIni(ini)
+        }
     }
 
     func retire(controller: IMKInputController) {

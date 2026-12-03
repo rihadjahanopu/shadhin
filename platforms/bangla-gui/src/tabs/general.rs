@@ -1,0 +1,182 @@
+use bangla_core::LayoutKind;
+use gpui::{div, prelude::*, AnyElement, Entity};
+
+use crate::app_state::AppState;
+use bangla_gui_support::theme::ThemePalette;
+use crate::ui_widgets::{info_banner, pill_chip, radio_row, section_card, toggle_row};
+
+pub fn render_general_tab(
+    state: &Entity<AppState>,
+    palette: &ThemePalette,
+    cx: &gpui::App,
+) -> AnyElement {
+    let draft = &state.read(cx).draft;
+
+    let startup_card = section_card(
+        "Startup & System Integration",
+        Some("Controls Avro Keyboard startup, tray minimization, and background update preferences."),
+        palette,
+    )
+    .child(toggle_row(
+        "gen-run-startup",
+        "Run Bangla IME at OS startup",
+        "Registers per-user autostart entry (XDG Desktop / Win32 HKCU Run / macOS LaunchAgent).",
+        draft.run_at_startup,
+        palette,
+        {
+            let st = state.clone();
+            move |_, _, cx| st.update(cx, |s, cx| { s.draft.run_at_startup = !s.draft.run_at_startup; cx.notify(); })
+        },
+    ))
+    .child(toggle_row(
+        "gen-start-in-tray",
+        "Start minimized to System Tray",
+        "Keep the floating Avro Top Bar hidden on launch and run quietly in the system tray.",
+        draft.start_in_tray,
+        palette,
+        {
+            let st = state.clone();
+            move |_, _, cx| st.update(cx, |s, cx| { s.draft.start_in_tray = !s.draft.start_in_tray; cx.notify(); })
+        },
+    ))
+    .child(toggle_row(
+        "gen-splash",
+        "Show startup splash banner",
+        "Briefly display initialization status when launching Settings & Tray companion.",
+        draft.show_splash,
+        palette,
+        {
+            let st = state.clone();
+            move |_, _, cx| st.update(cx, |s, cx| { s.draft.show_splash = !s.draft.show_splash; cx.notify(); })
+        },
+    ))
+    .child(toggle_row(
+        "gen-updates",
+        "Check for updates automatically",
+        "Opt-in only (disabled by default to preserve strictly offline-first operation).",
+        draft.check_for_updates,
+        palette,
+        {
+            let st = state.clone();
+            move |_, _, cx| st.update(cx, |s, cx| { s.draft.check_for_updates = !s.draft.check_for_updates; cx.notify(); })
+        },
+    ));
+
+    let mode_card = section_card(
+        "Default Keyboard Mode & Application Tracking",
+        Some("Choose default state on launch matching Avro Keyboard General Options."),
+        palette,
+    )
+    .child(radio_row(
+        "gen-mode-en",
+        "English (System Default) on startup",
+        "Requires toggling with your mode hotkey or tray icon before typing Bangla.",
+        !draft.start_bangla_mode,
+        palette,
+        {
+            let st = state.clone();
+            move |_, _, cx| st.update(cx, |s, cx| { s.draft.start_bangla_mode = false; cx.notify(); })
+        },
+    ))
+    .child(radio_row(
+        "gen-mode-bn",
+        "Bangla Mode active on startup",
+        "Enables Bengali transliteration immediately when sessions initialize.",
+        draft.start_bangla_mode,
+        palette,
+        {
+            let st = state.clone();
+            move |_, _, cx| st.update(cx, |s, cx| { s.draft.start_bangla_mode = true; cx.notify(); })
+        },
+    ))
+    .child(toggle_row(
+        "gen-track-window",
+        "Automatically track Keyboard Mode per window",
+        "Remembers English/Bangla state independently across windows on supported IME hosts (Win32 TSF / IBus).",
+        draft.track_mode_per_window,
+        palette,
+        {
+            let st = state.clone();
+            move |_, _, cx| st.update(cx, |s, cx| { s.draft.track_mode_per_window = !s.draft.track_mode_per_window; cx.notify(); })
+        },
+    ));
+
+    let mut default_layout_chips = div().flex().flex_wrap().gap_2().pt_1();
+    for &kind in LayoutKind::ALL {
+        let active = draft.layout == kind;
+        let st = state.clone();
+        default_layout_chips = default_layout_chips.child(pill_chip(
+            format!("gen-def-layout-{}", kind.display_name()),
+            kind.display_name(),
+            active,
+            palette,
+            move |_, _, cx| {
+                st.update(cx, |s, cx| {
+                    s.draft.layout = kind;
+                    cx.notify();
+                });
+            },
+        ));
+    }
+
+    let layouts_card = section_card(
+        "Active Keyboard Layouts in Switcher",
+        Some("Choose default active layout and which layouts appear in Tray and Top Bar menus."),
+        palette,
+    )
+    .child(
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(div().text_xs().text_color(palette.text_secondary).child("Default Active Layout"))
+            .child(default_layout_chips),
+    )
+    .child(toggle_row(
+        "gen-en-phonetic",
+        "Avro Phonetic (English -> Bangla)",
+        "Contextual transliteration + 99k offline dictionary + inflectional suffix synthesis.",
+        draft.enabled_phonetic,
+        palette,
+        {
+            let st = state.clone();
+            move |_, _, cx| st.update(cx, |s, cx| { s.draft.enabled_phonetic = !s.draft.enabled_phonetic; cx.notify(); })
+        },
+    ))
+    .child(toggle_row(
+        "gen-en-probhat",
+        "Probhat Fixed Layout",
+        "Standard Unicode fixed touch-typing overlay.",
+        draft.enabled_probhat,
+        palette,
+        {
+            let st = state.clone();
+            move |_, _, cx| st.update(cx, |s, cx| { s.draft.enabled_probhat = !s.draft.enabled_probhat; cx.notify(); })
+        },
+    ))
+    .child(toggle_row(
+        "gen-en-jatiya",
+        "National (Jatiya) Fixed Layout",
+        "Bangladesh Computer Council standard mechanical keyboard mapping.",
+        draft.enabled_jatiya,
+        palette,
+        {
+            let st = state.clone();
+            move |_, _, cx| st.update(cx, |s, cx| { s.draft.enabled_jatiya = !s.draft.enabled_jatiya; cx.notify(); })
+        },
+    ));
+
+    div()
+        .flex()
+        .flex_col()
+        .gap_4()
+        .child(info_banner(
+            "Settings written cleanly to local config directory and reloaded automatically without background keyboard hooks.",
+            false,
+            palette,
+        ))
+        .child(startup_card)
+        .child(mode_card)
+        .child(layouts_card)
+        .into_any_element()
+}

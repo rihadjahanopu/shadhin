@@ -1,0 +1,916 @@
+use std::collections::HashSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use crate::dict::fold_bengali_key;
+use crate::engine::{MAX_CANDIDATES, MAX_USER_WORDS};
+use crate::layout::LayoutKind;
+
+/// Maximum serialized config/TSV payload accepted during parsing.
+pub const MAX_CONFIG_BYTES: usize = 256 * 1024;
+
+/// Maximum bounded user AutoCorrect entries.
+pub const MAX_AUTOCORRECT_RULES: usize = 2048;
+
+/// Built-in default visual theme presets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ThemeKind {
+    AvroClassicBlue,
+    #[default]
+    GraphiteDark,
+    EmeraldBangla,
+    DaylightPaper,
+}
+
+impl ThemeKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::AvroClassicBlue => "avro_classic_blue",
+            Self::GraphiteDark => "graphite_dark",
+            Self::EmeraldBangla => "emerald_bangla",
+            Self::DaylightPaper => "daylight_paper",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::AvroClassicBlue => "Avro Classic Blue",
+            Self::GraphiteDark => "Modern Graphite Dark",
+            Self::EmeraldBangla => "Emerald Bangla",
+            Self::DaylightPaper => "Daylight Paper",
+        }
+    }
+
+    pub fn from_config_str(val: &str) -> Self {
+        match val.trim() {
+            "avro_classic_blue" => Self::AvroClassicBlue,
+            "emerald_bangla" => Self::EmeraldBangla,
+            "daylight_paper" => Self::DaylightPaper,
+            _ => Self::GraphiteDark,
+        }
+    }
+
+    pub const ALL: &'static [Self] = &[
+        Self::AvroClassicBlue,
+        Self::GraphiteDark,
+        Self::EmeraldBangla,
+        Self::DaylightPaper,
+    ];
+}
+
+/// Top bar close button action parity with Avro Keyboard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CloseAction {
+    #[default]
+    JumpToTray,
+    Exit,
+}
+
+impl CloseAction {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::JumpToTray => "jump_to_tray",
+            Self::Exit => "exit",
+        }
+    }
+
+    pub fn from_config_str(val: &str) -> Self {
+        match val.trim() {
+            "exit" => Self::Exit,
+            _ => Self::JumpToTray,
+        }
+    }
+}
+
+/// Candidate and preview typography scale.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CandidateScale {
+    Compact,
+    #[default]
+    Standard,
+    Comfortable,
+}
+
+impl CandidateScale {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Compact => "compact",
+            Self::Standard => "standard",
+            Self::Comfortable => "comfortable",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Compact => "Compact",
+            Self::Standard => "Standard",
+            Self::Comfortable => "Comfortable",
+        }
+    }
+
+    pub fn from_config_str(val: &str) -> Self {
+        match val.trim() {
+            "compact" => Self::Compact,
+            "comfortable" => Self::Comfortable,
+            _ => Self::Standard,
+        }
+    }
+
+    pub const ALL: &'static [Self] = &[Self::Compact, Self::Standard, Self::Comfortable];
+}
+
+/// Regional Bengali script/locale profile tag.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LocaleVariant {
+    #[default]
+    BnBd,
+    BnIn,
+}
+
+impl LocaleVariant {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::BnBd => "bn-BD",
+            Self::BnIn => "bn-IN",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::BnBd => "Bengali (Bangladesh — bn-BD)",
+            Self::BnIn => "Bengali (India — bn-IN)",
+        }
+    }
+
+    pub fn from_config_str(val: &str) -> Self {
+        match val.trim() {
+            "bn-IN" => Self::BnIn,
+            _ => Self::BnBd,
+        }
+    }
+
+    pub const ALL: &'static [Self] = &[Self::BnBd, Self::BnIn];
+}
+
+/// Global Output encoding display mode (`Unicode` is always used for OS IME commits).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OutputEncoding {
+    #[default]
+    Unicode,
+    LegacyAnsiHelper,
+}
+
+impl OutputEncoding {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Unicode => "unicode",
+            Self::LegacyAnsiHelper => "ansi_helper",
+        }
+    }
+
+    pub fn from_config_str(val: &str) -> Self {
+        match val.trim() {
+            "ansi_helper" => Self::LegacyAnsiHelper,
+            _ => Self::Unicode,
+        }
+    }
+}
+
+/// Avro-compatible mode/layout hotkey selections.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum HotkeyBinding {
+    F1,
+    F2,
+    F3,
+    F4,
+    F5,
+    F6,
+    F7,
+    F8,
+    F9,
+    F10,
+    F11,
+    #[default]
+    F12,
+    CtrlSpace,
+    CtrlShiftL,
+    AltShiftB,
+    SuperSpaceHint,
+    Disabled,
+}
+
+impl HotkeyBinding {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::F1 => "F1",
+            Self::F2 => "F2",
+            Self::F3 => "F3",
+            Self::F4 => "F4",
+            Self::F5 => "F5",
+            Self::F6 => "F6",
+            Self::F7 => "F7",
+            Self::F8 => "F8",
+            Self::F9 => "F9",
+            Self::F10 => "F10",
+            Self::F11 => "F11",
+            Self::F12 => "F12",
+            Self::CtrlSpace => "Ctrl+Space",
+            Self::CtrlShiftL => "Ctrl+Shift+L",
+            Self::AltShiftB => "Alt+Shift+B",
+            Self::SuperSpaceHint => "Super+Space",
+            Self::Disabled => "Disabled",
+        }
+    }
+
+    pub fn from_config_str(val: &str) -> Self {
+        match val.trim() {
+            "F1" => Self::F1,
+            "F2" => Self::F2,
+            "F3" => Self::F3,
+            "F4" => Self::F4,
+            "F5" => Self::F5,
+            "F6" => Self::F6,
+            "F7" => Self::F7,
+            "F8" => Self::F8,
+            "F9" => Self::F9,
+            "F10" => Self::F10,
+            "F11" => Self::F11,
+            "Ctrl+Space" => Self::CtrlSpace,
+            "Ctrl+Shift+L" => Self::CtrlShiftL,
+            "Alt+Shift+B" => Self::AltShiftB,
+            "Super+Space" => Self::SuperSpaceHint,
+            "Disabled" => Self::Disabled,
+            _ => Self::F12,
+        }
+    }
+
+    pub const MODE_SWITCH_PRESETS: &'static [Self] = &[
+        Self::F12,
+        Self::CtrlSpace,
+        Self::F1,
+        Self::F2,
+        Self::F3,
+        Self::F4,
+        Self::F5,
+        Self::F6,
+        Self::F7,
+        Self::F8,
+        Self::F9,
+        Self::F10,
+        Self::F11,
+        Self::SuperSpaceHint,
+        Self::Disabled,
+    ];
+
+    pub const ACTION_PRESETS: &'static [Self] = &[
+        Self::CtrlShiftL,
+        Self::AltShiftB,
+        Self::F8,
+        Self::F9,
+        Self::F10,
+        Self::F11,
+        Self::Disabled,
+    ];
+}
+
+/// Options specific to Avro Phonetic transliteration and suggestions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PhoneticOptions {
+    pub show_preview: bool,
+    pub horizontal_candidates: bool,
+    pub tab_browses_candidates: bool,
+    pub auto_vowel_forming: bool,
+    pub auto_correct: bool,
+    pub old_style_reph: bool,
+    pub pipe_to_dot: bool,
+    pub dictionary_prediction: bool,
+    pub enable_suffix_synthesis: bool,
+    pub enable_bigrams: bool,
+    pub fuzzy_max_distance: u8,
+    pub case_sensitive_shortcuts: bool,
+}
+
+impl Default for PhoneticOptions {
+    fn default() -> Self {
+        Self {
+            show_preview: true,
+            horizontal_candidates: true,
+            tab_browses_candidates: true,
+            auto_vowel_forming: true,
+            auto_correct: true,
+            old_style_reph: false,
+            pipe_to_dot: true,
+            dictionary_prediction: true,
+            enable_suffix_synthesis: true,
+            enable_bigrams: true,
+            fuzzy_max_distance: 1,
+            case_sensitive_shortcuts: false,
+        }
+    }
+}
+
+/// Options specific to Fixed Layouts (`Probhat` / `Jatiya`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FixedLayoutOptions {
+    pub modern_kar_reorder: bool,
+    pub auto_vowel_forming: bool,
+    pub fix_chandrabindu: bool,
+    pub old_style_reph: bool,
+    pub bengali_numpad: bool,
+}
+
+impl Default for FixedLayoutOptions {
+    fn default() -> Self {
+        Self {
+            modern_kar_reorder: true,
+            auto_vowel_forming: true,
+            fix_chandrabindu: true,
+            old_style_reph: false,
+            bengali_numpad: true,
+        }
+    }
+}
+
+/// Complete Avro Keyboard parity configuration synchronized between GUI, Tray, and IME adapters.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppConfig {
+    // General
+    pub layout: LayoutKind,
+    pub max_candidates: usize,
+    pub start_bangla_mode: bool,
+    pub run_at_startup: bool,
+    pub show_splash: bool,
+    pub check_for_updates: bool,
+    pub start_in_tray: bool,
+    pub track_mode_per_window: bool,
+    pub enabled_phonetic: bool,
+    pub enabled_probhat: bool,
+    pub enabled_jatiya: bool,
+
+    // Interface
+    pub theme: ThemeKind,
+    pub top_bar_opacity_pct: u8,
+    pub fade_when_inactive: bool,
+    pub always_on_top: bool,
+    pub remember_top_bar_pos: bool,
+    pub top_bar_x: i32,
+    pub top_bar_y: i32,
+    pub close_action: CloseAction,
+    pub confirm_on_exit: bool,
+    pub candidate_scale: CandidateScale,
+    pub ui_font: String,
+
+    // Global Hotkeys
+    pub enable_mode_hotkey: bool,
+    pub mode_hotkey: HotkeyBinding,
+    pub cycle_layout_hotkey: HotkeyBinding,
+    pub toggle_topbar_hotkey: HotkeyBinding,
+    pub layout_viewer_hotkey: HotkeyBinding,
+
+    // Phonetic & Fixed Engine Options
+    pub phonetic: PhoneticOptions,
+    pub fixed: FixedLayoutOptions,
+
+    // Global Output & Locale
+    pub output_encoding: OutputEncoding,
+    pub locale: LocaleVariant,
+
+    // User Tables
+    pub autocorrect_rules: Vec<(String, String)>,
+    pub user_words: Vec<(String, u64)>,
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            layout: LayoutKind::Phonetic,
+            max_candidates: MAX_CANDIDATES,
+            start_bangla_mode: false,
+            run_at_startup: false,
+            show_splash: false,
+            check_for_updates: false,
+            start_in_tray: false,
+            track_mode_per_window: false,
+            enabled_phonetic: true,
+            enabled_probhat: true,
+            enabled_jatiya: true,
+            theme: ThemeKind::GraphiteDark,
+            top_bar_opacity_pct: 92,
+            fade_when_inactive: true,
+            always_on_top: true,
+            remember_top_bar_pos: true,
+            top_bar_x: -1,
+            top_bar_y: -1,
+            close_action: CloseAction::JumpToTray,
+            confirm_on_exit: false,
+            candidate_scale: CandidateScale::Standard,
+            ui_font: "Noto Sans Bengali".to_owned(),
+            enable_mode_hotkey: true,
+            mode_hotkey: HotkeyBinding::F12,
+            cycle_layout_hotkey: HotkeyBinding::CtrlShiftL,
+            toggle_topbar_hotkey: HotkeyBinding::F8,
+            layout_viewer_hotkey: HotkeyBinding::F9,
+            phonetic: PhoneticOptions::default(),
+            fixed: FixedLayoutOptions::default(),
+            output_encoding: OutputEncoding::Unicode,
+            locale: LocaleVariant::BnBd,
+            autocorrect_rules: Vec::new(),
+            user_words: Vec::new(),
+        }
+    }
+}
+
+impl AppConfig {
+    /// Serializes settings into a deterministic, human-readable INI string.
+    pub fn to_ini(&self) -> String {
+        let mut out = String::with_capacity(1024);
+        out.push_str("# Bangla IME Configuration (shared by GUI, Tray & OS IME adapters)\n");
+        out.push_str(&format!("layout={}\n", layout_to_str(self.layout)));
+        out.push_str(&format!(
+            "max_candidates={}\n",
+            self.max_candidates.clamp(1, MAX_CANDIDATES)
+        ));
+        out.push_str(&format!("start_bangla_mode={}\n", self.start_bangla_mode));
+        out.push_str(&format!("run_at_startup={}\n", self.run_at_startup));
+        out.push_str(&format!("show_splash={}\n", self.show_splash));
+        out.push_str(&format!("check_for_updates={}\n", self.check_for_updates));
+        out.push_str(&format!("start_in_tray={}\n", self.start_in_tray));
+        out.push_str(&format!(
+            "track_mode_per_window={}\n",
+            self.track_mode_per_window
+        ));
+        out.push_str(&format!("enabled_phonetic={}\n", self.enabled_phonetic));
+        out.push_str(&format!("enabled_probhat={}\n", self.enabled_probhat));
+        out.push_str(&format!("enabled_jatiya={}\n", self.enabled_jatiya));
+
+        out.push_str(&format!("theme={}\n", self.theme.as_str()));
+        out.push_str(&format!(
+            "top_bar_opacity_pct={}\n",
+            self.top_bar_opacity_pct.clamp(25, 100)
+        ));
+        out.push_str(&format!("fade_when_inactive={}\n", self.fade_when_inactive));
+        out.push_str(&format!("always_on_top={}\n", self.always_on_top));
+        out.push_str(&format!(
+            "remember_top_bar_pos={}\n",
+            self.remember_top_bar_pos
+        ));
+        out.push_str(&format!("top_bar_x={}\n", self.top_bar_x));
+        out.push_str(&format!("top_bar_y={}\n", self.top_bar_y));
+        out.push_str(&format!("close_action={}\n", self.close_action.as_str()));
+        out.push_str(&format!("confirm_on_exit={}\n", self.confirm_on_exit));
+        out.push_str(&format!(
+            "candidate_scale={}\n",
+            self.candidate_scale.as_str()
+        ));
+        out.push_str(&format!("ui_font={}\n", sanitize_single_line(&self.ui_font)));
+
+        out.push_str(&format!("enable_mode_hotkey={}\n", self.enable_mode_hotkey));
+        out.push_str(&format!("mode_hotkey={}\n", self.mode_hotkey.as_str()));
+        out.push_str(&format!(
+            "cycle_layout_hotkey={}\n",
+            self.cycle_layout_hotkey.as_str()
+        ));
+        out.push_str(&format!(
+            "toggle_topbar_hotkey={}\n",
+            self.toggle_topbar_hotkey.as_str()
+        ));
+        out.push_str(&format!(
+            "layout_viewer_hotkey={}\n",
+            self.layout_viewer_hotkey.as_str()
+        ));
+
+        out.push_str(&format!(
+            "phonetic.show_preview={}\n",
+            self.phonetic.show_preview
+        ));
+        out.push_str(&format!(
+            "phonetic.horizontal_candidates={}\n",
+            self.phonetic.horizontal_candidates
+        ));
+        out.push_str(&format!(
+            "phonetic.tab_browses_candidates={}\n",
+            self.phonetic.tab_browses_candidates
+        ));
+        out.push_str(&format!(
+            "phonetic.auto_vowel_forming={}\n",
+            self.phonetic.auto_vowel_forming
+        ));
+        out.push_str(&format!(
+            "phonetic.auto_correct={}\n",
+            self.phonetic.auto_correct
+        ));
+        out.push_str(&format!(
+            "phonetic.old_style_reph={}\n",
+            self.phonetic.old_style_reph
+        ));
+        out.push_str(&format!(
+            "phonetic.pipe_to_dot={}\n",
+            self.phonetic.pipe_to_dot
+        ));
+        out.push_str(&format!(
+            "phonetic.dictionary_prediction={}\n",
+            self.phonetic.dictionary_prediction
+        ));
+        out.push_str(&format!(
+            "phonetic.enable_suffix_synthesis={}\n",
+            self.phonetic.enable_suffix_synthesis
+        ));
+        out.push_str(&format!(
+            "phonetic.enable_bigrams={}\n",
+            self.phonetic.enable_bigrams
+        ));
+        out.push_str(&format!(
+            "phonetic.fuzzy_max_distance={}\n",
+            self.phonetic.fuzzy_max_distance.min(2)
+        ));
+        out.push_str(&format!(
+            "phonetic.case_sensitive_shortcuts={}\n",
+            self.phonetic.case_sensitive_shortcuts
+        ));
+
+        out.push_str(&format!(
+            "fixed.modern_kar_reorder={}\n",
+            self.fixed.modern_kar_reorder
+        ));
+        out.push_str(&format!(
+            "fixed.auto_vowel_forming={}\n",
+            self.fixed.auto_vowel_forming
+        ));
+        out.push_str(&format!(
+            "fixed.fix_chandrabindu={}\n",
+            self.fixed.fix_chandrabindu
+        ));
+        out.push_str(&format!(
+            "fixed.old_style_reph={}\n",
+            self.fixed.old_style_reph
+        ));
+        out.push_str(&format!(
+            "fixed.bengali_numpad={}\n",
+            self.fixed.bengali_numpad
+        ));
+
+        out.push_str(&format!(
+            "output_encoding={}\n",
+            self.output_encoding.as_str()
+        ));
+        out.push_str(&format!("locale={}\n", self.locale.as_str()));
+        out
+    }
+
+    /// Parses bounded key=value settings, keeping safe defaults for missing or malformed lines.
+    pub fn from_ini(raw: &str) -> Self {
+        let mut cfg = Self::default();
+        if raw.len() > MAX_CONFIG_BYTES {
+            return cfg;
+        }
+        for line in raw.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with(';') {
+                continue;
+            }
+            let Some((k, v)) = trimmed.split_once('=') else {
+                continue;
+            };
+            let key = k.trim();
+            let val = v.trim();
+            match key {
+                "layout" => cfg.layout = str_to_layout(val),
+                "max_candidates" => {
+                    if let Ok(n) = val.parse::<usize>() {
+                        cfg.max_candidates = n.clamp(1, MAX_CANDIDATES);
+                    }
+                }
+                "start_bangla_mode" => cfg.start_bangla_mode = parse_bool(val, cfg.start_bangla_mode),
+                "run_at_startup" => cfg.run_at_startup = parse_bool(val, cfg.run_at_startup),
+                "show_splash" => cfg.show_splash = parse_bool(val, cfg.show_splash),
+                "check_for_updates" => cfg.check_for_updates = parse_bool(val, cfg.check_for_updates),
+                "start_in_tray" => cfg.start_in_tray = parse_bool(val, cfg.start_in_tray),
+                "track_mode_per_window" => {
+                    cfg.track_mode_per_window = parse_bool(val, cfg.track_mode_per_window)
+                }
+                "enabled_phonetic" => cfg.enabled_phonetic = parse_bool(val, cfg.enabled_phonetic),
+                "enabled_probhat" => cfg.enabled_probhat = parse_bool(val, cfg.enabled_probhat),
+                "enabled_jatiya" => cfg.enabled_jatiya = parse_bool(val, cfg.enabled_jatiya),
+                "theme" => cfg.theme = ThemeKind::from_config_str(val),
+                "top_bar_opacity_pct" => {
+                    if let Ok(n) = val.parse::<u8>() {
+                        cfg.top_bar_opacity_pct = n.clamp(25, 100);
+                    }
+                }
+                "fade_when_inactive" => cfg.fade_when_inactive = parse_bool(val, cfg.fade_when_inactive),
+                "always_on_top" => cfg.always_on_top = parse_bool(val, cfg.always_on_top),
+                "remember_top_bar_pos" => {
+                    cfg.remember_top_bar_pos = parse_bool(val, cfg.remember_top_bar_pos)
+                }
+                "top_bar_x" => {
+                    if let Ok(x) = val.parse::<i32>() {
+                        cfg.top_bar_x = x;
+                    }
+                }
+                "top_bar_y" => {
+                    if let Ok(y) = val.parse::<i32>() {
+                        cfg.top_bar_y = y;
+                    }
+                }
+                "close_action" => cfg.close_action = CloseAction::from_config_str(val),
+                "confirm_on_exit" => cfg.confirm_on_exit = parse_bool(val, cfg.confirm_on_exit),
+                "candidate_scale" => cfg.candidate_scale = CandidateScale::from_config_str(val),
+                "ui_font" => {
+                    let clean = sanitize_single_line(val);
+                    if !clean.is_empty() {
+                        cfg.ui_font = clean;
+                    }
+                }
+                "enable_mode_hotkey" => {
+                    cfg.enable_mode_hotkey = parse_bool(val, cfg.enable_mode_hotkey)
+                }
+                "mode_hotkey" => cfg.mode_hotkey = HotkeyBinding::from_config_str(val),
+                "cycle_layout_hotkey" => cfg.cycle_layout_hotkey = HotkeyBinding::from_config_str(val),
+                "toggle_topbar_hotkey" => cfg.toggle_topbar_hotkey = HotkeyBinding::from_config_str(val),
+                "layout_viewer_hotkey" => cfg.layout_viewer_hotkey = HotkeyBinding::from_config_str(val),
+                "phonetic.show_preview" => {
+                    cfg.phonetic.show_preview = parse_bool(val, cfg.phonetic.show_preview)
+                }
+                "phonetic.horizontal_candidates" => {
+                    cfg.phonetic.horizontal_candidates =
+                        parse_bool(val, cfg.phonetic.horizontal_candidates)
+                }
+                "phonetic.tab_browses_candidates" => {
+                    cfg.phonetic.tab_browses_candidates =
+                        parse_bool(val, cfg.phonetic.tab_browses_candidates)
+                }
+                "phonetic.auto_vowel_forming" => {
+                    cfg.phonetic.auto_vowel_forming =
+                        parse_bool(val, cfg.phonetic.auto_vowel_forming)
+                }
+                "phonetic.auto_correct" => {
+                    cfg.phonetic.auto_correct = parse_bool(val, cfg.phonetic.auto_correct)
+                }
+                "phonetic.old_style_reph" => {
+                    cfg.phonetic.old_style_reph = parse_bool(val, cfg.phonetic.old_style_reph)
+                }
+                "phonetic.pipe_to_dot" => {
+                    cfg.phonetic.pipe_to_dot = parse_bool(val, cfg.phonetic.pipe_to_dot)
+                }
+                "phonetic.dictionary_prediction" => {
+                    cfg.phonetic.dictionary_prediction =
+                        parse_bool(val, cfg.phonetic.dictionary_prediction)
+                }
+                "phonetic.enable_suffix_synthesis" => {
+                    cfg.phonetic.enable_suffix_synthesis =
+                        parse_bool(val, cfg.phonetic.enable_suffix_synthesis)
+                }
+                "phonetic.enable_bigrams" => {
+                    cfg.phonetic.enable_bigrams = parse_bool(val, cfg.phonetic.enable_bigrams)
+                }
+                "phonetic.fuzzy_max_distance" => {
+                    if let Ok(d) = val.parse::<u8>() {
+                        cfg.phonetic.fuzzy_max_distance = d.min(2);
+                    }
+                }
+                "phonetic.case_sensitive_shortcuts" => {
+                    cfg.phonetic.case_sensitive_shortcuts =
+                        parse_bool(val, cfg.phonetic.case_sensitive_shortcuts)
+                }
+                "fixed.modern_kar_reorder" => {
+                    cfg.fixed.modern_kar_reorder = parse_bool(val, cfg.fixed.modern_kar_reorder)
+                }
+                "fixed.auto_vowel_forming" => {
+                    cfg.fixed.auto_vowel_forming = parse_bool(val, cfg.fixed.auto_vowel_forming)
+                }
+                "fixed.fix_chandrabindu" => {
+                    cfg.fixed.fix_chandrabindu = parse_bool(val, cfg.fixed.fix_chandrabindu)
+                }
+                "fixed.old_style_reph" => {
+                    cfg.fixed.old_style_reph = parse_bool(val, cfg.fixed.old_style_reph)
+                }
+                "fixed.bengali_numpad" => {
+                    cfg.fixed.bengali_numpad = parse_bool(val, cfg.fixed.bengali_numpad)
+                }
+                "output_encoding" => cfg.output_encoding = OutputEncoding::from_config_str(val),
+                "locale" => cfg.locale = LocaleVariant::from_config_str(val),
+                _ => {}
+            }
+        }
+        cfg
+    }
+}
+
+pub fn layout_to_str(layout: LayoutKind) -> &'static str {
+    match layout {
+        LayoutKind::Phonetic => "phonetic",
+        LayoutKind::Probhat => "probhat",
+        LayoutKind::Jatiya => "jatiya",
+    }
+}
+
+pub fn str_to_layout(val: &str) -> LayoutKind {
+    match val.trim() {
+        "probhat" => LayoutKind::Probhat,
+        "jatiya" => LayoutKind::Jatiya,
+        _ => LayoutKind::Phonetic,
+    }
+}
+
+pub fn autocorrect_to_tsv(rules: &[(String, String)]) -> String {
+    let mut out = String::new();
+    for (roman, bangla) in rules.iter().take(MAX_AUTOCORRECT_RULES) {
+        let r = sanitize_tsv_cell(roman);
+        let b = sanitize_tsv_cell(bangla);
+        if !r.is_empty() && !b.is_empty() {
+            out.push_str(&r);
+            out.push('\t');
+            out.push_str(&b);
+            out.push('\n');
+        }
+    }
+    out
+}
+
+pub fn autocorrect_from_tsv(raw: &str) -> Vec<(String, String)> {
+    let mut rules = Vec::new();
+    let mut seen = HashSet::new();
+    if raw.len() > MAX_CONFIG_BYTES {
+        return rules;
+    }
+    for line in raw.lines() {
+        if rules.len() >= MAX_AUTOCORRECT_RULES {
+            break;
+        }
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let Some((left, right)) = trimmed.split_once('\t') else {
+            continue;
+        };
+        let roman = sanitize_tsv_cell(left);
+        let bangla = fold_bengali_key(&sanitize_tsv_cell(right)).into_owned();
+        if !roman.is_empty() && !bangla.is_empty() && seen.insert(roman.clone()) {
+            rules.push((roman, bangla));
+        }
+    }
+    rules
+}
+
+pub fn user_words_to_tsv(words: &[(String, u64)]) -> String {
+    let mut out = String::new();
+    for (word, freq) in words.iter().take(MAX_USER_WORDS) {
+        let w = sanitize_tsv_cell(word);
+        if !w.is_empty() {
+            out.push_str(&w);
+            out.push('\t');
+            out.push_str(&(*freq).max(1).to_string());
+            out.push('\n');
+        }
+    }
+    out
+}
+
+pub fn user_words_from_tsv(raw: &str) -> Vec<(String, u64)> {
+    let mut words = Vec::new();
+    let mut seen = HashSet::new();
+    if raw.len() > MAX_CONFIG_BYTES {
+        return words;
+    }
+    for line in raw.lines() {
+        if words.len() >= MAX_USER_WORDS {
+            break;
+        }
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let (w_raw, f_raw) = trimmed.split_once('\t').unwrap_or((trimmed, "10000"));
+        let word = fold_bengali_key(&sanitize_tsv_cell(w_raw)).into_owned();
+        let freq = f_raw.trim().parse::<u64>().unwrap_or(10_000).max(1);
+        if !word.is_empty() && seen.insert(word.clone()) {
+            words.push((word, freq));
+        }
+    }
+    words
+}
+
+/// Resolves standard per-user configuration directory without any OS-global hooks or elevation.
+pub fn default_config_dir() -> Option<PathBuf> {
+    #[cfg(target_os = "windows")]
+    {
+        std::env::var_os("LOCALAPPDATA")
+            .filter(|v| !v.is_empty())
+            .map(|p| PathBuf::from(p).join("BanglaIME"))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::env::var_os("HOME")
+            .filter(|v| !v.is_empty())
+            .map(|h| {
+                PathBuf::from(h)
+                    .join("Library")
+                    .join("Application Support")
+                    .join("BanglaIME")
+            })
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        std::env::var_os("XDG_CONFIG_HOME")
+            .filter(|v| !v.is_empty())
+            .map(|p| PathBuf::from(p).join("bangla-ime"))
+            .or_else(|| {
+                std::env::var_os("HOME")
+                    .filter(|v| !v.is_empty())
+                    .map(|h| PathBuf::from(h).join(".config").join("bangla-ime"))
+            })
+    }
+}
+
+/// Returns newest modification timestamp across config files in `dir`, if any exist.
+pub fn config_dir_mtime(dir: &Path) -> Option<SystemTime> {
+    let mut latest: Option<SystemTime> = None;
+    for file in ["settings.ini", "autocorrect.tsv", "user_words.tsv"] {
+        if let Ok(meta) = fs::metadata(dir.join(file)) {
+            if let Ok(modified) = meta.modified() {
+                latest = Some(match latest {
+                    Some(prev) if prev > modified => prev,
+                    _ => modified,
+                });
+            }
+        }
+    }
+    latest
+}
+
+/// Loads `AppConfig` + AutoCorrect + Personal Words from `dir` with bounded read checks.
+pub fn load_config_dir(dir: &Path) -> AppConfig {
+    let mut cfg = match read_bounded(&dir.join("settings.ini")) {
+        Some(raw) => AppConfig::from_ini(&raw),
+        None => AppConfig::default(),
+    };
+    if let Some(ac) = read_bounded(&dir.join("autocorrect.tsv")) {
+        cfg.autocorrect_rules = autocorrect_from_tsv(&ac);
+    }
+    if let Some(uw) = read_bounded(&dir.join("user_words.tsv")) {
+        cfg.user_words = user_words_from_tsv(&uw);
+    }
+    cfg
+}
+
+/// Persists `AppConfig` atomically (`write tmp -> rename`) inside `dir`.
+pub fn save_config_dir(dir: &Path, cfg: &AppConfig) -> std::io::Result<()> {
+    fs::create_dir_all(dir)?;
+    atomic_write(&dir.join("settings.ini"), cfg.to_ini().as_bytes())?;
+    atomic_write(
+        &dir.join("autocorrect.tsv"),
+        autocorrect_to_tsv(&cfg.autocorrect_rules).as_bytes(),
+    )?;
+    atomic_write(
+        &dir.join("user_words.tsv"),
+        user_words_to_tsv(&cfg.user_words).as_bytes(),
+    )?;
+    Ok(())
+}
+
+fn read_bounded(path: &Path) -> Option<String> {
+    let meta = fs::metadata(path).ok()?;
+    if meta.len() as usize > MAX_CONFIG_BYTES {
+        return None;
+    }
+    fs::read_to_string(path).ok()
+}
+
+fn atomic_write(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("config");
+    let tmp_path = path.with_file_name(format!(".{file_name}.tmp.{}", std::process::id()));
+    fs::write(&tmp_path, data)?;
+    fs::rename(&tmp_path, path)?;
+    Ok(())
+}
+
+fn parse_bool(val: &str, fallback: bool) -> bool {
+    match val.trim().to_ascii_lowercase().as_str() {
+        "true" | "1" | "yes" | "on" => true,
+        "false" | "0" | "no" | "off" => false,
+        _ => fallback,
+    }
+}
+
+fn sanitize_single_line(s: &str) -> String {
+    s.chars()
+        .filter(|&c| !c.is_control())
+        .take(128)
+        .collect::<String>()
+        .trim()
+        .to_owned()
+}
+
+fn sanitize_tsv_cell(s: &str) -> String {
+    s.chars()
+        .filter(|&c| !c.is_control() && c != '\t')
+        .take(128)
+        .collect::<String>()
+        .trim()
+        .to_owned()
+}

@@ -10,6 +10,7 @@
 pub mod keymap;
 
 use std::collections::HashSet;
+use std::time::SystemTime;
 
 use bangla_core::{Engine, EngineAction};
 
@@ -45,6 +46,7 @@ pub enum WaylandCommand {
 #[derive(Debug)]
 pub struct WaylandImeState {
     engine: Engine,
+    last_config_mtime: Option<SystemTime>,
     active: bool,
     pending_active: Option<bool>,
     surrounding_supported: bool,
@@ -66,8 +68,12 @@ impl Default for WaylandImeState {
 
 impl WaylandImeState {
     pub fn new() -> Self {
+        let mut engine = Engine::new();
+        let mut last_config_mtime = None;
+        engine.reload_default_config_if_changed(&mut last_config_mtime);
         Self {
-            engine: Engine::new(),
+            engine,
+            last_config_mtime,
             active: false,
             pending_active: None,
             surrounding_supported: false,
@@ -116,6 +122,8 @@ impl WaylandImeState {
             self.active = next_active;
             if next_active {
                 self.surrounding_supported = self.pending_surrounding_seen;
+                self.engine
+                    .reload_default_config_if_changed(&mut self.last_config_mtime);
             }
             if was_active && !next_active {
                 self.engine.reset();

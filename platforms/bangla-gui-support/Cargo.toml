@@ -1,0 +1,17 @@
+[package]
+name = "bangla-gui-support"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+authors.workspace = true
+description = "Cross-platform non-windowing core (WGSL wgpu shaders, Avro themes, tray-icon ksni controller, autostart, Bijoy ANSI converter) for Bangla IME GUI"
+
+[dependencies]
+anyhow = "1"
+bangla-core = { path = "../../core/bangla-core" }
+futures-lite = "2"
+gpui = { package = "xgpui", version = "6.0.0", default-features = false }
+tray-icon = { version = "0.28.0", default-features = false, features = ["ksni"] }
+unicode-normalization.workspace = true
+wgpu = { version = "30.0.2", default-features = false, features = ["std", "vulkan", "gles", "metal", "dx12", "wgsl"] }
+xgpui-shader = { version = "0.7.0", features = ["portable-shaders", "wgpu"] }

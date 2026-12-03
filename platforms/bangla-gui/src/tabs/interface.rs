@@ -1,0 +1,203 @@
+use bangla_core::{CandidateScale, CloseAction, ThemeKind};
+use gpui::{div, prelude::*, px, AnyElement, Entity, Window};
+
+use crate::app_state::AppState;
+use crate::text_field::{render_text_field, TextField};
+use bangla_gui_support::theme::ThemePalette;
+use crate::ui_widgets::{
+    numeric_stepper, pill_chip, radio_row, section_card, toggle_row,
+};
+
+pub fn render_interface_tab(
+    state: &Entity<AppState>,
+    ui_font_field: &Entity<TextField>,
+    palette: &ThemePalette,
+    window: &Window,
+    cx: &gpui::App,
+) -> AnyElement {
+    let draft = &state.read(cx).draft;
+
+    let mut skin_chips = div().flex().flex_wrap().gap_2().pt_1();
+    for &kind in ThemeKind::ALL {
+        let active = draft.theme == kind;
+        let st = state.clone();
+        skin_chips = skin_chips.child(pill_chip(
+            format!("theme-{}", kind.as_str()),
+            kind.label(),
+            active,
+            palette,
+            move |_, _, cx| {
+                st.update(cx, |s, cx| {
+                    s.draft.theme = kind;
+                    cx.notify();
+                });
+            },
+        ));
+    }
+
+    let theme_card = section_card(
+        "Modern Interface Skin & Floating Top Bar Transparency",
+        Some("GPU-accelerated frosted themes and Top Bar opacity controls matching Avro Interface options."),
+        palette,
+    )
+    .child(
+        div()
+            .flex()
+            .flex_col()
+            .gap_1p5()
+            .child(div().text_xs().text_color(palette.text_secondary).child("Active Skin / Palette Preset"))
+            .child(skin_chips),
+    )
+    .child(numeric_stepper(
+        "ui-opacity",
+        "Top Bar Opacity (when inactive)",
+        format!("{}%", draft.top_bar_opacity_pct),
+        palette,
+        {
+            let st = state.clone();
+            move |_, _, cx| {
+                st.update(cx, |s, cx| {
+                    s.draft.top_bar_opacity_pct = s.draft.top_bar_opacity_pct.saturating_sub(5).max(25);
+                    cx.notify();
+                });
+            }
+        },
+        {
+            let st = state.clone();
+            move |_, _, cx| {
+                st.update(cx, |s, cx| {
+                    s.draft.top_bar_opacity_pct = (s.draft.top_bar_opacity_pct + 5).min(100);
+                    cx.notify();
+                });
+            }
+        },
+    ))
+    .child(toggle_row(
+        "ui-fade-inactive",
+        "Fade Floating Top Bar when mouse leaves / unfocused",
+        "Smoothly drops opacity to configured transparency so underlying documents remain readable.",
+        draft.fade_when_inactive,
+        palette,
+        {
+            let st = state.clone();
+            move |_, _, cx| st.update(cx, |s, cx| { s.draft.fade_when_inactive = !s.draft.fade_when_inactive; cx.notify(); })
+        },
+    ))
+    .child(toggle_row(
+        "ui-always-on-top",
+        "Keep Floating Top Bar always on top",
+        "Opens Floating Top Bar as a floating non-activating popup above normal application windows.",
+        draft.always_on_top,
+        palette,
+        {
+            let st = state.clone();
+            move |_, _, cx| st.update(cx, |s, cx| { s.draft.always_on_top = !s.draft.always_on_top; cx.notify(); })
+        },
+    ))
+    .child(toggle_row(
+        "ui-remember-pos",
+        "Remember Top Bar screen position",
+        "Persists top-bar coordinates across launches.",
+        draft.remember_top_bar_pos,
+        palette,
+        {
+            let st = state.clone();
+            move |_, _, cx| st.update(cx, |s, cx| { s.draft.remember_top_bar_pos = !s.draft.remember_top_bar_pos; cx.notify(); })
+        },
+    ));
+
+    let close_card = section_card(
+        "Closing Top Bar & Exit Confirmation",
+        Some("Choose what happens when you close or minimize the Floating Top Bar."),
+        palette,
+    )
+    .child(radio_row(
+        "ui-close-tray",
+        "Jump to System Tray on close",
+        "Keeps Bangla IME running cleanly in the notification tray (Avro default).",
+        draft.close_action == CloseAction::JumpToTray,
+        palette,
+        {
+            let st = state.clone();
+            move |_, _, cx| st.update(cx, |s, cx| { s.draft.close_action = CloseAction::JumpToTray; cx.notify(); })
+        },
+    ))
+    .child(radio_row(
+        "ui-close-exit",
+        "Exit application completely",
+        "Closes Floating Top Bar, Settings UI, and System Tray icon.",
+        draft.close_action == CloseAction::Exit,
+        palette,
+        {
+            let st = state.clone();
+            move |_, _, cx| st.update(cx, |s, cx| { s.draft.close_action = CloseAction::Exit; cx.notify(); })
+        },
+    ))
+    .child(toggle_row(
+        "ui-confirm-exit",
+        "Confirm before exiting Bangla IME",
+        "Shows a safeguard prompt when Exit is triggered from the Top Bar.",
+        draft.confirm_on_exit,
+        palette,
+        {
+            let st = state.clone();
+            move |_, _, cx| st.update(cx, |s, cx| { s.draft.confirm_on_exit = !s.draft.confirm_on_exit; cx.notify(); })
+        },
+    ));
+
+    let mut scale_chips = div().flex().gap_2().pt_1();
+    for &sc in CandidateScale::ALL {
+        let active = draft.candidate_scale == sc;
+        let st = state.clone();
+        scale_chips = scale_chips.child(pill_chip(
+            format!("scale-{}", sc.as_str()),
+            sc.label(),
+            active,
+            palette,
+            move |_, _, cx| {
+                st.update(cx, |s, cx| {
+                    s.draft.candidate_scale = sc;
+                    cx.notify();
+                });
+            },
+        ));
+    }
+
+    let typo_card = section_card(
+        "Candidate Bar Typography & Shaping",
+        Some("Parley + HarfRust pure-Rust Bengali complex-script conjunct shaping."),
+        palette,
+    )
+    .child(
+        div()
+            .flex()
+            .flex_col()
+            .gap_1p5()
+            .child(div().text_xs().text_color(palette.text_secondary).child("Candidate UI Density"))
+            .child(scale_chips),
+    )
+    .child(
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .pt_1()
+            .child(div().text_xs().text_color(palette.text_secondary).child("Preferred Bengali UI Font Family"))
+            .child(div().w(px(320.)).child(render_text_field(
+                ui_font_field,
+                "ui-font-input",
+                palette,
+                window,
+                cx,
+            ))),
+    );
+
+    div()
+        .flex()
+        .flex_col()
+        .gap_4()
+        .child(theme_card)
+        .child(close_card)
+        .child(typo_card)
+        .into_any_element()
+}

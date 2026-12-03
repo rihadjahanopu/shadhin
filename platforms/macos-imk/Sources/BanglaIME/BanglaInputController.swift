@@ -16,7 +16,8 @@ final class BanglaInputController: IMKInputController {
 
     override func activateServer(_ sender: Any!) {
         MainActor.assumeIsolated {
-            let _ = BanglaSessionPool.shared.adopt(controller: self, client: sender ?? self.client())
+            let session = BanglaSessionPool.shared.adopt(controller: self, client: sender ?? self.client())
+            BanglaSessionPool.shared.syncConfig(session: session)
         }
     }
 

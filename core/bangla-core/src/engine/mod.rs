@@ -1,12 +1,18 @@
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use bitflags::bitflags;
+use unicode_normalization::UnicodeNormalization;
 
+use crate::config::{
+    config_dir_mtime, default_config_dir, load_config_dir, AppConfig, FixedLayoutOptions,
+    LocaleVariant, PhoneticOptions, MAX_AUTOCORRECT_RULES,
+};
 use crate::dict::{fold_bengali_key, Dict};
 use crate::error::BanglaError;
-use crate::layout::{map_fixed_ascii, LayoutKind};
+use crate::layout::{map_fixed_ascii_with_options, LayoutKind};
 use crate::phonetic::PhoneticTransliterator;
 
 /// Maximum phonetic raw ASCII buffer length before forcing a commit to prevent unbounded state.
@@ -88,6 +94,9 @@ pub struct KeyEvent {
 pub struct EngineConfig {
     pub layout: LayoutKind,
     pub max_candidates: usize,
+    pub phonetic: PhoneticOptions,
+    pub fixed: FixedLayoutOptions,
+    pub locale: LocaleVariant,
 }
 
 impl Default for EngineConfig {
@@ -95,6 +104,9 @@ impl Default for EngineConfig {
         Self {
             layout: LayoutKind::Phonetic,
             max_candidates: MAX_CANDIDATES,
+            phonetic: PhoneticOptions::default(),
+            fixed: FixedLayoutOptions::default(),
+            locale: LocaleVariant::BnBd,
         }
     }
 }
@@ -122,8 +134,11 @@ pub struct Engine {
     selected_candidate: usize,
     recent_picks: VecDeque<String>,
     user_dict: HashMap<String, u64>,
+    autocorrect_rules: HashMap<String, String>,
     prev_committed_word: String,
     session_bigrams: HashMap<(String, String), u64>,
+    pending_fixed_kar: Option<char>,
+    pending_fixed_chandrabindu: bool,
 }
 
 impl Default for Engine {
@@ -156,9 +171,106 @@ impl Engine {
             selected_candidate: 0,
             recent_picks: VecDeque::with_capacity(MAX_RECENT_PICKS),
             user_dict: HashMap::new(),
+            autocorrect_rules: HashMap::new(),
             prev_committed_word: String::new(),
             session_bigrams: HashMap::new(),
+            pending_fixed_kar: None,
+            pending_fixed_chandrabindu: false,
         }
+    }
+
+    pub fn config(&self) -> &EngineConfig {
+        &self.config
+    }
+
+    pub fn set_phonetic_options(&mut self, opts: PhoneticOptions) {
+        self.config.phonetic = opts;
+        if self.config.layout == LayoutKind::Phonetic && !self.raw_buffer.is_empty() {
+            self.recompute_phonetic();
+        }
+    }
+
+    pub fn set_fixed_options(&mut self, opts: FixedLayoutOptions) {
+        if opts.modern_kar_reorder {
+            self.pending_fixed_kar = None;
+            self.pending_fixed_chandrabindu = false;
+        }
+        self.config.fixed = opts;
+    }
+
+    /// Applies an `AppConfig` snapshot cleanly without resetting unrelated dictionary state.
+    pub fn apply_config(&mut self, cfg: &AppConfig) {
+        if self.config.layout != cfg.layout {
+            self.reset();
+            self.config.layout = cfg.layout;
+        }
+        self.config.max_candidates = cfg.max_candidates.clamp(1, MAX_CANDIDATES);
+        self.config.phonetic = cfg.phonetic;
+        if cfg.fixed.modern_kar_reorder {
+            self.pending_fixed_kar = None;
+        }
+        self.config.fixed = cfg.fixed;
+        self.config.locale = cfg.locale;
+
+        self.autocorrect_rules.clear();
+        for (roman, bangla) in cfg.autocorrect_rules.iter().take(MAX_AUTOCORRECT_RULES) {
+            self.add_autocorrect_rule(roman, bangla);
+        }
+
+        self.user_dict.clear();
+        for (word, freq) in cfg.user_words.iter().take(MAX_USER_WORDS) {
+            self.add_user_word(word, *freq);
+        }
+    }
+
+    /// Registers a custom Roman-to-Bengali AutoCorrect rule in bounded memory.
+    pub fn add_autocorrect_rule(&mut self, roman: &str, bangla: &str) -> bool {
+        let r = roman.trim();
+        let folded = fold_bengali_key(bangla.trim());
+        let b = folded.as_ref();
+        if r.is_empty() || b.is_empty() {
+            return false;
+        }
+        if !self.autocorrect_rules.contains_key(r)
+            && self.autocorrect_rules.len() >= MAX_AUTOCORRECT_RULES
+        {
+            return false;
+        }
+        self.autocorrect_rules.insert(r.to_owned(), b.to_owned());
+        true
+    }
+
+    /// Clears learned session overrides, bigrams, custom words, and AutoCorrect rules.
+    pub fn clear_user_data(&mut self) {
+        self.recent_picks.clear();
+        self.session_bigrams.clear();
+        self.user_dict.clear();
+        self.autocorrect_rules.clear();
+        self.prev_committed_word.clear();
+    }
+
+    /// Cheaply checks `dir` mtime and reloads config + custom rules only when changed.
+    pub fn reload_from_dir_if_changed(
+        &mut self,
+        dir: &Path,
+        last_mtime: &mut Option<SystemTime>,
+    ) -> bool {
+        let current = config_dir_mtime(dir);
+        if current.is_some() && current != *last_mtime {
+            let cfg = load_config_dir(dir);
+            self.apply_config(&cfg);
+            *last_mtime = current;
+            return true;
+        }
+        false
+    }
+
+    /// Convenience helper reloading from `default_config_dir()` if present and modified.
+    pub fn reload_default_config_if_changed(&mut self, last_mtime: &mut Option<SystemTime>) -> bool {
+        if let Some(dir) = default_config_dir() {
+            return self.reload_from_dir_if_changed(&dir, last_mtime);
+        }
+        false
     }
 
     /// Registers a runtime user-defined Bengali word in the bounded session overlay lexicon.
@@ -195,7 +307,7 @@ impl Engine {
     }
 
     pub fn is_composing(&self) -> bool {
-        !self.raw_buffer.is_empty()
+        !self.raw_buffer.is_empty() || self.pending_fixed_kar.is_some()
     }
 
     pub fn raw_buffer(&self) -> &str {
@@ -220,11 +332,26 @@ impl Engine {
         self.preedit.clear();
         self.candidates.clear();
         self.selected_candidate = 0;
+        self.pending_fixed_kar = None;
+        self.pending_fixed_chandrabindu = false;
         EngineAction::default()
     }
 
     /// Flushes the currently active composition as committed text (e.g. on FocusOut).
     pub fn commit_preedit(&mut self) -> EngineAction {
+        if let Some(kar) = self.pending_fixed_kar.take() {
+            let mut commit = kar.to_string();
+            if std::mem::take(&mut self.pending_fixed_chandrabindu) {
+                commit.push('ঁ');
+            }
+            self.preedit.clear();
+            let commit = commit.nfc().collect();
+            return EngineAction {
+                consume: true,
+                commit,
+                ..EngineAction::default()
+            };
+        }
         if self.raw_buffer.is_empty() {
             return EngineAction::default();
         }
@@ -342,8 +469,23 @@ impl Engine {
                     ..EngineAction::default()
                 }
             }
-            KeyCode::Down | KeyCode::Tab => {
+            KeyCode::Down => {
                 if self.candidates.is_empty() {
+                    return self.current_unconsumed_action();
+                }
+                self.selected_candidate = (self.selected_candidate + 1) % self.candidates.len();
+                self.preedit = self.selected_text().to_owned();
+                EngineAction {
+                    consume: true,
+                    preedit: self.preedit.clone(),
+                    commit: String::new(),
+                    candidates: self.candidates.clone(),
+                    selected_candidate: self.selected_candidate,
+                    cursor_chars: self.preedit.chars().count(),
+                }
+            }
+            KeyCode::Tab => {
+                if !self.config.phonetic.tab_browses_candidates || self.candidates.is_empty() {
                     return self.current_unconsumed_action();
                 }
                 self.selected_candidate = (self.selected_candidate + 1) % self.candidates.len();
@@ -382,18 +524,155 @@ impl Engine {
     }
 
     fn process_fixed_layout(&mut self, ev: KeyEvent) -> EngineAction {
-        if ev.code != KeyCode::Char {
-            return EngineAction::default();
-        }
-        let ch = ev.ascii as char;
-        if let Some(mapped) = map_fixed_ascii(self.config.layout, ch) {
-            EngineAction {
-                consume: true,
-                commit: mapped.to_owned(),
-                ..EngineAction::default()
+        match ev.code {
+            KeyCode::Backspace => {
+                if self.pending_fixed_kar.is_some() {
+                    if self.pending_fixed_chandrabindu {
+                        self.pending_fixed_chandrabindu = false;
+                        self.preedit = self
+                            .pending_fixed_kar
+                            .map(|k| k.to_string())
+                            .unwrap_or_default();
+                    } else {
+                        self.pending_fixed_kar = None;
+                        self.preedit.clear();
+                    }
+                    return EngineAction {
+                        consume: true,
+                        preedit: self.preedit.clone(),
+                        cursor_chars: self.preedit.chars().count(),
+                        ..EngineAction::default()
+                    };
+                }
+                return EngineAction::default();
             }
-        } else {
-            EngineAction::default()
+            KeyCode::Escape => {
+                if self.pending_fixed_kar.take().is_some() {
+                    self.pending_fixed_chandrabindu = false;
+                    self.preedit.clear();
+                    return EngineAction {
+                        consume: true,
+                        ..EngineAction::default()
+                    };
+                }
+                return EngineAction::default();
+            }
+            KeyCode::Enter => {
+                if let Some(kar) = self.pending_fixed_kar.take() {
+                    let mut commit = kar.to_string();
+                    if std::mem::take(&mut self.pending_fixed_chandrabindu) {
+                        commit.push('ঁ');
+                    }
+                    self.preedit.clear();
+                    return EngineAction {
+                        consume: true,
+                        commit: commit.nfc().collect(),
+                        ..EngineAction::default()
+                    };
+                }
+                return EngineAction::default();
+            }
+            KeyCode::Space => {
+                if let Some(kar) = self.pending_fixed_kar.take() {
+                    let mut commit = kar.to_string();
+                    if std::mem::take(&mut self.pending_fixed_chandrabindu) {
+                        commit.push('ঁ');
+                    }
+                    commit.push(' ');
+                    self.preedit.clear();
+                    return EngineAction {
+                        consume: true,
+                        commit: commit.nfc().collect(),
+                        ..EngineAction::default()
+                    };
+                }
+                return EngineAction::default();
+            }
+            KeyCode::Char => {}
+            _ => return EngineAction::default(),
+        }
+
+        let ch = ev.ascii as char;
+        let mapped = map_fixed_ascii_with_options(
+            self.config.layout,
+            ch,
+            self.config.fixed.bengali_numpad,
+        );
+
+        let Some(mapped) = mapped else {
+            if let Some(kar) = self.pending_fixed_kar.take() {
+                self.preedit.clear();
+                let mut commit = kar.to_string();
+                if std::mem::take(&mut self.pending_fixed_chandrabindu) {
+                    commit.push('ঁ');
+                }
+                commit.push(ch);
+                return EngineAction {
+                    consume: true,
+                    commit: commit.nfc().collect(),
+                    ..EngineAction::default()
+                };
+            }
+            return EngineAction::default();
+        };
+
+        // Classic fixed typing (`modern_kar_reorder == false`): allow pre-base kars (`ি`, `ে`, `ৈ`)
+        // typed immediately before a consonant to swap cleanly into canonical NFC order.
+        if !self.config.fixed.modern_kar_reorder && self.pending_fixed_kar.is_none() {
+            if let Some(kar) = single_prebase_kar(mapped) {
+                self.pending_fixed_kar = Some(kar);
+                self.preedit = kar.to_string();
+                return EngineAction {
+                    consume: true,
+                    preedit: self.preedit.clone(),
+                    cursor_chars: 1,
+                    ..EngineAction::default()
+                };
+            }
+        }
+
+        if let Some(kar) = self.pending_fixed_kar {
+            if self.config.fixed.fix_chandrabindu && mapped == "ঁ" {
+                self.pending_fixed_chandrabindu = true;
+                self.preedit = format!("{kar}ঁ");
+                return EngineAction {
+                    consume: true,
+                    preedit: self.preedit.clone(),
+                    cursor_chars: self.preedit.chars().count(),
+                    ..EngineAction::default()
+                };
+            }
+        }
+
+        if let Some(pending) = self.pending_fixed_kar.take() {
+            let had_cb = std::mem::take(&mut self.pending_fixed_chandrabindu);
+            self.preedit.clear();
+            let mut combined = String::with_capacity(mapped.len() + 8);
+            let starts_with_cons = mapped.chars().next().is_some_and(is_bengali_consonant);
+            if starts_with_cons {
+                combined.push_str(mapped);
+                combined.push(pending);
+                if had_cb {
+                    combined.push('ঁ');
+                }
+            } else {
+                combined.push(pending);
+                if had_cb {
+                    combined.push('ঁ');
+                }
+                combined.push_str(mapped);
+            }
+            return EngineAction {
+                consume: true,
+                commit: combined.nfc().collect(),
+                ..EngineAction::default()
+            };
+        }
+
+        EngineAction {
+            consume: true,
+            commit: mapped.to_owned(),
+            ..EngineAction::default()
         }
     }
 
@@ -414,6 +693,29 @@ impl Engine {
                 candidates: self.candidates.clone(),
                 selected_candidate: self.selected_candidate,
                 cursor_chars: self.preedit.chars().count(),
+            };
+        }
+
+        if ch == '|' && self.config.phonetic.pipe_to_dot {
+            if self.raw_buffer.is_empty() {
+                return EngineAction {
+                    consume: true,
+                    commit: ".".to_owned(),
+                    ..EngineAction::default()
+                };
+            }
+            let word = self.selected_text().to_owned();
+            if self.selected_candidate > 0 {
+                self.record_recent_pick(&word);
+            }
+            self.record_committed_word(&word, true);
+            let mut commit = word;
+            commit.push('.');
+            self.reset();
+            return EngineAction {
+                consume: true,
+                commit,
+                ..EngineAction::default()
             };
         }
 
@@ -504,12 +806,32 @@ impl Engine {
             return;
         }
         let max_cands = self.config.max_candidates.clamp(1, MAX_CANDIDATES);
+        let opts = self.config.phonetic;
         let mut cands = self
             .transliterator
-            .candidates(&self.raw_buffer, &self.dict, max_cands);
+            .candidates_with_options(&self.raw_buffer, &self.dict, max_cands, opts);
 
-        // Merge custom user overlay words matching any phonetic variant (or prefix).
-        if !self.user_dict.is_empty() {
+        // Apply custom user AutoCorrect overrides ahead of dictionary results when enabled.
+        if opts.auto_correct && !self.autocorrect_rules.is_empty() {
+            let custom_hit = self.autocorrect_rules.get(&self.raw_buffer).or_else(|| {
+                if opts.case_sensitive_shortcuts {
+                    None
+                } else {
+                    self.autocorrect_rules
+                        .get(&self.raw_buffer.to_ascii_lowercase())
+                }
+            });
+            if let Some(replacement) = custom_hit {
+                if let Some(pos) = cands.iter().position(|c| c == replacement) {
+                    cands.remove(pos);
+                }
+                cands.insert(0, replacement.clone());
+                cands.truncate(max_cands);
+            }
+        }
+
+        // Merge custom user overlay words matching any phonetic variant.
+        if opts.dictionary_prediction && !self.user_dict.is_empty() {
             let variants = self.transliterator.variants(&self.raw_buffer);
             let mut user_hits: Vec<(String, u64)> = Vec::new();
             for variant in &variants {
@@ -529,14 +851,14 @@ impl Engine {
 
         // Context bigram boost: if `(prev_committed_word, cand)` was previously used in-session,
         // promote the highest-count bigram follow-up cleanly.
-        if !self.prev_committed_word.is_empty() && cands.len() > 1 {
+        if opts.enable_bigrams && !self.prev_committed_word.is_empty() && cands.len() > 1 {
             let mut best_pos: Option<(usize, u64)> = None;
             for (idx, cand) in cands.iter().enumerate() {
                 if let Some(&count) = self
                     .session_bigrams
                     .get(&(self.prev_committed_word.clone(), cand.clone()))
                 {
-                    if count > 0 && best_pos.map_or(true, |(_, best)| count > best) {
+                    if count > 0 && best_pos.is_none_or(|(_, best)| count > best) {
                         best_pos = Some((idx, count));
                     }
                 }
@@ -560,16 +882,24 @@ impl Engine {
             }
         }
 
-        self.candidates = cands;
+        let primary_or_best = cands.first().cloned().unwrap_or_else(|| {
+            self.transliterator
+                .transliterate_with_options(&self.raw_buffer, opts)
+        });
+        if opts.show_preview {
+            self.candidates = cands;
+        } else {
+            self.candidates.clear();
+        }
         self.selected_candidate = 0;
-        self.preedit = self
-            .candidates
-            .first()
-            .cloned()
-            .unwrap_or_else(|| self.transliterator.transliterate(&self.raw_buffer));
+        self.preedit = primary_or_best;
     }
 
     fn record_committed_word(&mut self, word: &str, ends_sentence: bool) {
+        if !self.config.phonetic.enable_bigrams {
+            self.prev_committed_word.clear();
+            return;
+        }
         let word = word.trim();
         if !word.is_empty() && !self.prev_committed_word.is_empty() {
             let key = (self.prev_committed_word.clone(), word.to_owned());
@@ -620,4 +950,18 @@ impl Engine {
 
 fn is_phonetic_composition_char(ch: char) -> bool {
     ch.is_ascii_alphanumeric() || matches!(ch, '`' | '^' | ':' | '\'')
+}
+
+fn single_prebase_kar(s: &str) -> Option<char> {
+    let mut chars = s.chars();
+    let ch = chars.next()?;
+    if chars.next().is_none() && matches!(ch, 'ি' | 'ে' | 'ৈ') {
+        Some(ch)
+    } else {
+        None
+    }
+}
+
+fn is_bengali_consonant(ch: char) -> bool {
+    matches!(ch, 'ক'..='হ' | '\u{09DC}' | '\u{09DD}' | '\u{09DF}')
 }

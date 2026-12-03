@@ -34,6 +34,7 @@ class BanglaEnginePlugin final : public fcitx::InputMethodEngineV2 {
 public:
     explicit BanglaEnginePlugin(fcitx::Instance* instance);
 
+    void activate(const fcitx::InputMethodEntry& entry, fcitx::InputContextEvent& event) override;
     void keyEvent(const fcitx::InputMethodEntry& entry, fcitx::KeyEvent& event) override;
     void reset(const fcitx::InputMethodEntry& entry, fcitx::InputContextEvent& event) override;
     void deactivate(const fcitx::InputMethodEntry& entry, fcitx::InputContextEvent& event) override;

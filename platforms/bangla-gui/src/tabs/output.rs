@@ -1,0 +1,187 @@
+use bangla_core::{LocaleVariant, OutputEncoding};
+use gpui::{div, prelude::*, AnyElement, ClipboardItem, Entity, SharedString, Window};
+
+use bangla_gui_support::ansi_converter::{bijoy_ansi_to_unicode, unicode_to_bijoy_ansi};
+use crate::app_state::AppState;
+use crate::text_field::{render_text_field, TextField};
+use bangla_gui_support::theme::ThemePalette;
+use crate::ui_widgets::{
+    action_button, info_banner, pill_chip, radio_row, section_card,
+};
+
+pub fn render_output_tab(
+    state: &Entity<AppState>,
+    ansi_source: &Entity<TextField>,
+    to_bijoy: bool,
+    on_toggle_dir: impl Fn(bool, &mut gpui::App) + Clone + 'static,
+    palette: &ThemePalette,
+    window: &Window,
+    cx: &gpui::App,
+) -> AnyElement {
+    let st_read = state.read(cx);
+    let draft = &st_read.draft;
+    let ui_font: SharedString = draft.ui_font.clone().into();
+    let src = ansi_source.read(cx).text().to_owned();
+    let converted = if to_bijoy {
+        unicode_to_bijoy_ansi(&src)
+    } else {
+        bijoy_ansi_to_unicode(&src)
+    };
+
+    let encoding_card = section_card(
+        "Global Output Encoding & Locale Profile",
+        Some("Controls global output standard and Bengali regional language tag."),
+        palette,
+    )
+    .child(radio_row(
+        "out-unicode",
+        "Output as Unicode (UTF-8 / UTF-16 NFC — Recommended)",
+        "Universal standard required by modern browsers, Office apps, Wayland, macOS IMK, and Win11 AppContainer.",
+        draft.output_encoding == OutputEncoding::Unicode,
+        palette,
+        {
+            let st = state.clone();
+            move |_, _, cx| st.update(cx, |s, cx| { s.draft.output_encoding = OutputEncoding::Unicode; cx.notify(); })
+        },
+    ))
+    .child(radio_row(
+        "out-ansi-helper",
+        "Legacy ANSI Helper Workflow (Show Bijoy ANSI Converter & Reminder)",
+        "Note: Modern sandboxed IMEs strictly inject Unicode; use the integrated converter below to paste into legacy DTP apps.",
+        draft.output_encoding == OutputEncoding::LegacyAnsiHelper,
+        palette,
+        {
+            let st = state.clone();
+            move |_, _, cx| st.update(cx, |s, cx| { s.draft.output_encoding = OutputEncoding::LegacyAnsiHelper; cx.notify(); })
+        },
+    ))
+    .child(
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .pt_2()
+            .child(div().text_xs().text_color(palette.text_secondary).child("Active Bengali Locale Tag:"))
+            .children(LocaleVariant::ALL.iter().map(|&loc| {
+                let st = state.clone();
+                pill_chip(
+                    format!("loc-{}", loc.as_str()),
+                    loc.label(),
+                    draft.locale == loc,
+                    palette,
+                    move |_, _, cx| st.update(cx, |s, cx| { s.draft.locale = loc; cx.notify(); }),
+                )
+            })),
+    );
+
+    let on_b1 = on_toggle_dir.clone();
+    let on_b2 = on_toggle_dir;
+    let converter_card = section_card(
+        "Unicode <-> Legacy Bijoy ANSI Converter",
+        Some("Convert ready Bengali text safely without unsafe global hooks or clipboard sniffing."),
+        palette,
+    )
+    .child(
+        div()
+            .flex()
+            .gap_2()
+            .child(pill_chip(
+                "conv-u2b",
+                "Unicode -> Bijoy ANSI",
+                to_bijoy,
+                palette,
+                move |_, _, cx| on_b1(true, cx),
+            ))
+            .child(pill_chip(
+                "conv-b2u",
+                "Bijoy ANSI -> Unicode NFC",
+                !to_bijoy,
+                palette,
+                move |_, _, cx| on_b2(false, cx),
+            )),
+    )
+    .child(render_text_field(ansi_source, "ansi-src-input", palette, window, cx))
+    .child(
+        div()
+            .p_3()
+            .rounded_md()
+            .bg(palette.bg_input)
+            .border_1()
+            .border_color(palette.border)
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .child(
+                div()
+                    .text_sm()
+                    .font_family(ui_font)
+                    .text_color(palette.text_primary)
+                    .flex_1()
+                    .child(if converted.is_empty() {
+                        "Converted output appears here...".to_owned()
+                    } else {
+                        converted.clone()
+                    }),
+            )
+            .child(action_button(
+                "conv-copy",
+                "Copy Result",
+                true,
+                palette,
+                {
+                    let st = state.clone();
+                    let res = converted.clone();
+                    move |_, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(res.clone()));
+                        st.update(cx, |s, cx| {
+                            s.status_message = Some("Copied converted text to clipboard.".to_owned());
+                            cx.notify();
+                        });
+                    }
+                },
+            )),
+    );
+
+    let diag_card = section_card(
+        "Engine Diagnostics, `wgpu` Adapter & About Bangla IME",
+        Some("Offline-first Rust IME + GPUI / wgpu Settings & Tray companion."),
+        palette,
+    )
+    .child(info_banner(
+        format!(
+            "GPU Renderer: {} ({}, {}) | Config Dir: {} | Core: bangla-core 0.1.0 (#![deny(unsafe_code)]) | License: MIT OR Apache-2.0",
+            st_read.gpu_info.name,
+            st_read.gpu_info.backend,
+            st_read.gpu_info.device_type,
+            st_read.config_dir.display()
+        ),
+        false,
+        palette,
+    ))
+    .child(
+        div()
+            .flex()
+            .justify_end()
+            .pt_1()
+            .child(action_button(
+                "out-restore-all",
+                "Restore All Avro Settings Defaults",
+                false,
+                palette,
+                {
+                    let st = state.clone();
+                    move |_, _, cx| st.update(cx, |s, cx| s.restore_defaults(cx))
+                },
+            )),
+    );
+
+    div()
+        .flex()
+        .flex_col()
+        .gap_4()
+        .child(encoding_card)
+        .child(converter_card)
+        .child(diag_card)
+        .into_any_element()
+}

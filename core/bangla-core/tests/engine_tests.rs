@@ -4,7 +4,9 @@ use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use bangla_core::{
-    fold_bengali_key, Dict, Engine, EngineAction, KeyCode, KeyEvent, LayoutKind, Modifiers,
+    fold_bengali_key, layout_keycaps, load_config_dir, save_config_dir, AppConfig,
+    CandidateScale, Dict, Engine, EngineAction, FixedLayoutOptions, HotkeyBinding, KeyCode,
+    KeyEvent, LayoutKind, LocaleVariant, Modifiers, PhoneticOptions, ThemeKind,
     MAX_LEVENSHTEIN_QUERY_BYTES, MAX_RAW_BUFFER_LEN,
 };
 use proptest::prelude::*;
@@ -125,7 +127,7 @@ fn bounded_levenshtein_handles_oversized_and_complex_queries_without_panic() {
     assert!(fallback.len() <= 5);
 
     // Query near byte limit with high edit distance still caps safely.
-    let near_limit = "বাংলাদেশ".repeat(1);
+    let near_limit = "বাংলাদেশ".to_string();
     let results = dict.fuzzy_matches(&near_limit, 99, 5);
     assert!(results.iter().any(|c| c.word == "বাংলাদেশ"));
 }
@@ -256,6 +258,93 @@ fn buffer_overflow_flushes_cleanly_at_max_raw_buffer_len() {
     }
     assert!(!total_commits.is_empty());
     assert!(engine.raw_buffer().len() <= MAX_RAW_BUFFER_LEN);
+}
+
+#[test]
+fn config_ini_and_tsv_roundtrip_and_options_behavior() {
+    let mut cfg = AppConfig {
+        layout: LayoutKind::Probhat,
+        theme: ThemeKind::AvroClassicBlue,
+        candidate_scale: CandidateScale::Comfortable,
+        locale: LocaleVariant::BnIn,
+        mode_hotkey: HotkeyBinding::CtrlSpace,
+        autocorrect_rules: vec![("brb".into(), "এখনি আসছি".into())],
+        user_words: vec![("রাস্ট".into(), 900_000)],
+        ..Default::default()
+    };
+    cfg.phonetic.pipe_to_dot = true;
+    cfg.phonetic.tab_browses_candidates = false;
+    cfg.fixed.modern_kar_reorder = false;
+    cfg.fixed.bengali_numpad = false;
+
+    let ini = cfg.to_ini();
+    let mut parsed = AppConfig::from_ini(&ini);
+    parsed.autocorrect_rules = cfg.autocorrect_rules.clone();
+    parsed.user_words = cfg.user_words.clone();
+    assert_eq!(parsed, cfg);
+
+    let tmp_dir = std::env::temp_dir().join(format!(
+        "bangla_cfg_test_{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    save_config_dir(&tmp_dir, &cfg).expect("save config dir");
+    let loaded = load_config_dir(&tmp_dir);
+    assert_eq!(loaded, cfg);
+
+    let mut engine = Engine::new();
+    let mut mtime = None;
+    assert!(engine.reload_from_dir_if_changed(&tmp_dir, &mut mtime));
+    assert!(!engine.reload_from_dir_if_changed(&tmp_dir, &mut mtime));
+
+    // Classic pre-base kar reordering on Probhat: `i` (`ি`) + `k` (`ক`) -> `"কি"`
+    let pre = engine.process_key(press_char('i'));
+    assert!(pre.consume);
+    assert_eq!(pre.preedit, "ি");
+    assert_eq!(pre.commit, "");
+    let committed = engine.process_key(press_char('k'));
+    assert_eq!(committed.commit, "কি");
+
+    // Classic Chandrabindu auto-fix: `i` (`ি`) + `>` (`ঁ`) + `k` (`ক`) -> `"কিঁ"`
+    let pre2 = engine.process_key(press_char('i'));
+    assert_eq!(pre2.preedit, "ি");
+    let pre_cb = engine.process_key(press_char('>'));
+    assert_eq!(pre_cb.preedit, "িঁ");
+    let committed_cb = engine.process_key(press_char('k'));
+    assert_eq!(committed_cb.commit, "কিঁ");
+
+    // Disabled Bengali numpad leaves ASCII digits unconsumed
+    let digit = engine.process_key(press_char('5'));
+    assert!(!digit.consume);
+
+    // Custom AutoCorrect & Pipe->Dot & Tab toggle in Phonetic mode
+    engine.set_layout(LayoutKind::Phonetic);
+    for ch in "brb".chars() {
+        engine.process_key(press_char(ch));
+    }
+    assert_eq!(engine.candidates().first().map(String::as_str), Some("এখনি আসছি"));
+    let tab = engine.process_key(press_code(KeyCode::Tab));
+    assert!(!tab.consume, "Tab should pass through when tab_browses_candidates is false");
+    let pipe = engine.process_key(press_char('|'));
+    assert_eq!(pipe.commit, "এখনি আসছি.");
+
+    // Disabled dictionary prediction keeps direct literal transliteration
+    engine.set_phonetic_options(PhoneticOptions {
+        dictionary_prediction: false,
+        auto_vowel_forming: false,
+        ..PhoneticOptions::default()
+    });
+    assert_eq!(type_str(&mut engine, "ko"), "কঅ");
+
+    // Layout keycaps exposed cleanly for UI viewer
+    let caps = layout_keycaps(LayoutKind::Probhat);
+    assert!(caps.iter().any(|k| k.ascii_normal == 'k' && k.bengali_normal == "ক"));
+
+    // Reset fixed defaults check
+    engine.set_fixed_options(FixedLayoutOptions::default());
+    let _ = fs::remove_dir_all(&tmp_dir);
 }
 
 proptest! {

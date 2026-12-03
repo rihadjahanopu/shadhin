@@ -43,12 +43,21 @@ static ROMAN_SHORTCUTS: &[(&str, &[&str])] = &[
     ("upodesh", &["উপদেশ"]),
 ];
 
-/// Returns canonical NFC shortcut candidates matching `raw_ascii` (case-sensitive
-/// lowercase or ascii-lowercased match).
-pub(crate) fn shortcut_candidates(raw_ascii: &str) -> Vec<String> {
+/// Returns read-only built-in clean-room shortcut table for settings & layout display.
+pub fn builtin_shortcuts() -> &'static [(&'static str, &'static [&'static str])] {
+    ROMAN_SHORTCUTS
+}
+
+/// Returns canonical NFC shortcut candidates matching `raw_ascii`.
+pub(crate) fn shortcut_candidates(raw_ascii: &str, case_sensitive: bool) -> Vec<String> {
     let lower = raw_ascii.to_ascii_lowercase();
     for &(key, targets) in ROMAN_SHORTCUTS {
-        if key == raw_ascii || key == lower {
+        let matches = if case_sensitive {
+            key == raw_ascii
+        } else {
+            key == raw_ascii || key == lower
+        };
+        if matches {
             return targets
                 .iter()
                 .map(|w| fold_bengali_key(w).into_owned())

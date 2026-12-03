@@ -7,6 +7,7 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
 
 use bangla_core::{Engine, EngineAction, LayoutKind};
 use zbus::zvariant::{Array, Dict, OwnedObjectPath, OwnedValue, Signature, StructureBuilder, Value};
@@ -41,6 +42,8 @@ pub enum IbusCommand {
 #[derive(Debug)]
 pub struct IbusSessionState {
     engine: Engine,
+    last_config_mtime: Option<SystemTime>,
+    pinned_layout: Option<LayoutKind>,
     capabilities: u32,
     preedit_visible: bool,
     lookup_visible: bool,
@@ -54,12 +57,33 @@ impl Default for IbusSessionState {
 
 impl IbusSessionState {
     pub fn new() -> Self {
+        let mut engine = Engine::new();
+        let mut last_config_mtime = None;
+        engine.reload_default_config_if_changed(&mut last_config_mtime);
         Self {
-            engine: Engine::new(),
+            engine,
+            last_config_mtime,
+            pinned_layout: None,
             capabilities: IBUS_CAP_PREEDIT_TEXT | IBUS_CAP_FOCUS,
             preedit_visible: false,
             lookup_visible: false,
         }
+    }
+
+    pub fn sync_config(&mut self) {
+        if self
+            .engine
+            .reload_default_config_if_changed(&mut self.last_config_mtime)
+        {
+            if let Some(layout) = self.pinned_layout {
+                self.engine.set_layout(layout);
+            }
+        }
+    }
+
+    pub fn pin_layout(&mut self, layout: LayoutKind) -> Vec<IbusCommand> {
+        self.pinned_layout = Some(layout);
+        self.set_layout(layout)
     }
 
     pub fn set_capabilities(&mut self, caps: u32) {
@@ -264,6 +288,12 @@ impl BanglaIbusEngine {
     }
 }
 
+impl Default for BanglaIbusEngine {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 #[interface(name = "org.freedesktop.IBus.Engine")]
 impl BanglaIbusEngine {
     async fn process_key_event(
@@ -294,6 +324,9 @@ impl BanglaIbusEngine {
     }
 
     async fn focus_in(&self) -> zbus::fdo::Result<()> {
+        if let Ok(mut guard) = self.state.lock() {
+            guard.sync_config();
+        }
         Ok(())
     }
 
@@ -326,6 +359,9 @@ impl BanglaIbusEngine {
     }
 
     async fn enable(&self) -> zbus::fdo::Result<()> {
+        if let Ok(mut guard) = self.state.lock() {
+            guard.sync_config();
+        }
         Ok(())
     }
 
@@ -423,6 +459,12 @@ impl BanglaIbusFactory {
     }
 }
 
+impl Default for BanglaIbusFactory {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 #[interface(name = "org.freedesktop.IBus.Factory")]
 impl BanglaIbusFactory {
     async fn create_engine(
@@ -435,11 +477,11 @@ impl BanglaIbusFactory {
         let engine = BanglaIbusEngine::new();
         if engine_name.contains("probhat") {
             if let Ok(mut guard) = engine.state.lock() {
-                guard.set_layout(LayoutKind::Probhat);
+                guard.pin_layout(LayoutKind::Probhat);
             }
         } else if engine_name.contains("jatiya") {
             if let Ok(mut guard) = engine.state.lock() {
-                guard.set_layout(LayoutKind::Jatiya);
+                guard.pin_layout(LayoutKind::Jatiya);
             }
         }
         let path = OwnedObjectPath::try_from(path_str)

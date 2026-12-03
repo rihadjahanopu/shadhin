@@ -1,0 +1,213 @@
+use bangla_core::{CloseAction, LayoutKind};
+use gpui::{div, prelude::*, Context, Entity, MouseButton, SharedString, Window};
+use xgpui_shader::painted;
+
+use crate::app_state::{open_layout_viewer, open_or_focus_settings, AppState, SettingsTab};
+use bangla_gui_support::gpu_surface::make_gpu_paint;
+use crate::ui_widgets::action_button;
+
+/// Floating Avro Top Bar window featuring GPU frosted WGSL backdrop, focus opacity fade,
+/// instant Mode toggle (`বাংলা` / `English`), layout selector, Viewer/Avro Mouse launchers,
+/// Settings trigger, and `Jump to System Tray` action.
+pub struct TopBarWindow {
+    state: Entity<AppState>,
+    hovered: bool,
+    confirming_exit: bool,
+}
+
+impl TopBarWindow {
+    pub fn new(state: Entity<AppState>) -> Self {
+        Self {
+            state,
+            hovered: false,
+            confirming_exit: false,
+        }
+    }
+}
+
+impl gpui::Render for TopBarWindow {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let st = self.state.read(cx);
+        let palette = st.palette();
+        let bangla = st.bangla_mode;
+        let active_layout = st.draft.layout;
+        let ui_font: SharedString = st.draft.ui_font.clone().into();
+        let confirm_exit = st.draft.confirm_on_exit;
+        let close_action = st.draft.close_action;
+        let shader = st.shader_surface.clone();
+        let inactive_alpha = f32::from(st.draft.top_bar_opacity_pct) / 100.0;
+        let alpha = if !st.draft.fade_when_inactive || self.hovered || window.is_window_active() {
+            0.98
+        } else {
+            inactive_alpha
+        };
+
+        let next_layout = match active_layout {
+            LayoutKind::Phonetic => LayoutKind::Probhat,
+            LayoutKind::Probhat => LayoutKind::Jatiya,
+            LayoutKind::Jatiya => LayoutKind::Phonetic,
+        };
+
+        let st_mode = self.state.clone();
+        let st_cycle = self.state.clone();
+        let st_viewer = self.state.clone();
+        let st_mouse = self.state.clone();
+        let st_settings = self.state.clone();
+        let st_close = self.state.clone();
+
+        painted()
+            .size_full()
+            .rounded_full()
+            .border_1()
+            .border_color(palette.border_strong)
+            .bg_paint(make_gpu_paint(
+                shader.as_ref(),
+                &palette,
+                if bangla { [0.22, 0.5] } else { [0.78, 0.5] },
+                0.85,
+                22.0,
+                Some(alpha),
+            ))
+            .child(
+                div()
+                    .id("avro-top-bar")
+                    .size_full()
+                    .px_2p5()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_1p5()
+                    .on_hover(cx.listener(|this, hovered, _, cx| {
+                        this.hovered = *hovered;
+                        cx.notify();
+                    }))
+                    .on_mouse_down(MouseButton::Left, |_, window, _| {
+                        window.start_window_move();
+                    })
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .child(
+                                div()
+                                    .px_2()
+                                    .py_1()
+                                    .rounded_full()
+                                    .bg(palette.bg_elevated)
+                                    .text_xs()
+                                    .font_weight(gpui::FontWeight::BOLD)
+                                    .text_color(palette.accent)
+                                    .child("Avro"),
+                            )
+                            .child(
+                                div()
+                                    .font_family(ui_font.clone())
+                                    .child(action_button(
+                                        "tb-mode-toggle",
+                                        if bangla { "বাংলা Mode" } else { "English Mode" },
+                                        bangla,
+                                        &palette,
+                                        move |_, _, cx| st_mode.update(cx, |s, cx| s.toggle_mode(cx)),
+                                    )),
+                            )
+                            .child(action_button(
+                                "tb-layout-cycle",
+                                active_layout.display_name(),
+                                false,
+                                &palette,
+                                move |_, _, cx| {
+                                    st_cycle.update(cx, |s, cx| s.set_layout_immediate(next_layout, cx))
+                                },
+                            )),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .child(action_button(
+                                "tb-layout-viewer",
+                                "Layout",
+                                false,
+                                &palette,
+                                move |_, _, cx| open_layout_viewer(&st_viewer, false, cx),
+                            ))
+                            .child(action_button(
+                                "tb-avro-mouse",
+                                "Mouse",
+                                false,
+                                &palette,
+                                move |_, _, cx| open_layout_viewer(&st_mouse, true, cx),
+                            ))
+                            .child(action_button(
+                                "tb-settings",
+                                "Settings",
+                                false,
+                                &palette,
+                                move |_, _, cx| {
+                                    open_or_focus_settings(
+                                        &st_settings,
+                                        Some(SettingsTab::General),
+                                        cx,
+                                    )
+                                },
+                            ))
+                    .child(if self.confirming_exit {
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(palette.warning)
+                                    .child("Exit?"),
+                            )
+                            .child(action_button(
+                                "tb-confirm-exit-yes",
+                                "Yes",
+                                true,
+                                &palette,
+                                move |_, _, cx| cx.quit(),
+                            ))
+                            .child(action_button(
+                                "tb-confirm-exit-no",
+                                "No",
+                                false,
+                                &palette,
+                                cx.listener(|this, _, _, cx| {
+                                    this.confirming_exit = false;
+                                    cx.notify();
+                                }),
+                            ))
+                    } else {
+                        div().child(action_button(
+                            "tb-jump-tray",
+                            if close_action == CloseAction::Exit { "Exit" } else { "Tray" },
+                            false,
+                            &palette,
+                            cx.listener(move |this, _, window, cx| {
+                                if close_action == CloseAction::Exit {
+                                    if confirm_exit {
+                                        this.confirming_exit = true;
+                                        cx.notify();
+                                    } else {
+                                        cx.quit();
+                                    }
+                                } else {
+                                    window.remove_window();
+                                    st_close.update(cx, |s, cx| {
+                                        s.top_bar_window = None;
+                                        s.top_bar_visible = false;
+                                        s.sync_tray();
+                                        cx.notify();
+                                    });
+                                }
+                            }),
+                        ))
+                    }),
+                    ),
+            )
+    }
+}

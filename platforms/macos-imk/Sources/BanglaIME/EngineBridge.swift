@@ -41,6 +41,21 @@ final class EngineBridge {
         _ = bangla_engine_set_layout(engine, UInt8(layout.rawValue))
     }
 
+    func reloadDefaultConfig() {
+        guard let engine = handle else { return }
+        _ = bangla_engine_reload_default_config(engine)
+    }
+
+    func applyConfigIni(_ ini: String) {
+        guard let engine = handle else { return }
+        let bytes = Array(ini.utf8)
+        bytes.withUnsafeBufferPointer { buf in
+            if let base = buf.baseAddress {
+                _ = bangla_engine_apply_config_ini_utf8(engine, base, buf.count)
+            }
+        }
+    }
+
     func processKey(_ event: BanglaKeyEvent) -> EngineResult? {
         guard let engine = handle else { return nil }
         let out = bangla_engine_process_key(engine, event)

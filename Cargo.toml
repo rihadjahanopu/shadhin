@@ -7,6 +7,8 @@ members = [
     "platforms/linux-ibus",
     "platforms/linux-wayland",
     "platforms/windows-tsf",
+    "platforms/bangla-gui-support",
+    "platforms/bangla-gui",
 ]
 
 [workspace.package]

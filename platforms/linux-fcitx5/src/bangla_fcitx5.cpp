@@ -156,6 +156,15 @@ BanglaEnginePlugin::BanglaEnginePlugin(fcitx::Instance* instance)
     instance_->inputContextManager().registerProperty("banglaSession", &factory_);
 }
 
+void BanglaEnginePlugin::activate(const fcitx::InputMethodEntry& entry, fcitx::InputContextEvent& event) {
+    auto* ic = event.inputContext();
+    auto* session = ic ? ic->propertyFor(&factory_) : nullptr;
+    if (session && session->handle()) {
+        bangla_engine_reload_default_config(session->handle());
+        bangla_engine_set_layout(session->handle(), layoutFromEntry(entry));
+    }
+}
+
 void BanglaEnginePlugin::keyEvent(const fcitx::InputMethodEntry& entry, fcitx::KeyEvent& event) {
     if (event.isRelease()) {
         return;

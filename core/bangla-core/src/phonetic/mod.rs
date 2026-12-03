@@ -1,10 +1,13 @@
 mod shortcuts;
 mod suffix;
 
+pub use shortcuts::builtin_shortcuts;
+
 use std::collections::HashSet;
 
 use unicode_normalization::UnicodeNormalization;
 
+use crate::config::PhoneticOptions;
 use crate::dict::Dict;
 
 const HASANTA: char = '\u{09CD}';
@@ -142,14 +145,26 @@ pub struct PhoneticTransliterator;
 
 impl PhoneticTransliterator {
     /// Converts a Romanized ASCII buffer into NFC-normalized Bengali text using
-    /// context-sensitive finite state transitions.
+    /// default phonetic options.
     pub fn transliterate(&self, input: &str) -> String {
+        self.transliterate_with_options(input, PhoneticOptions::default())
+    }
+
+    /// Converts a Romanized ASCII buffer into NFC-normalized Bengali text using
+    /// explicit `PhoneticOptions`.
+    pub fn transliterate_with_options(&self, input: &str, opts: PhoneticOptions) -> String {
         let mut out = String::with_capacity(input.len() * 3);
         let mut idx = 0;
         let mut state = PrevState::WordStart;
 
         while idx < input.len() {
             let rest = &input[idx..];
+            if opts.pipe_to_dot && rest.starts_with('|') {
+                out.push('.');
+                state = PrevState::Other;
+                idx += 1;
+                continue;
+            }
             if let Some((rule, matched_len)) = match_longest_rule(rest) {
                 match rule.action {
                     Action::Vowel { independent, kar } => {
@@ -161,8 +176,12 @@ impl PhoneticTransliterator {
                         state = PrevState::AfterVowel;
                     }
                     Action::InherentO => match state {
-                        PrevState::AfterConsonant(_) => {
+                        PrevState::AfterConsonant(_) if opts.auto_vowel_forming => {
                             // Inherent vowel consumed after a consonant.
+                            state = PrevState::AfterVowel;
+                        }
+                        PrevState::AfterConsonant(_) => {
+                            out.push('অ');
                             state = PrevState::AfterVowel;
                         }
                         PrevState::AfterVowel => {
@@ -298,31 +317,54 @@ impl PhoneticTransliterator {
         ranked_dict
     }
 
+    /// Generates ranked Bengali candidates using default `PhoneticOptions`.
+    pub fn candidates(&self, input: &str, dict: &Dict, limit: usize) -> Vec<String> {
+        self.candidates_with_options(input, dict, limit, PhoneticOptions::default())
+    }
+
     /// Generates ranked Bengali candidates for `input` using contextual shortcuts,
     /// phonetic variants, productive suffix synthesis, and bounded FST lookup.
-    pub fn candidates(&self, input: &str, dict: &Dict, limit: usize) -> Vec<String> {
+    pub fn candidates_with_options(
+        &self,
+        input: &str,
+        dict: &Dict,
+        limit: usize,
+        opts: PhoneticOptions,
+    ) -> Vec<String> {
         if input.is_empty() || limit == 0 {
             return Vec::new();
         }
-        let primary = self.transliterate(input);
+        let primary = self.transliterate_with_options(input, opts);
+        if !opts.dictionary_prediction {
+            return vec![primary];
+        }
         let variants = generate_phonetic_variants(self, input, &primary);
 
         let mut ranked_dict: Vec<(String, u64)> = Vec::new();
         let mut seen = HashSet::new();
 
-        for (s_idx, shortcut) in shortcuts::shortcut_candidates(input).into_iter().enumerate() {
-            let freq = dict.exact_freq(&shortcut).unwrap_or(5_000);
-            if seen.insert(shortcut.clone()) {
-                // Elevate idiomatic shortcuts slightly only when matching dictionary frequency cleanly.
-                let bonus = if s_idx == 0 { 5_000 } else { 0 };
-                ranked_dict.push((shortcut, freq.saturating_add(bonus)));
+        if opts.auto_correct {
+            for (s_idx, shortcut) in
+                shortcuts::shortcut_candidates(input, opts.case_sensitive_shortcuts)
+                    .into_iter()
+                    .enumerate()
+            {
+                let freq = dict.exact_freq(&shortcut).unwrap_or(5_000);
+                if seen.insert(shortcut.clone()) {
+                    // Elevate idiomatic shortcuts slightly only when matching dictionary frequency cleanly.
+                    let bonus = if s_idx == 0 { 5_000 } else { 0 };
+                    ranked_dict.push((shortcut, freq.saturating_add(bonus)));
+                }
             }
         }
 
         for (v_idx, variant) in variants.iter().enumerate() {
             if let Some(freq) = dict.exact_freq(variant) {
                 if seen.insert(variant.clone()) {
-                    let bonus = if v_idx == 0 { 100 } else { 0 };
+                    let mut bonus: u64 = if v_idx == 0 { 100 } else { 0 };
+                    if opts.old_style_reph && variant.contains("র\u{09CD}") {
+                        bonus = bonus.saturating_add(500);
+                    }
                     ranked_dict.push((variant.clone(), freq.saturating_add(bonus)));
                 }
             }
@@ -343,7 +385,7 @@ impl PhoneticTransliterator {
 
         // If whole word missed exact dict hits, synthesize stem + productive inflectional suffix
         // (e.g., `somossagulo` -> `সমস্যা` + `গুলো` = `সমস্যাগুলো`).
-        if final_list.is_empty() {
+        if final_list.is_empty() && opts.enable_suffix_synthesis {
             for inflected in suffix::synthesize_inflected_candidates(input, dict, self, limit) {
                 if emitted.insert(inflected.clone()) {
                     final_list.push(inflected);
@@ -388,21 +430,26 @@ impl PhoneticTransliterator {
             }
         }
 
-        for inflected in suffix::synthesize_inflected_candidates(input, dict, self, limit) {
-            if emitted.insert(inflected.clone()) {
-                final_list.push(inflected);
-            }
-            if final_list.len() >= limit {
-                return final_list;
+        if opts.enable_suffix_synthesis {
+            for inflected in suffix::synthesize_inflected_candidates(input, dict, self, limit) {
+                if emitted.insert(inflected.clone()) {
+                    final_list.push(inflected);
+                }
+                if final_list.len() >= limit {
+                    return final_list;
+                }
             }
         }
 
-        for cand in dict.fuzzy_matches(&primary, 1, limit) {
-            if emitted.insert(cand.word.clone()) {
-                final_list.push(cand.word);
-            }
-            if final_list.len() >= limit {
-                break;
+        let fuzzy_dist = opts.fuzzy_max_distance.min(2);
+        if fuzzy_dist > 0 {
+            for cand in dict.fuzzy_matches(&primary, fuzzy_dist.into(), limit) {
+                if emitted.insert(cand.word.clone()) {
+                    final_list.push(cand.word);
+                }
+                if final_list.len() >= limit {
+                    break;
+                }
             }
         }
 

@@ -1,0 +1,4 @@
+[env]
+# Allow `yeslogic-fontconfig-sys` to dynamically load system `libfontconfig.so.1`
+# at runtime without requiring `-dev` pkg-config headers at compile time.
+RUST_FONTCONFIG_DLOPEN = "1"

@@ -3,8 +3,11 @@ use std::os::raw::c_char;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 use std::ptr;
+use std::time::SystemTime;
 
-use bangla_core::{Engine, EngineAction, KeyCode, KeyEvent, LayoutKind, Modifiers};
+use bangla_core::{
+    AppConfig, Engine, EngineAction, KeyCode, KeyEvent, LayoutKind, Modifiers, MAX_CONFIG_BYTES,
+};
 
 pub const BANGLA_OK: i32 = 0;
 pub const BANGLA_ERR_NULL: i32 = -1;
@@ -59,15 +62,19 @@ impl Default for BanglaOutput {
 /// Opaque FFI handle owning a `bangla_core::Engine` and reusable output buffers.
 pub struct BanglaEngine {
     inner: Engine,
+    last_config_mtime: Option<SystemTime>,
     preedit_buf: Vec<u8>,
     commit_buf: Vec<u8>,
     candidate_bufs: Vec<Vec<u8>>,
 }
 
 impl BanglaEngine {
-    fn from_engine(inner: Engine) -> Self {
+    fn from_engine(mut inner: Engine) -> Self {
+        let mut last_config_mtime = None;
+        inner.reload_default_config_if_changed(&mut last_config_mtime);
         Self {
             inner,
+            last_config_mtime,
             preedit_buf: Vec::new(),
             commit_buf: Vec::new(),
             candidate_bufs: Vec::new(),
@@ -303,6 +310,108 @@ pub unsafe extern "C" fn bangla_engine_add_user_word(
     .unwrap_or(BANGLA_ERR_PANIC)
 }
 
+/// Applies serialized `AppConfig` INI bytes (`<= MAX_CONFIG_BYTES`) to `engine`.
+///
+/// # Safety
+/// `engine` must be a valid non-null pointer to `BanglaEngine`, and `ini_utf8`
+/// must remain valid for `len` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn bangla_engine_apply_config_ini_utf8(
+    engine: *mut BanglaEngine,
+    ini_utf8: *const u8,
+    len: usize,
+) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if engine.is_null() || ini_utf8.is_null() {
+            return BANGLA_ERR_NULL;
+        }
+        if len > MAX_CONFIG_BYTES {
+            return BANGLA_ERR_INVALID_ARG;
+        }
+        // SAFETY: Caller guarantees `ini_utf8` points to `len` readable bytes.
+        let bytes = unsafe { std::slice::from_raw_parts(ini_utf8, len) };
+        let Ok(ini_str) = std::str::from_utf8(bytes) else {
+            return BANGLA_ERR_INVALID_ARG;
+        };
+        let cfg = AppConfig::from_ini(ini_str);
+        // SAFETY: Caller guarantees unique mutable access to non-null `engine`.
+        let handle = unsafe { &mut *engine };
+        handle.inner.apply_config(&cfg);
+        BANGLA_OK
+    }))
+    .unwrap_or(BANGLA_ERR_PANIC)
+}
+
+/// Registers a custom AutoCorrect Roman-to-Bengali rule in `engine`.
+///
+/// # Safety
+/// `engine`, `roman_utf8`, and `bangla_utf8` must be valid NUL-terminated UTF-8 pointers.
+#[no_mangle]
+pub unsafe extern "C" fn bangla_engine_add_autocorrect_rule(
+    engine: *mut BanglaEngine,
+    roman_utf8: *const c_char,
+    bangla_utf8: *const c_char,
+) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if engine.is_null() || roman_utf8.is_null() || bangla_utf8.is_null() {
+            return BANGLA_ERR_NULL;
+        }
+        // SAFETY: Caller guarantees non-null NUL-terminated C strings.
+        let Ok(roman) = unsafe { CStr::from_ptr(roman_utf8) }.to_str() else {
+            return BANGLA_ERR_INVALID_ARG;
+        };
+        let Ok(bangla) = unsafe { CStr::from_ptr(bangla_utf8) }.to_str() else {
+            return BANGLA_ERR_INVALID_ARG;
+        };
+        // SAFETY: Caller guarantees unique mutable access to non-null `engine`.
+        let handle = unsafe { &mut *engine };
+        if handle.inner.add_autocorrect_rule(roman, bangla) {
+            BANGLA_OK
+        } else {
+            BANGLA_ERR_INVALID_ARG
+        }
+    }))
+    .unwrap_or(BANGLA_ERR_PANIC)
+}
+
+/// Clears session learned words, bigrams, custom words, and AutoCorrect rules.
+///
+/// # Safety
+/// `engine` must be a valid non-null pointer to `BanglaEngine`.
+#[no_mangle]
+pub unsafe extern "C" fn bangla_engine_clear_user_data(engine: *mut BanglaEngine) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if engine.is_null() {
+            return BANGLA_ERR_NULL;
+        }
+        // SAFETY: Caller guarantees unique mutable access to non-null `engine`.
+        let handle = unsafe { &mut *engine };
+        handle.inner.clear_user_data();
+        BANGLA_OK
+    }))
+    .unwrap_or(BANGLA_ERR_PANIC)
+}
+
+/// Cheaply checks user config directory mtime and reloads shared settings when modified.
+///
+/// # Safety
+/// `engine` must be a valid non-null pointer to `BanglaEngine`.
+#[no_mangle]
+pub unsafe extern "C" fn bangla_engine_reload_default_config(engine: *mut BanglaEngine) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if engine.is_null() {
+            return BANGLA_ERR_NULL;
+        }
+        // SAFETY: Caller guarantees unique mutable access to non-null `engine`.
+        let handle = unsafe { &mut *engine };
+        let _ = handle
+            .inner
+            .reload_default_config_if_changed(&mut handle.last_config_mtime);
+        BANGLA_OK
+    }))
+    .unwrap_or(BANGLA_ERR_PANIC)
+}
+
 /// Returns a pointer and byte length to candidate `index` UTF-8 bytes from the last output.
 ///
 /// # Safety
@@ -411,6 +520,53 @@ mod tests {
         let commit = unsafe { bangla_engine_commit_preedit(engine) };
         let text = unsafe { std::slice::from_raw_parts(commit.commit_utf8, commit.commit_len) };
         assert_eq!(std::str::from_utf8(text).expect("utf8"), "রাস্ট");
+        unsafe { bangla_engine_free(engine) };
+    }
+
+    #[test]
+    fn ffi_applies_config_ini_and_autocorrect_safely() {
+        let engine = bangla_engine_new();
+        assert!(!engine.is_null());
+
+        let ini = b"layout=phonetic\nphonetic.auto_correct=true\nphonetic.pipe_to_dot=true\n";
+        assert_eq!(
+            unsafe { bangla_engine_apply_config_ini_utf8(engine, ini.as_ptr(), ini.len()) },
+            BANGLA_OK
+        );
+
+        let roman = std::ffi::CString::new("tyvm").expect("cstr");
+        let bangla = std::ffi::CString::new("অনেক ধন্যবাদ").expect("cstr");
+        assert_eq!(
+            unsafe {
+                bangla_engine_add_autocorrect_rule(engine, roman.as_ptr(), bangla.as_ptr())
+            },
+            BANGLA_OK
+        );
+
+        for &b in b"tyvm" {
+            let out = unsafe {
+                bangla_engine_process_key(
+                    engine,
+                    BanglaKeyEvent {
+                        keyval: 0,
+                        ascii: b,
+                        modifiers: 0,
+                        is_press: 1,
+                    },
+                )
+            };
+            assert_eq!(out.status, BANGLA_OK);
+        }
+        let committed = unsafe { bangla_engine_commit_preedit(engine) };
+        let text =
+            unsafe { std::slice::from_raw_parts(committed.commit_utf8, committed.commit_len) };
+        assert_eq!(std::str::from_utf8(text).expect("utf8"), "অনেক ধন্যবাদ");
+
+        assert_eq!(unsafe { bangla_engine_clear_user_data(engine) }, BANGLA_OK);
+        assert_eq!(
+            unsafe { bangla_engine_reload_default_config(engine) },
+            BANGLA_OK
+        );
         unsafe { bangla_engine_free(engine) };
     }
 }

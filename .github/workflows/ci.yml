@@ -18,10 +18,10 @@ jobs:
         with:
           targets: x86_64-unknown-linux-gnu,x86_64-pc-windows-gnu,aarch64-apple-darwin,x86_64-apple-darwin
 
-      - name: Install C / Fcitx5 build dependencies
+      - name: Install C / Fcitx5 & Linux GPUI build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential cmake pkg-config libfcitx5core-dev libfcitx5utils-dev
+          sudo apt-get install -y build-essential cmake pkg-config libfcitx5core-dev libfcitx5utils-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev
 
       - name: Run Rust workspace unit, property & adapter tests
         run: cargo test --workspace --all-targets
@@ -46,6 +46,8 @@ jobs:
           cargo check -p bangla-windows-tsf --target x86_64-pc-windows-gnu
           cargo check -p bangla-ffi --target aarch64-apple-darwin
           cargo check -p bangla-ffi --target x86_64-apple-darwin
+          cargo test -p bangla-gui-support --all-targets
+          cargo test -p bangla-gui --all-targets
 
       - name: Run dependency license hygiene audit
         run: cargo metadata --format-version=1 | python3 scripts/audit_licenses.py
@@ -58,8 +60,8 @@ jobs:
         with:
           targets: x86_64-pc-windows-msvc
 
-      - name: Run Windows unit tests
-        run: cargo test -p bangla-core -p bangla-ffi -p bangla-windows-tsf --lib
+      - name: Run Windows unit & GUI tests
+        run: cargo test -p bangla-core -p bangla-ffi -p bangla-windows-tsf -p bangla-gui-support -p bangla-gui --lib
 
       - name: Build Windows TSF COM DLL (MSVC release + PE icon resource ID 1)
         run: cargo build --release -p bangla-windows-tsf --target x86_64-pc-windows-msvc
@@ -84,6 +86,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Build & test macOS GUI binary (`bangla-gui`)
+        run: |
+          cargo test -p bangla-gui-support -p bangla-gui --lib
+          cargo check -p bangla-gui
 
       - name: Build Universal Binary BanglaIME.app and verify entitlements
         run: |

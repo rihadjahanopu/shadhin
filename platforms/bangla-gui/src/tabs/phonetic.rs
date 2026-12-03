@@ -1,0 +1,297 @@
+use bangla_core::{Engine, LayoutKind, MAX_CANDIDATES};
+use gpui::{div, prelude::*, AnyElement, Entity, SharedString, Window};
+
+use crate::app_state::AppState;
+use crate::text_field::{render_text_field, TextField};
+use bangla_gui_support::theme::ThemePalette;
+use crate::ui_widgets::{
+    action_button, numeric_stepper, pill_chip, radio_row, section_card, toggle_row,
+};
+
+pub fn render_phonetic_tab(
+    state: &Entity<AppState>,
+    phonetic_test_input: &Entity<TextField>,
+    palette: &ThemePalette,
+    window: &Window,
+    cx: &gpui::App,
+) -> AnyElement {
+    let st_read = state.read(cx);
+    let draft = &st_read.draft;
+    let ph = draft.phonetic;
+    let ui_font: SharedString = draft.ui_font.clone().into();
+
+    // Live phonetic evaluation using current draft rules on `bangla-core::Engine`!
+    let sample_roman = phonetic_test_input.read(cx).text().to_owned();
+    let mut temp_engine = Engine::new();
+    temp_engine.apply_config(draft);
+    temp_engine.set_layout(LayoutKind::Phonetic);
+    let mut preview_cands = Vec::new();
+    let mut committed = String::new();
+    for ch in sample_roman.chars() {
+        let act = if ch == ' ' {
+            temp_engine.process_key(bangla_core::KeyEvent {
+                code: bangla_core::KeyCode::Space,
+                ascii: b' ',
+                modifiers: bangla_core::Modifiers::empty(),
+                is_press: true,
+            })
+        } else if ch.is_ascii() {
+            temp_engine.process_key(bangla_core::KeyEvent {
+                code: bangla_core::KeyCode::Char,
+                ascii: ch as u8,
+                modifiers: bangla_core::Modifiers::empty(),
+                is_press: true,
+            })
+        } else {
+            continue;
+        };
+        if !act.commit.is_empty() {
+            committed.push_str(&act.commit);
+        }
+        preview_cands = act.candidates;
+    }
+    let active_preedit = temp_engine.preedit().to_owned();
+
+    let preview_card = section_card(
+        "Phonetic Preview & Candidate Window",
+        Some("Controls Avro Phonetic candidate suggestion box behavior."),
+        palette,
+    )
+    .child(toggle_row(
+        "ph-show-preview",
+        "Show Phonetic Preview Window with dictionary suggestions",
+        "Uncheck for classic phonetic mode without candidate popups.",
+        ph.show_preview,
+        palette,
+        {
+            let st = state.clone();
+            move |_, _, cx| st.update(cx, |s, cx| { s.draft.phonetic.show_preview = !s.draft.phonetic.show_preview; cx.notify(); })
+        },
+    ))
+    .child(radio_row(
+        "ph-orient-horiz",
+        "Horizontal Candidate Bar (Modern Style)",
+        "Renders numbered suggestions across one compact row.",
+        ph.horizontal_candidates,
+        palette,
+        {
+            let st = state.clone();
+            move |_, _, cx| st.update(cx, |s, cx| { s.draft.phonetic.horizontal_candidates = true; cx.notify(); })
+        },
+    ))
+    .child(radio_row(
+        "ph-orient-vert",
+        "Vertical Candidate List (Classic Avro Style)",
+        "Renders stacked suggestions below the typing caret.",
+        !ph.horizontal_candidates,
+        palette,
+        {
+            let st = state.clone();
+            move |_, _, cx| st.update(cx, |s, cx| { s.draft.phonetic.horizontal_candidates = false; cx.notify(); })
+        },
+    ))
+    .child(numeric_stepper(
+        "ph-max-cands",
+        "Maximum candidates shown per page",
+        format!("{} words", draft.max_candidates),
+        palette,
+        {
+            let st = state.clone();
+            move |_, _, cx| st.update(cx, |s, cx| { s.draft.max_candidates = s.draft.max_candidates.saturating_sub(1).max(1); cx.notify(); })
+        },
+        {
+            let st = state.clone();
+            move |_, _, cx| st.update(cx, |s, cx| { s.draft.max_candidates = (s.draft.max_candidates + 1).min(MAX_CANDIDATES); cx.notify(); })
+        },
+    ))
+    .child(toggle_row(
+        "ph-tab-browse",
+        "Use Tab key to cycle candidates in Preview Window",
+        "When disabled, Tab passes directly to focused applications.",
+        ph.tab_browses_candidates,
+        palette,
+        {
+            let st = state.clone();
+            move |_, _, cx| st.update(cx, |s, cx| { s.draft.phonetic.tab_browses_candidates = !s.draft.phonetic.tab_browses_candidates; cx.notify(); })
+        },
+    ));
+
+    let mut fuzzy_chips = div().flex().gap_2().pt_1();
+    for (dist, label) in [(0u8, "Exact Only (0)"), (1u8, "Balanced Fuzzy (1)"), (2u8, "Forgiving Fuzzy (2)")] {
+        let active = ph.fuzzy_max_distance == dist;
+        let st = state.clone();
+        fuzzy_chips = fuzzy_chips.child(pill_chip(
+            format!("ph-fuzzy-{dist}"),
+            label,
+            active,
+            palette,
+            move |_, _, cx| {
+                st.update(cx, |s, cx| {
+                    s.draft.phonetic.fuzzy_max_distance = dist;
+                    cx.notify();
+                });
+            },
+        ));
+    }
+
+    let rules_card = section_card(
+        "Avro Phonetic Parsing & Dictionary Intelligence",
+        Some("All rules execute offline in `bangla-core` with zero runtime network requests."),
+        palette,
+    )
+    .child(toggle_row(
+        "ph-dict-pred",
+        "Use FST dictionary-based phonetic prediction (99,533 entries)",
+        "Ranks authentic Bengali spellings ahead of raw syllable transliterations.",
+        ph.dictionary_prediction,
+        palette,
+        {
+            let st = state.clone();
+            move |_, _, cx| st.update(cx, |s, cx| { s.draft.phonetic.dictionary_prediction = !s.draft.phonetic.dictionary_prediction; cx.notify(); })
+        },
+    ))
+    .child(toggle_row(
+        "ph-auto-vowel",
+        "Automatic Vowel Forming (`o` inherent / contextual glides)",
+        "Uncheck to keep `o` explicitly rendered as `অ` after consonants.",
+        ph.auto_vowel_forming,
+        palette,
+        {
+            let st = state.clone();
+            move |_, _, cx| st.update(cx, |s, cx| { s.draft.phonetic.auto_vowel_forming = !s.draft.phonetic.auto_vowel_forming; cx.notify(); })
+        },
+    ))
+    .child(toggle_row(
+        "ph-suffix",
+        "Inflectional Suffix Synthesis (`-gulo`, `-der`, `-er`, `-ke`, `-te`)",
+        "Automatically composes inflected compound forms when absent from base lexicon.",
+        ph.enable_suffix_synthesis,
+        palette,
+        {
+            let st = state.clone();
+            move |_, _, cx| st.update(cx, |s, cx| { s.draft.phonetic.enable_suffix_synthesis = !s.draft.phonetic.enable_suffix_synthesis; cx.notify(); })
+        },
+    ))
+    .child(toggle_row(
+        "ph-pipe-dot",
+        "Use Pipe (`|`) key to type ASCII Period (`.`)",
+        "Convenient punctuation escape alongside `.` -> `।`.",
+        ph.pipe_to_dot,
+        palette,
+        {
+            let st = state.clone();
+            move |_, _, cx| st.update(cx, |s, cx| { s.draft.phonetic.pipe_to_dot = !s.draft.phonetic.pipe_to_dot; cx.notify(); })
+        },
+    ))
+    .child(toggle_row(
+        "ph-old-reph",
+        "Prioritize Old-Style Reph (`র্`) ranking",
+        "Raises Reph clusters (e.g. `কর্ম`, `দুর্নীতি`) when ambiguity exists.",
+        ph.old_style_reph,
+        palette,
+        {
+            let st = state.clone();
+            move |_, _, cx| st.update(cx, |s, cx| { s.draft.phonetic.old_style_reph = !s.draft.phonetic.old_style_reph; cx.notify(); })
+        },
+    ))
+    .child(toggle_row(
+        "ph-case-shortcut",
+        "Case-sensitive AutoCorrect / Shortcut matching",
+        "Require exact uppercase/lowercase match for Roman shortcuts.",
+        ph.case_sensitive_shortcuts,
+        palette,
+        {
+            let st = state.clone();
+            move |_, _, cx| st.update(cx, |s, cx| { s.draft.phonetic.case_sensitive_shortcuts = !s.draft.phonetic.case_sensitive_shortcuts; cx.notify(); })
+        },
+    ))
+    .child(toggle_row(
+        "ph-bigrams",
+        "Learn session context bigrams & recency picks (local memory only)",
+        "Improves repeat prediction during a typing session.",
+        ph.enable_bigrams,
+        palette,
+        {
+            let st = state.clone();
+            move |_, _, cx| st.update(cx, |s, cx| { s.draft.phonetic.enable_bigrams = !s.draft.phonetic.enable_bigrams; cx.notify(); })
+        },
+    ))
+    .child(
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .pt_1()
+            .child(fuzzy_chips)
+            .child(action_button(
+                "ph-clear-history",
+                "Clear Learned History",
+                false,
+                palette,
+                {
+                    let st = state.clone();
+                    move |_, _, cx| st.update(cx, |s, cx| s.clear_learned_history(cx))
+                },
+            )),
+    );
+
+    let mut cand_badges = div().flex().flex_wrap().gap_1p5();
+    for (idx, c) in preview_cands.iter().enumerate() {
+        let is_top = idx == 0;
+        cand_badges = cand_badges.child(
+            div()
+                .px_2()
+                .py_1()
+                .rounded_md()
+                .bg(if is_top { palette.accent_soft } else { palette.bg_elevated })
+                .border_1()
+                .border_color(if is_top { palette.accent } else { palette.border })
+                .text_xs()
+                .font_family(ui_font.clone())
+                .text_color(palette.text_primary)
+                .child(format!("{}. {c}", idx + 1)),
+        );
+    }
+
+    let playground_card = section_card(
+        "Live Phonetic Playground (`bangla-core` Preview)",
+        Some("Type Romanized Bangla below (e.g. `amar sOnar bangla` or `byakoron`) to verify active rules instantly."),
+        palette,
+    )
+    .child(render_text_field(
+        phonetic_test_input,
+        "ph-playground-input",
+        palette,
+        window,
+        cx,
+    ))
+    .child(
+        div()
+            .p_3()
+            .rounded_md()
+            .bg(palette.bg_input)
+            .border_1()
+            .border_color(palette.border)
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .text_base()
+                    .font_family(ui_font)
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(palette.text_primary)
+                    .child(format!("{committed}{active_preedit}")),
+            )
+            .when(!preview_cands.is_empty(), |el| el.child(cand_badges)),
+    );
+
+    div()
+        .flex()
+        .flex_col()
+        .gap_4()
+        .child(preview_card)
+        .child(rules_card)
+        .child(playground_card)
+        .into_any_element()
+}
