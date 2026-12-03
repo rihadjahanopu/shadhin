@@ -1,0 +1,92 @@
+import Foundation
+import InputMethodKit
+import BanglaCBridge
+
+/// Per-controller IME session kept strictly in `@MainActor` Swift memory.
+@MainActor
+final class BanglaSession {
+    let bridge = EngineBridge()
+    var lastClientAddress: UInt = 0
+    var activePreedit: String = ""
+}
+
+/// Address-keyed `@MainActor` session pool mitigating `IMKServer` controller reuse leaks.
+///
+/// Across macOS Caps Lock presses and rapid focus transitions, `IMKServer` may reuse
+/// or swap `IMKInputController` instances and pass updated `IMKTextInput` client proxies
+/// without issuing timely `sessionFinished:`. Keying by controller memory address and
+/// performing per-event `adopt(controller:client:)` checks keeps composition state
+/// isolated from stale clients.
+@MainActor
+final class BanglaSessionPool {
+    static let shared = BanglaSessionPool()
+
+    private var sessions: [UInt: BanglaSession] = [:]
+    private var currentLayout: BanglaLayout = BANGLA_LAYOUT_PHONETIC
+
+    private init() {}
+
+    func controllerKey(_ controller: IMKInputController) -> UInt {
+        UInt(bitPattern: Unmanaged.passUnretained(controller).toOpaque())
+    }
+
+    /// Returns the session for `controller`, resetting any leftover composition if the
+    /// underlying `IMKTextInput` client proxy identity changed unexpectedly.
+    func adopt(controller: IMKInputController, client: Any?) -> BanglaSession {
+        let key = controllerKey(controller)
+        let session: BanglaSession
+        if let existing = sessions[key] {
+            session = existing
+        } else {
+            let fresh = BanglaSession()
+            fresh.bridge.setLayout(currentLayout)
+            sessions[key] = fresh
+            session = fresh
+        }
+
+        let newClientAddr: UInt
+        if let obj = client as AnyObject? {
+            newClientAddr = UInt(bitPattern: Unmanaged.passUnretained(obj).toOpaque())
+        } else {
+            newClientAddr = 0
+        }
+
+        if newClientAddr != 0 && session.lastClientAddress != 0 && session.lastClientAddress != newClientAddr {
+            // Client proxy switched unexpectedly without commit/deactivate: discard stale preedit cleanly.
+            _ = session.bridge.reset()
+            session.activePreedit = ""
+            CandidatePanel.shared.hide()
+        }
+        if newClientAddr != 0 {
+            session.lastClientAddress = newClientAddr
+        }
+        return session
+    }
+
+    func setLayout(_ layout: BanglaLayout) {
+        currentLayout = layout
+        for session in sessions.values {
+            session.bridge.setLayout(layout)
+            session.activePreedit = ""
+        }
+        CandidatePanel.shared.hide()
+    }
+
+    func activeLayout() -> BanglaLayout {
+        currentLayout
+    }
+
+    func retire(controller: IMKInputController) {
+        let key = controllerKey(controller)
+        if let removed = sessions.removeValue(forKey: key) {
+            _ = removed.bridge.reset()
+            removed.activePreedit = ""
+        }
+        CandidatePanel.shared.hide()
+
+        if let server = controller.server() {
+            let rawServer = Unmanaged.passUnretained(server).toOpaque()
+            _ = BanglaPruneIMKControllerByKey(rawServer, key)
+        }
+    }
+}

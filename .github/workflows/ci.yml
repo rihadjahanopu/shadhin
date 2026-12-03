@@ -1,0 +1,93 @@
+name: Bangla IME CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux-core-and-adapters:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-gnu,x86_64-pc-windows-gnu,aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Install C / Fcitx5 build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake pkg-config libfcitx5core-dev libfcitx5utils-dev
+
+      - name: Run Rust workspace unit, property & adapter tests
+        run: cargo test --workspace --all-targets
+
+      - name: Build FST dictionary & verify bangla-ffi C ABI smoke test
+        run: |
+          cargo run -p bangla-dict-builder -- --input data/bn_words.tsv --output target/bn_seed.fst
+          cargo build --release -p bangla-ffi
+          cc -Wall -Wextra -Werror -Icore/bangla-ffi/include tests/ffi_smoke.c target/release/libbangla_ffi.a -lpthread -ldl -lm -o /tmp/ffi_smoke
+          /tmp/ffi_smoke
+
+      - name: Verify BanglaCBridge header matches core FFI header
+        run: diff -u core/bangla-ffi/include/bangla_core.h platforms/macos-imk/Sources/BanglaCBridge/include/bangla_core.h
+
+      - name: Build Fcitx5 C++20 addon
+        run: |
+          cmake -S platforms/linux-fcitx5 -B target/fcitx5-build
+          cmake --build target/fcitx5-build
+
+      - name: Cross-check Windows TSF & macOS FFI targets
+        run: |
+          cargo check -p bangla-windows-tsf --target x86_64-pc-windows-gnu
+          cargo check -p bangla-ffi --target aarch64-apple-darwin
+          cargo check -p bangla-ffi --target x86_64-apple-darwin
+
+      - name: Run dependency license hygiene audit
+        run: cargo metadata --format-version=1 | python3 scripts/audit_licenses.py
+
+  windows-tsf:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Run Windows unit tests
+        run: cargo test -p bangla-core -p bangla-ffi -p bangla-windows-tsf --lib
+
+      - name: Build Windows TSF COM DLL (MSVC release + PE icon resource ID 1)
+        run: cargo build --release -p bangla-windows-tsf --target x86_64-pc-windows-msvc
+
+      - name: Verify TSF COM exports
+        shell: pwsh
+        run: |
+          $dll = "target\x86_64-pc-windows-msvc\release\bangla_windows_tsf.dll"
+          if (-not (Test-Path $dll)) { throw "Missing $dll" }
+          $dumpbin = Get-ChildItem "C:\Program Files*\Microsoft Visual Studio\*\*\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -First 1
+          if ($dumpbin) {
+            $exports = & $dumpbin.FullName /EXPORTS $dll | Out-String
+            foreach ($sym in @("DllGetClassObject", "DllCanUnloadNow", "DllRegisterServer", "DllUnregisterServer")) {
+              if ($exports -notmatch $sym) { throw "Missing export $sym" }
+            }
+          }
+
+  macos-imk:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Build Universal Binary BanglaIME.app and verify entitlements
+        run: |
+          chmod +x platforms/macos-imk/scripts/build-macos-universal.sh
+          ./platforms/macos-imk/scripts/build-macos-universal.sh
+          plutil -lint target/BanglaIME.app/Contents/Info.plist
+          codesign --verify --deep --strict target/BanglaIME.app

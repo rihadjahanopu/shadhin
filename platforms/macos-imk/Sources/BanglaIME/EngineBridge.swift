@@ -1,0 +1,100 @@
+import Foundation
+import BanglaCBridge
+
+/// Snapshot of one synchronous `bangla-ffi` engine call.
+struct EngineResult {
+    let consume: Bool
+    let preedit: String
+    let commit: String
+    let candidates: [String]
+    let selectedCandidate: Int
+    let cursorChars: Int
+}
+
+/// Strictly `@MainActor` RAII wrapper owning a `BanglaEngine*` FFI handle.
+///
+/// Invariant: Never accepts or stores `IMKInputController`, `IMKTextInput`,
+/// `NSEvent`, or `NSPanel` pointers inside Rust.
+@MainActor
+final class EngineBridge {
+    private var handle: OpaquePointer?
+
+    init() {
+        if let fstPath = Bundle.main.path(forResource: "bn_seed", ofType: "fst") {
+            self.handle = fstPath.withCString { cPath in
+                bangla_engine_new_with_dict_path(cPath)
+            }
+        }
+        if self.handle == nil {
+            self.handle = bangla_engine_new()
+        }
+    }
+
+    deinit {
+        if let engine = handle {
+            bangla_engine_free(engine)
+        }
+    }
+
+    func setLayout(_ layout: BanglaLayout) {
+        guard let engine = handle else { return }
+        _ = bangla_engine_set_layout(engine, UInt8(layout.rawValue))
+    }
+
+    func processKey(_ event: BanglaKeyEvent) -> EngineResult? {
+        guard let engine = handle else { return nil }
+        let out = bangla_engine_process_key(engine, event)
+        return materialize(out, engine: engine)
+    }
+
+    func commitPreedit() -> EngineResult? {
+        guard let engine = handle else { return nil }
+        let out = bangla_engine_commit_preedit(engine)
+        return materialize(out, engine: engine)
+    }
+
+    func reset() -> EngineResult? {
+        guard let engine = handle else { return nil }
+        let out = bangla_engine_reset(engine)
+        return materialize(out, engine: engine)
+    }
+
+    func selectCandidate(at index: Int) -> EngineResult? {
+        guard let engine = handle, index >= 0 else { return nil }
+        let out = bangla_engine_select_candidate(engine, index)
+        return materialize(out, engine: engine)
+    }
+
+    private func materialize(_ out: BanglaOutput, engine: OpaquePointer) -> EngineResult? {
+        guard out.status == BANGLA_OK.rawValue else {
+            return nil
+        }
+
+        let preedit = decodeUTF8(ptr: out.preedit_utf8, len: out.preedit_len)
+        let commit = decodeUTF8(ptr: out.commit_utf8, len: out.commit_len)
+
+        var cands: [String] = []
+        cands.reserveCapacity(out.candidate_count)
+        for i in 0..<out.candidate_count {
+            var cLen: Int = 0
+            if let cPtr = bangla_engine_get_candidate(engine, i, &cLen), cLen > 0 {
+                cands.append(decodeUTF8(ptr: cPtr, len: cLen))
+            }
+        }
+
+        return EngineResult(
+            consume: out.consume != 0,
+            preedit: preedit,
+            commit: commit,
+            candidates: cands,
+            selectedCandidate: out.selected_candidate,
+            cursorChars: out.cursor_chars
+        )
+    }
+
+    private func decodeUTF8(ptr: UnsafePointer<UInt8>?, len: Int) -> String {
+        guard let ptr, len > 0 else { return "" }
+        let buf = UnsafeBufferPointer(start: ptr, count: len)
+        return String(decoding: buf, as: UTF8.self)
+    }
+}
