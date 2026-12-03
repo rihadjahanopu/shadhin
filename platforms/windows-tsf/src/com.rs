@@ -1,0 +1,536 @@
+//! Single-identity TSF COM service and class factory.
+//!
+//! `BanglaTextService` implements `ITfTextInputProcessorEx`, `ITfKeyEventSink`,
+//! `ITfThreadMgrEventSink`, `ITfCompositionSink`, and `ITfDisplayAttributeProvider`
+//! inside ONE `#[implement(...)]` struct so `QueryInterface` always returns the
+//! same `IUnknown` identity (preventing `E_INVALIDARG` from `AdviseKeyEventSink`).
+
+use std::cell::RefCell;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use bangla_core::Engine;
+use windows::core::{implement, Interface, IUnknownImpl, Ref, Result, BOOL, BSTR, GUID};
+use windows::Win32::Foundation::{
+    CLASS_E_NOAGGREGATION, E_FAIL, E_INVALIDARG, E_NOINTERFACE, E_POINTER, HINSTANCE,
+    LPARAM, S_FALSE, WPARAM,
+};
+use windows::Win32::System::Com::{
+    CoCreateInstance, IClassFactory, IClassFactory_Impl, CLSCTX_INPROC_SERVER,
+};
+use windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState;
+use windows::Win32::UI::TextServices::{
+    CLSID_TF_CategoryMgr, IEnumTfDisplayAttributeInfo, IEnumTfDisplayAttributeInfo_Impl,
+    ITfCategoryMgr, ITfComposition, ITfCompositionSink, ITfCompositionSink_Impl, ITfContext,
+    ITfDisplayAttributeInfo, ITfDisplayAttributeInfo_Impl, ITfDisplayAttributeProvider,
+    ITfDisplayAttributeProvider_Impl, ITfDocumentMgr, ITfEditSession, ITfKeyEventSink,
+    ITfKeyEventSink_Impl, ITfKeystrokeMgr, ITfSource, ITfTextInputProcessorEx,
+    ITfTextInputProcessorEx_Impl, ITfTextInputProcessor_Impl, ITfThreadMgr,
+    ITfThreadMgrEventSink, ITfThreadMgrEventSink_Impl, TF_ATTR_INPUT, TF_CT_NONE,
+    TF_DISPLAYATTRIBUTE, TF_ES_READWRITE, TF_ES_SYNC, TF_LS_DOT,
+};
+
+use crate::candidate_ui::CandidateWindow;
+use crate::edit_session::{
+    acquire_focus_document_mgr, ApplyActionEditSession, CompositionTracker,
+};
+use crate::keymap::{
+    is_non_intercepted_modifier_combo, vk_to_key_event, GUID_BANGLA_DISPLAY_ATTR_BYTES,
+    VK_CAPITAL, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+};
+
+/// Active COM server object count for `DllCanUnloadNow`.
+pub static ACTIVE_COM_OBJECTS: AtomicUsize = AtomicUsize::new(0);
+
+pub const GUID_BANGLA_DISPLAY_ATTR: GUID = GUID::from_values(
+    GUID_BANGLA_DISPLAY_ATTR_BYTES.0,
+    GUID_BANGLA_DISPLAY_ATTR_BYTES.1,
+    GUID_BANGLA_DISPLAY_ATTR_BYTES.2,
+    GUID_BANGLA_DISPLAY_ATTR_BYTES.3,
+);
+
+struct TextServiceState {
+    hinstance: HINSTANCE,
+    engine: Engine,
+    thread_mgr: Option<ITfThreadMgr>,
+    client_id: u32,
+    thread_mgr_cookie: u32,
+    tracker: CompositionTracker,
+    popup: Option<CandidateWindow>,
+}
+
+impl TextServiceState {
+    fn new(hinstance: HINSTANCE) -> Self {
+        Self {
+            hinstance,
+            engine: Engine::new(),
+            thread_mgr: None,
+            client_id: 0,
+            thread_mgr_cookie: 0,
+            tracker: CompositionTracker::default(),
+            popup: None,
+        }
+    }
+
+    fn key_modifiers_snapshot() -> (bool, bool, bool, bool, bool) {
+        unsafe {
+            let shift = (GetKeyState(VK_SHIFT as i32) as u16 & 0x8000) != 0;
+            let ctrl = (GetKeyState(VK_CONTROL as i32) as u16 & 0x8000) != 0;
+            let alt = (GetKeyState(VK_MENU as i32) as u16 & 0x8000) != 0;
+            let win = ((GetKeyState(VK_LWIN as i32) as u16 & 0x8000) != 0)
+                || ((GetKeyState(VK_RWIN as i32) as u16 & 0x8000) != 0);
+            let caps = (GetKeyState(VK_CAPITAL as i32) & 1) != 0;
+            (shift, ctrl, alt, win, caps)
+        }
+    }
+}
+
+#[implement(
+    ITfTextInputProcessorEx,
+    ITfKeyEventSink,
+    ITfThreadMgrEventSink,
+    ITfCompositionSink,
+    ITfDisplayAttributeProvider
+)]
+pub struct BanglaTextService {
+    inner: RefCell<TextServiceState>,
+}
+
+impl BanglaTextService {
+    pub fn new(hinstance: HINSTANCE) -> Self {
+        ACTIVE_COM_OBJECTS.fetch_add(1, Ordering::Relaxed);
+        Self {
+            inner: RefCell::new(TextServiceState::new(hinstance)),
+        }
+    }
+}
+
+impl Drop for BanglaTextService {
+    fn drop(&mut self) {
+        ACTIVE_COM_OBJECTS.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+impl BanglaTextService_Impl {
+    fn activate_internal(&self, thread_mgr: Option<&ITfThreadMgr>, tid: u32) -> Result<()> {
+        let Some(tm) = thread_mgr else {
+            return Err(E_INVALIDARG.into());
+        };
+
+        let mut st = self
+            .inner
+            .try_borrow_mut()
+            .map_err(|_| windows::core::Error::from(E_FAIL))?;
+        st.thread_mgr = Some(tm.clone());
+        st.client_id = tid;
+
+        // Register display attribute GUID atom cleanly; non-fatal if unavailable in restricted hosts.
+        if let Ok(cat_mgr) = unsafe {
+            CoCreateInstance::<_, ITfCategoryMgr>(&CLSID_TF_CategoryMgr, None, CLSCTX_INPROC_SERVER)
+        } {
+            if let Ok(atom) = unsafe { cat_mgr.RegisterGUID(&GUID_BANGLA_DISPLAY_ATTR) } {
+                st.tracker.attr_atom = atom;
+            }
+        }
+
+        // Single COM identity cast across TIP, ThreadMgrEventSink, and KeyEventSink.
+        if let Ok(source) = tm.cast::<ITfSource>() {
+            let unknown_sink = self.as_interface::<windows::core::IUnknown>();
+            if let Ok(cookie) = unsafe {
+                source.AdviseSink(&ITfThreadMgrEventSink::IID, unknown_sink)
+            } {
+                st.thread_mgr_cookie = cookie;
+            }
+        }
+
+        let keystroke_mgr: ITfKeystrokeMgr = tm.cast()?;
+        let key_sink = self.as_interface::<ITfKeyEventSink>();
+        unsafe { keystroke_mgr.AdviseKeyEventSink(tid, key_sink, true)? };
+
+        if st.popup.is_none() {
+            if let Ok(win) = CandidateWindow::create(st.hinstance) {
+                st.popup = Some(win);
+            }
+        }
+
+        // Warm focus lookup for Win11 UWP/CoreWindow startup timing.
+        let _ = acquire_focus_document_mgr(tm);
+        Ok(())
+    }
+
+    fn clear_composition_on_focus_change(&self) {
+        if let Ok(mut st) = self.inner.try_borrow_mut() {
+            st.engine.reset();
+            st.tracker.active = None;
+            if let Some(popup) = &st.popup {
+                popup.hide();
+            }
+        }
+    }
+}
+
+impl ITfTextInputProcessor_Impl for BanglaTextService_Impl {
+    fn Activate(&self, ptim: Ref<ITfThreadMgr>, tid: u32) -> Result<()> {
+        self.activate_internal(ptim.as_ref(), tid)
+    }
+
+    fn Deactivate(&self) -> Result<()> {
+        let mut st = self
+            .inner
+            .try_borrow_mut()
+            .map_err(|_| windows::core::Error::from(E_FAIL))?;
+
+        st.engine.reset();
+        st.tracker.active = None;
+        st.popup = None;
+
+        if let Some(tm) = st.thread_mgr.take() {
+            if st.thread_mgr_cookie != 0 {
+                if let Ok(source) = tm.cast::<ITfSource>() {
+                    let _ = unsafe { source.UnadviseSink(st.thread_mgr_cookie) };
+                }
+                st.thread_mgr_cookie = 0;
+            }
+            if st.client_id != 0 {
+                if let Ok(keystroke_mgr) = tm.cast::<ITfKeystrokeMgr>() {
+                    let _ = unsafe { keystroke_mgr.UnadviseKeyEventSink(st.client_id) };
+                }
+                st.client_id = 0;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl ITfTextInputProcessorEx_Impl for BanglaTextService_Impl {
+    fn ActivateEx(&self, ptim: Ref<ITfThreadMgr>, tid: u32, _dwflags: u32) -> Result<()> {
+        self.activate_internal(ptim.as_ref(), tid)
+    }
+}
+
+impl ITfKeyEventSink_Impl for BanglaTextService_Impl {
+    fn OnSetFocus(&self, fforeground: BOOL) -> Result<()> {
+        if !fforeground.as_bool() {
+            self.clear_composition_on_focus_change();
+        }
+        Ok(())
+    }
+
+    fn OnTestKeyDown(
+        &self,
+        _pic: Ref<ITfContext>,
+        wparam: WPARAM,
+        _lparam: LPARAM,
+    ) -> Result<BOOL> {
+        let Ok(st) = self.inner.try_borrow() else {
+            return Ok(BOOL(0));
+        };
+        let vk = wparam.0 as u32;
+        let (shift, ctrl, alt, win, caps) = TextServiceState::key_modifiers_snapshot();
+        if is_non_intercepted_modifier_combo(shift, ctrl, alt, win, st.engine.is_composing(), vk) {
+            return Ok(BOOL(0));
+        }
+        let Some(ev) = vk_to_key_event(vk, shift, ctrl, alt, win, caps, true) else {
+            return Ok(BOOL(0));
+        };
+        // Avoid consuming navigation/Enter/Backspace/Space when idle unless composing.
+        let might_consume = match ev.code {
+            bangla_core::KeyCode::Char => true,
+            bangla_core::KeyCode::Backspace
+            | bangla_core::KeyCode::Enter
+            | bangla_core::KeyCode::Space
+            | bangla_core::KeyCode::Escape
+            | bangla_core::KeyCode::Tab
+            | bangla_core::KeyCode::Up
+            | bangla_core::KeyCode::Down => st.engine.is_composing(),
+            _ => false,
+        };
+        Ok(BOOL(if might_consume { 1 } else { 0 }))
+    }
+
+    fn OnTestKeyUp(
+        &self,
+        _pic: Ref<ITfContext>,
+        _wparam: WPARAM,
+        _lparam: LPARAM,
+    ) -> Result<BOOL> {
+        Ok(BOOL(0))
+    }
+
+    fn OnKeyDown(
+        &self,
+        pic: Ref<ITfContext>,
+        wparam: WPARAM,
+        _lparam: LPARAM,
+    ) -> Result<BOOL> {
+        let Some(context) = pic.as_ref() else {
+            return Ok(BOOL(0));
+        };
+        let vk = wparam.0 as u32;
+        let (shift, ctrl, alt, win, caps) = TextServiceState::key_modifiers_snapshot();
+        let Some(ev) = vk_to_key_event(vk, shift, ctrl, alt, win, caps, true) else {
+            return Ok(BOOL(0));
+        };
+
+        let Ok(mut st) = self.inner.try_borrow_mut() else {
+            return Ok(BOOL(0));
+        };
+        let action = st.engine.process_key(ev);
+        if !action.consume {
+            return Ok(BOOL(0));
+        }
+
+        let client_id = st.client_id;
+        let tracker_ptr: *mut CompositionTracker = &mut st.tracker;
+        let comp_sink = self.to_interface::<ITfCompositionSink>();
+
+        let session: ITfEditSession =
+            unsafe { ApplyActionEditSession::new(context.clone(), comp_sink, action.clone(), tracker_ptr) }.into();
+        let _ = unsafe {
+            context.RequestEditSession(client_id, &session, TF_ES_SYNC | TF_ES_READWRITE)
+        };
+
+        let rect = st.tracker.last_rect;
+        if let Some(popup) = &st.popup {
+            if action.candidates.is_empty() || action.preedit.is_empty() {
+                popup.hide();
+            } else {
+                popup.update_and_position(&action.candidates, action.selected_candidate, rect);
+            }
+        }
+
+        Ok(BOOL(1))
+    }
+
+    fn OnKeyUp(
+        &self,
+        _pic: Ref<ITfContext>,
+        _wparam: WPARAM,
+        _lparam: LPARAM,
+    ) -> Result<BOOL> {
+        Ok(BOOL(0))
+    }
+
+    fn OnPreservedKey(&self, _pic: Ref<ITfContext>, _rguid: *const GUID) -> Result<BOOL> {
+        Ok(BOOL(0))
+    }
+}
+
+impl ITfThreadMgrEventSink_Impl for BanglaTextService_Impl {
+    fn OnInitDocumentMgr(&self, _pdim: Ref<ITfDocumentMgr>) -> Result<()> {
+        Ok(())
+    }
+
+    fn OnUninitDocumentMgr(&self, _pdim: Ref<ITfDocumentMgr>) -> Result<()> {
+        self.clear_composition_on_focus_change();
+        Ok(())
+    }
+
+    fn OnSetFocus(
+        &self,
+        _pdimfocus: Ref<ITfDocumentMgr>,
+        _pdimprevfocus: Ref<ITfDocumentMgr>,
+    ) -> Result<()> {
+        self.clear_composition_on_focus_change();
+        Ok(())
+    }
+
+    fn OnPushContext(&self, _pic: Ref<ITfContext>) -> Result<()> {
+        Ok(())
+    }
+
+    fn OnPopContext(&self, _pic: Ref<ITfContext>) -> Result<()> {
+        self.clear_composition_on_focus_change();
+        Ok(())
+    }
+}
+
+impl ITfCompositionSink_Impl for BanglaTextService_Impl {
+    fn OnCompositionTerminated(
+        &self,
+        _ecwrite: u32,
+        _pcomposition: Ref<ITfComposition>,
+    ) -> Result<()> {
+        self.clear_composition_on_focus_change();
+        Ok(())
+    }
+}
+
+impl ITfDisplayAttributeProvider_Impl for BanglaTextService_Impl {
+    fn EnumDisplayAttributeInfo(&self) -> Result<IEnumTfDisplayAttributeInfo> {
+        Ok(BanglaDisplayAttributeEnum::new().into())
+    }
+
+    fn GetDisplayAttributeInfo(&self, guid: *const GUID) -> Result<ITfDisplayAttributeInfo> {
+        let Some(g) = (unsafe { guid.as_ref() }) else {
+            return Err(E_POINTER.into());
+        };
+        if *g == GUID_BANGLA_DISPLAY_ATTR {
+            Ok(BanglaDisplayAttributeInfo.into())
+        } else {
+            Err(E_INVALIDARG.into())
+        }
+    }
+}
+
+#[implement(ITfDisplayAttributeInfo)]
+struct BanglaDisplayAttributeInfo;
+
+impl ITfDisplayAttributeInfo_Impl for BanglaDisplayAttributeInfo_Impl {
+    fn GetGUID(&self) -> Result<GUID> {
+        Ok(GUID_BANGLA_DISPLAY_ATTR)
+    }
+
+    fn GetDescription(&self) -> Result<BSTR> {
+        Ok(BSTR::from("Bangla Preedit Dotted Underline"))
+    }
+
+    fn GetAttributeInfo(&self, pda: *mut TF_DISPLAYATTRIBUTE) -> Result<()> {
+        let Some(out) = (unsafe { pda.as_mut() }) else {
+            return Err(E_POINTER.into());
+        };
+        out.crText.r#type = TF_CT_NONE;
+        out.crBk.r#type = TF_CT_NONE;
+        out.lsStyle = TF_LS_DOT;
+        out.fBoldLine = BOOL(0);
+        out.crLine.r#type = TF_CT_NONE;
+        out.bAttr = TF_ATTR_INPUT;
+        Ok(())
+    }
+
+    fn SetAttributeInfo(&self, _pda: *const TF_DISPLAYATTRIBUTE) -> Result<()> {
+        Ok(())
+    }
+
+    fn Reset(&self) -> Result<()> {
+        Ok(())
+    }
+}
+
+#[implement(IEnumTfDisplayAttributeInfo)]
+struct BanglaDisplayAttributeEnum {
+    done: RefCell<bool>,
+}
+
+impl BanglaDisplayAttributeEnum {
+    fn new() -> Self {
+        Self {
+            done: RefCell::new(false),
+        }
+    }
+}
+
+impl IEnumTfDisplayAttributeInfo_Impl for BanglaDisplayAttributeEnum_Impl {
+    fn Clone(&self) -> Result<IEnumTfDisplayAttributeInfo> {
+        let done = self.done.try_borrow().map(|d| *d).unwrap_or(false);
+        Ok(BanglaDisplayAttributeEnum {
+            done: RefCell::new(done),
+        }
+        .into())
+    }
+
+    fn Next(
+        &self,
+        ulcount: u32,
+        rginfo: *mut Option<ITfDisplayAttributeInfo>,
+        pcfetched: *mut u32,
+    ) -> Result<()> {
+        if ulcount > 0 && rginfo.is_null() {
+            return Err(E_POINTER.into());
+        }
+        let mut fetched = 0u32;
+        if let Ok(mut done) = self.done.try_borrow_mut() {
+            if !*done && ulcount > 0 {
+                unsafe {
+                    rginfo.write(Some(BanglaDisplayAttributeInfo.into()));
+                }
+                *done = true;
+                fetched = 1;
+            }
+        }
+        if !pcfetched.is_null() {
+            unsafe { *pcfetched = fetched };
+        }
+        if fetched == ulcount {
+            Ok(())
+        } else {
+            Err(S_FALSE.into())
+        }
+    }
+
+    fn Reset(&self) -> Result<()> {
+        if let Ok(mut done) = self.done.try_borrow_mut() {
+            *done = false;
+        }
+        Ok(())
+    }
+
+    fn Skip(&self, ulcount: u32) -> Result<()> {
+        if ulcount > 0 {
+            if let Ok(mut done) = self.done.try_borrow_mut() {
+                if !*done {
+                    *done = true;
+                    return if ulcount == 1 {
+                        Ok(())
+                    } else {
+                        Err(S_FALSE.into())
+                    };
+                }
+            }
+            return Err(S_FALSE.into());
+        }
+        Ok(())
+    }
+}
+
+/// COM Class Factory creating `BanglaTextService` instances cleanly.
+#[implement(IClassFactory)]
+pub struct BanglaClassFactory {
+    hinstance: HINSTANCE,
+}
+
+impl BanglaClassFactory {
+    pub fn new(hinstance: HINSTANCE) -> Self {
+        ACTIVE_COM_OBJECTS.fetch_add(1, Ordering::Relaxed);
+        Self { hinstance }
+    }
+}
+
+impl Drop for BanglaClassFactory {
+    fn drop(&mut self) {
+        ACTIVE_COM_OBJECTS.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+impl IClassFactory_Impl for BanglaClassFactory_Impl {
+    fn CreateInstance(
+        &self,
+        punkouter: Ref<windows::core::IUnknown>,
+        riid: *const GUID,
+        ppvobject: *mut *mut core::ffi::c_void,
+    ) -> Result<()> {
+        if ppvobject.is_null() || riid.is_null() {
+            return Err(E_POINTER.into());
+        }
+        unsafe { *ppvobject = core::ptr::null_mut() };
+        if punkouter.is_some() {
+            return Err(CLASS_E_NOAGGREGATION.into());
+        }
+
+        let service: ITfTextInputProcessorEx = BanglaTextService::new(self.hinstance).into();
+        let hr = unsafe { service.query(&*riid, ppvobject) };
+        if hr.is_ok() {
+            Ok(())
+        } else {
+            Err(E_NOINTERFACE.into())
+        }
+    }
+
+    fn LockServer(&self, flock: BOOL) -> Result<()> {
+        if flock.as_bool() {
+            ACTIVE_COM_OBJECTS.fetch_add(1, Ordering::Relaxed);
+        } else {
+            ACTIVE_COM_OBJECTS.fetch_sub(1, Ordering::Relaxed);
+        }
+        Ok(())
+    }
+}

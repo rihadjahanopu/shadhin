@@ -4,6 +4,7 @@ members = [
     "core/bangla-core",
     "core/bangla-dict-builder",
     "core/bangla-ffi",
+    "platforms/windows-tsf",
 ]
 
 [workspace.package]
@@ -20,3 +21,4 @@ memmap2 = "0.9"
 thiserror = "2.0"
 unicode-normalization = "0.1"
 proptest = "1.5"
+windows = "0.62"
