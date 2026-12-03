@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component>
+  <name>org.freedesktop.IBus.Bangla</name>
+  <description>Bangla Offline-First Input Method Engine</description>
+  <version>0.1.0</version>
+  <license>MIT OR Apache-2.0</license>
+  <author>Bangla IME Contributors</author>
+  <exec>/usr/lib/bangla-ime/bangla-ibus --ibus</exec>
+  <textdomain>bangla</textdomain>
+  <engines>
+    <engine>
+      <name>bangla-phonetic</name>
+      <language>bn</language>
+      <license>MIT OR Apache-2.0</license>
+      <author>Bangla IME Contributors</author>
+      <layout>us</layout>
+      <longname>Bangla (Phonetic)</longname>
+      <description>Avro-compatible clean-room Bengali phonetic layout</description>
+      <symbol>বাং</symbol>
+      <rank>99</rank>
+    </engine>
+    <engine>
+      <name>bangla-probhat</name>
+      <language>bn</language>
+      <license>MIT OR Apache-2.0</license>
+      <author>Bangla IME Contributors</author>
+      <layout>us</layout>
+      <longname>Bangla (Probhat)</longname>
+      <description>Probhat fixed Bengali keyboard layout</description>
+      <symbol>প্র</symbol>
+      <rank>50</rank>
+    </engine>
+    <engine>
+      <name>bangla-jatiya</name>
+      <language>bn</language>
+      <license>MIT OR Apache-2.0</license>
+      <author>Bangla IME Contributors</author>
+      <layout>us</layout>
+      <longname>Bangla (Jatiya)</longname>
+      <description>Jatiya fixed Bengali keyboard layout</description>
+      <symbol>জা</symbol>
+      <rank>40</rank>
+    </engine>
+  </engines>
+</component>

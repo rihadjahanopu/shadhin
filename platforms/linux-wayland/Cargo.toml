@@ -1,0 +1,19 @@
+[package]
+name = "bangla-wayland"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Bengali IME Wayland zwp_input_method_v2 client for Sway, Hyprland, River, and KWin"
+
+[[bin]]
+name = "bangla-wayland"
+path = "src/main.rs"
+
+[dependencies]
+bangla-core = { path = "../../core/bangla-core" }
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client"] }
+wayland-protocols-misc = { version = "0.3", features = ["client"] }
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+thiserror.workspace = true
