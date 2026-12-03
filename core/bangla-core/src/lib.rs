@@ -7,8 +7,8 @@ pub mod layout;
 pub mod phonetic;
 
 pub use dict::{
-    Dict, DictCandidate, FST_MAGIC, MAX_LEVENSHTEIN_DISTANCE, MAX_LEVENSHTEIN_QUERY_BYTES,
-    MAX_LEVENSHTEIN_STATES,
+    fold_bengali_key, Dict, DictCandidate, FST_MAGIC, MAX_LEVENSHTEIN_DISTANCE,
+    MAX_LEVENSHTEIN_QUERY_BYTES, MAX_LEVENSHTEIN_STATES,
 };
 pub use engine::{
     Engine, EngineAction, EngineConfig, KeyCode, KeyEvent, Modifiers, MAX_CANDIDATES,

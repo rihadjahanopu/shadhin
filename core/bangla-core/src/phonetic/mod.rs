@@ -24,14 +24,20 @@ struct Rule {
 
 // Ordered strictly from longest `pattern` to shortest so longest-prefix match is O(rules) deterministic.
 static PHONETIC_RULES: &[Rule] = &[
+    // 5-char
+    Rule { pattern: "chchh", action: Action::Cluster("চ্ছ") },
     // 4-char
     Rule { pattern: "shch", action: Action::Cluster("শ্চ") },
     // 3-char
+    Rule { pattern: "cch", action: Action::Cluster("চ্ছ") },
     Rule { pattern: "chh", action: Action::Consonant('ছ') },
+    Rule { pattern: "jjh", action: Action::Cluster("জ্ঝ") },
+    Rule { pattern: "jhh", action: Action::Cluster("জ্ঝ") },
     Rule { pattern: "rri", action: Action::Vowel { independent: 'ঋ', kar: 'ৃ' } },
     Rule { pattern: "kSh", action: Action::Cluster("ক্ষ") },
     Rule { pattern: "kkh", action: Action::Cluster("ক্ষ") },
     Rule { pattern: "jNG", action: Action::Cluster("জ্ঞ") },
+    Rule { pattern: "nng", action: Action::Cluster("ঙ্গ") },
     Rule { pattern: "ngg", action: Action::Cluster("ঙ্গ") },
     Rule { pattern: "ngk", action: Action::Cluster("ঙ্ক") },
     Rule { pattern: "...", action: Action::Punct("…") },
@@ -226,8 +232,23 @@ impl PhoneticTransliterator {
             return final_list;
         }
 
-        // Fill remaining slots from prefix + bounded Levenshtein fuzzy matches.
-        for cand in dict.prefix_matches(&primary, limit) {
+        // Fill remaining slots from prefix searches across primary and top variants,
+        // then bounded Levenshtein fuzzy matches.
+        let mut prefix_hits = dict.prefix_matches(&primary, limit);
+        for alt in variants.iter().skip(1).take(3) {
+            for hit in dict.prefix_matches(alt, limit) {
+                if prefix_hits.iter().all(|p| p.word != hit.word) {
+                    prefix_hits.push(hit);
+                }
+            }
+        }
+        prefix_hits.sort_by(|a, b| {
+            b.frequency
+                .cmp(&a.frequency)
+                .then_with(|| a.word.cmp(&b.word))
+        });
+
+        for cand in prefix_hits {
             if emitted.insert(cand.word.clone()) {
                 final_list.push(cand.word);
             }
@@ -308,7 +329,7 @@ fn should_auto_conjunct(prev: char, next: char) -> bool {
     }
 }
 
-const MAX_VARIANTS: usize = 48;
+const MAX_VARIANTS: usize = 80;
 
 fn push_variant(out: &mut Vec<String>, seen: &mut HashSet<String>, candidate: String) {
     if out.len() < MAX_VARIANTS && seen.insert(candidate.clone()) {
@@ -379,6 +400,22 @@ fn generate_phonetic_variants(
         ("গ্গ", "জ্ঞ"),
         ("ভ", "ব"),
         ("ো", "ও"),
+        ("ও", "ো"),
+        ("ক্ষ", "ঃখ"),
+        ("ক্খ", "ঃখ"),
+        ("শ", "শ্ব"),
+        ("শ", "স্ব"),
+        ("স", "স্ব"),
+        ("দ", "দ্ব"),
+        ("ধ", "ধ্ব"),
+        ("জ", "জ্ব"),
+        ("ত", "ত্ব"),
+        ("চ্চ", "চ্ছ"),
+        ("চ", "ছ"),
+        ("ছ", "চ"),
+        ("উ", "ঊ"),
+        ("এ", "অ্যা"),
+        ("ে", "্যা"),
     ];
 
     let snapshot = out.clone();
@@ -392,6 +429,29 @@ fn generate_phonetic_variants(
                 if base == primary {
                     push_variant(&mut out, &mut seen, base.replace(from, to));
                 }
+            }
+        }
+    }
+
+    // Second bounded pass for vowel-length & sibilant disambiguation on already-mutated
+    // consonant/cluster stems (e.g., `স্বাধিনতা` -> `স্বাধীনতা`, `জ্বিবন` -> `জীবন`).
+    let refine_pairs: &[(&str, &str)] = &[
+        ("ি", "ী"),
+        ("ী", "ি"),
+        ("ু", "ূ"),
+        ("ূ", "ু"),
+        ("শ", "ষ"),
+        ("স", "শ"),
+        ("শ", "স"),
+    ];
+    let stage2_snapshot = out.clone();
+    for base in &stage2_snapshot {
+        for (from, to) in refine_pairs {
+            if out.len() >= MAX_VARIANTS {
+                break;
+            }
+            if base.contains(from) {
+                push_variant(&mut out, &mut seen, base.replacen(from, to, 1));
             }
         }
     }
@@ -474,5 +534,19 @@ mod tests {
         assert_eq!(bhasha_cands.first().map(String::as_str), Some("ভাষা"));
         let sonar_cands = tr.candidates("sonar", &dict, 5);
         assert_eq!(sonar_cands.first().map(String::as_str), Some("সোনার"));
+
+        // IndicCorp V2 (CC-0) expanded vocabulary & equivalence variants:
+        assert_eq!(tr.candidates("dukkho", &dict, 5).first().map(String::as_str), Some("দুঃখ"));
+        assert_eq!(
+            tr.candidates("shadhinota", &dict, 5).first().map(String::as_str),
+            Some("স্বাধীনতা")
+        );
+        assert_eq!(tr.candidates("shokti", &dict, 5).first().map(String::as_str), Some("শক্তি"));
+        assert_eq!(tr.candidates("lalrong", &dict, 5).first().map(String::as_str), Some("লালরং"));
+        assert_eq!(tr.candidates("ongshocched", &dict, 5).first().map(String::as_str), Some("অংশচ্ছেদ"));
+        assert_eq!(
+            tr.candidates("baRi", &dict, 5).first().map(String::as_str),
+            Some("বাড\u{09BC}ি")
+        );
     }
 }

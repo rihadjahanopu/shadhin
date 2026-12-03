@@ -1,11 +1,13 @@
 mod mmap;
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::path::Path;
 
 use fst::automaton::{Levenshtein, Str};
 use fst::{Automaton, IntoStreamer, Map, Streamer};
 use memmap2::Mmap;
+use unicode_normalization::{is_nfc_quick, IsNormalized, UnicodeNormalization};
 
 use crate::error::BanglaError;
 
@@ -53,6 +55,32 @@ impl AsRef<[u8]> for DictBacking {
 #[derive(Debug)]
 pub struct Dict {
     map: Option<Map<DictBacking>>,
+}
+
+const LEGACY_KHANDA_TA: &str = "\u{09A4}\u{09CD}\u{200D}";
+const KHANDA_TA: &str = "\u{09CE}";
+
+/// Canonicalizes a Bengali lookup key for dictionary queries without allocating
+/// on already-normalized strings.
+///
+/// Accounts for Unicode NFC composition exclusions (`ড়`/`ঢ়`/`য়` decompose to
+/// base consonant + `\u{09BC}` under NFC) and legacy Khanda Ta (`ত্‍` -> `ৎ`).
+pub fn fold_bengali_key(word: &str) -> Cow<'_, str> {
+    let needs_nfc = is_nfc_quick(word.chars()) != IsNormalized::Yes;
+    let has_legacy_khanda = word.contains(LEGACY_KHANDA_TA);
+    if !needs_nfc && !has_legacy_khanda {
+        return Cow::Borrowed(word);
+    }
+
+    let mut out = if has_legacy_khanda {
+        word.replace(LEGACY_KHANDA_TA, KHANDA_TA)
+    } else {
+        word.to_owned()
+    };
+    if is_nfc_quick(out.chars()) != IsNormalized::Yes {
+        out = out.nfc().collect();
+    }
+    Cow::Owned(out)
 }
 
 impl Default for Dict {
@@ -105,7 +133,8 @@ impl Dict {
 
     /// Returns exact-match frequency weight if `word` exists in the dictionary.
     pub fn exact_freq(&self, word: &str) -> Option<u64> {
-        self.map.as_ref().and_then(|map| map.get(word))
+        let key = fold_bengali_key(word);
+        self.map.as_ref().and_then(|map| map.get(key.as_ref()))
     }
 
     /// Returns prefix-matched entries sorted by descending frequency, then lexicographically.
@@ -113,13 +142,15 @@ impl Dict {
         let Some(map) = self.map.as_ref() else {
             return Vec::new();
         };
-        if prefix.is_empty() || limit == 0 {
+        let folded = fold_bengali_key(prefix);
+        let prefix_str = folded.as_ref();
+        if prefix_str.is_empty() || limit == 0 {
             return Vec::new();
         }
-        let aut = Str::new(prefix).starts_with();
+        let aut = Str::new(prefix_str).starts_with();
         let mut stream = map.search(aut).into_stream();
         // Collect a bounded window of matches to rank by frequency without unbounded allocation.
-        let scan_cap = limit.saturating_mul(16).max(64);
+        let scan_cap = limit.saturating_mul(24).max(96);
         let mut results = Vec::new();
         while let Some((key, freq)) = stream.next() {
             if let Ok(word) = std::str::from_utf8(key) {
@@ -152,6 +183,8 @@ impl Dict {
         let Some(map) = self.map.as_ref() else {
             return Vec::new();
         };
+        let folded = fold_bengali_key(query);
+        let query = folded.as_ref();
         if query.is_empty() || limit == 0 {
             return Vec::new();
         }
@@ -175,7 +208,7 @@ impl Dict {
             });
         }
 
-        let scan_cap = limit.saturating_mul(16).max(64);
+        let scan_cap = limit.saturating_mul(24).max(96);
         let mut stream = map.search(aut).into_stream();
         while let Some((key, freq)) = stream.next() {
             if let Ok(word) = std::str::from_utf8(key) {

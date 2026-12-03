@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -13,6 +14,9 @@ pub const MAX_RAW_BUFFER_LEN: usize = 64;
 
 /// Maximum number of candidates exposed per composition state.
 pub const MAX_CANDIDATES: usize = 9;
+
+/// Bounded per-session count of explicitly preferred candidate overrides.
+pub const MAX_RECENT_PICKS: usize = 64;
 
 bitflags! {
     /// Keyboard modifier flags normalized across X11, Wayland, Windows, and macOS.
@@ -110,6 +114,7 @@ pub struct Engine {
     preedit: String,
     candidates: Vec<String>,
     selected_candidate: usize,
+    recent_picks: VecDeque<String>,
 }
 
 impl Default for Engine {
@@ -140,6 +145,7 @@ impl Engine {
             preedit: String::new(),
             candidates: Vec::new(),
             selected_candidate: 0,
+            recent_picks: VecDeque::with_capacity(MAX_RECENT_PICKS),
         }
     }
 
@@ -189,6 +195,9 @@ impl Engine {
             return EngineAction::default();
         }
         let commit = self.selected_text().to_owned();
+        if self.selected_candidate > 0 {
+            self.record_recent_pick(&commit);
+        }
         self.raw_buffer.clear();
         self.preedit.clear();
         self.candidates.clear();
@@ -203,6 +212,9 @@ impl Engine {
     /// Selects a candidate by zero-based index and commits it immediately.
     pub fn select_candidate(&mut self, index: usize) -> Option<EngineAction> {
         let chosen = self.candidates.get(index)?.clone();
+        if index > 0 {
+            self.record_recent_pick(&chosen);
+        }
         self.raw_buffer.clear();
         self.preedit.clear();
         self.candidates.clear();
@@ -280,7 +292,11 @@ impl Engine {
                 if self.raw_buffer.is_empty() {
                     return EngineAction::default();
                 }
-                let mut commit = self.selected_text().to_owned();
+                let chosen = self.selected_text().to_owned();
+                if self.selected_candidate > 0 {
+                    self.record_recent_pick(&chosen);
+                }
+                let mut commit = chosen;
                 commit.push(' ');
                 self.reset();
                 EngineAction {
@@ -440,12 +456,36 @@ impl Engine {
         self.candidates = self
             .transliterator
             .candidates(&self.raw_buffer, &self.dict, max_cands);
+
+        // Promote the most recently chosen session override (if any) among candidates.
+        for recent in &self.recent_picks {
+            if let Some(pos) = self.candidates.iter().position(|c| c == recent) {
+                if pos > 0 {
+                    let chosen = self.candidates.remove(pos);
+                    self.candidates.insert(0, chosen);
+                }
+                break;
+            }
+        }
+
         self.selected_candidate = 0;
         self.preedit = self
             .candidates
             .first()
             .cloned()
             .unwrap_or_else(|| self.transliterator.transliterate(&self.raw_buffer));
+    }
+
+    fn record_recent_pick(&mut self, word: &str) {
+        if word.is_empty() {
+            return;
+        }
+        if let Some(pos) = self.recent_picks.iter().position(|w| w == word) {
+            self.recent_picks.remove(pos);
+        } else if self.recent_picks.len() >= MAX_RECENT_PICKS {
+            self.recent_picks.pop_back();
+        }
+        self.recent_picks.push_front(word.to_owned());
     }
 
     fn selected_text(&self) -> &str {

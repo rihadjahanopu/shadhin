@@ -21,6 +21,9 @@ impl LayoutKind {
 
 /// Translates an ASCII character on a fixed Bengali layout (`Probhat` or `Jatiya`).
 /// Returns `None` if `layout` is `Phonetic` or if the key should pass through unmapped.
+///
+/// All emitted strings are guaranteed to be Unicode NFC (decomposed nukta `ড\u{09BC}`,
+/// `ঢ\u{09BC}`, `য\u{09BC}`).
 pub fn map_fixed_ascii(layout: LayoutKind, ch: char) -> Option<&'static str> {
     match layout {
         LayoutKind::Phonetic => None,
@@ -30,6 +33,7 @@ pub fn map_fixed_ascii(layout: LayoutKind, ch: char) -> Option<&'static str> {
 }
 
 fn probhat_map(ch: char) -> Option<&'static str> {
+    // Standard Probhat fixed Bengali layout (US QWERTY overlay), NFC-canonicalized.
     match ch {
         'a' => Some("া"),
         'A' => Some("অ"),
@@ -37,12 +41,12 @@ fn probhat_map(ch: char) -> Option<&'static str> {
         'B' => Some("ভ"),
         'c' => Some("চ"),
         'C' => Some("ছ"),
-        'd' => Some("দ"),
-        'D' => Some("ধ"),
-        'e' => Some("ে"),
-        'E' => Some("এ"),
-        'f' => Some("ফ"),
-        'F' => Some("আ"),
+        'd' => Some("ড"),
+        'D' => Some("ঢ"),
+        'e' => Some("ী"),
+        'E' => Some("ঈ"),
+        'f' => Some("ত"),
+        'F' => Some("থ"),
         'g' => Some("গ"),
         'G' => Some("ঘ"),
         'h' => Some("হ"),
@@ -56,36 +60,47 @@ fn probhat_map(ch: char) -> Option<&'static str> {
         'l' => Some("ল"),
         'L' => Some("ং"),
         'm' => Some("ম"),
-        'M' => Some("ঞ"),
+        'M' => Some("ঙ"),
         'n' => Some("ন"),
         'N' => Some("ণ"),
-        'o' => Some("ো"),
-        'O' => Some("ও"),
+        'o' => Some("ও"),
+        'O' => Some("ঔ"),
         'p' => Some("প"),
-        'P' => Some("ৌ"),
-        'q' => Some("ট"),
-        'Q' => Some("ঠ"),
+        'P' => Some("ফ"),
+        'q' => Some("দ"),
+        'Q' => Some("ধ"),
         'r' => Some("র"),
-        'R' => Some("ড়"),
+        'R' => Some("ড\u{09BC}"),
         's' => Some("স"),
-        'S' => Some("শ"),
-        't' => Some("ত"),
-        'T' => Some("থ"),
+        'S' => Some("ষ"),
+        't' => Some("ট"),
+        'T' => Some("ঠ"),
         'u' => Some("ু"),
         'U' => Some("উ"),
-        'v' => Some("ড"),
-        'V' => Some("ঢ"),
-        'w' => Some("য"),
-        'W' => Some("য়"),
-        'x' => Some("ষ"),
-        'X' => Some("ঈ"),
-        'y' => Some("য়"),
-        'Y' => Some("ৈ"),
-        'z' => Some("ূ"),
-        'Z' => Some("ঊ"),
+        'v' => Some("আ"),
+        'V' => Some("ঋ"),
+        'w' => Some("ূ"),
+        'W' => Some("ঊ"),
+        'x' => Some("শ"),
+        'X' => Some("ঢ\u{09BC}"),
+        'y' => Some("এ"),
+        'Y' => Some("ঐ"),
+        'z' => Some("য\u{09BC}"),
+        'Z' => Some("য"),
+        '[' => Some("ে"),
+        '{' => Some("ৈ"),
+        ']' => Some("ো"),
+        '}' => Some("ৌ"),
         '/' => Some("্"),
         '.' => Some("।"),
-        '~' => Some("ঁ"),
+        '<' => Some("ৃ"),
+        '>' => Some("ঁ"),
+        '&' => Some("ঞ"),
+        '*' => Some("ৎ"),
+        '$' => Some("৳"),
+        '|' => Some("॥"),
+        '`' => Some("\u{200D}"),  // ZWJ
+        '\\' => Some("\u{200C}"), // ZWNJ
         '0' => Some("০"),
         '1' => Some("১"),
         '2' => Some("২"),
@@ -101,7 +116,7 @@ fn probhat_map(ch: char) -> Option<&'static str> {
 }
 
 fn jatiya_map(ch: char) -> Option<&'static str> {
-    // Standard Jatiya (National) fixed layout mapping over US QWERTY ASCII keys.
+    // Standard Jatiya (National) fixed layout over US QWERTY, NFC-canonicalized.
     match ch {
         'a' => Some("ৃ"),
         'A' => Some("র্"),
@@ -133,8 +148,8 @@ fn jatiya_map(ch: char) -> Option<&'static str> {
         'N' => Some("ষ"),
         'o' => Some("গ"),
         'O' => Some("ঘ"),
-        'p' => Some("ড়"),
-        'P' => Some("ঢ়"),
+        'p' => Some("ড\u{09BC}"),
+        'P' => Some("ঢ\u{09BC}"),
         'q' => Some("ং"),
         'Q' => Some("ঙ"),
         'r' => Some("প"),
@@ -148,7 +163,7 @@ fn jatiya_map(ch: char) -> Option<&'static str> {
         'v' => Some("র"),
         'V' => Some("ল"),
         'w' => Some("য"),
-        'W' => Some("য়"),
+        'W' => Some("য\u{09BC}"),
         'x' => Some("ো"),
         'X' => Some("ৌ"),
         'y' => Some("চ"),

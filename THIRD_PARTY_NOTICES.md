@@ -18,3 +18,12 @@ All core workspace crates (`bangla-core`, `bangla-dict-builder`, `bangla-ffi`), 
 | `cbindgen` | `MPL-2.0` | Build-time only header tooling (optional) | Build-time tool only; not linked into runtime binaries |
 | `proptest`, `criterion` | `MIT OR Apache-2.0` | `dev-dependencies` only | Test/benchmark only; excluded from release binaries |
 | `Fcitx5` C++ addon headers/ABI | `LGPL-2.1-or-later` | `platforms/linux-fcitx5` only | Isolated Linux-only plugin linking permissive `libbangla_ffi.a` |
+
+## Datasets & Algorithmic Acknowledgements
+
+- **IndicCorp V2 Bengali Word Frequency Counts (`data/bn_words.tsv` -> `data/bn_seed.fst`)**:
+  - Derived from `ai4bharat/IndicCorpV2` (Doddapaneni et al., ACL 2023) via frequency counts prepared in `upodesh` (`MIT`).
+  - **License**: **CC0-1.0** (Creative Commons Public Domain Dedication).
+- **Algorithmic / Linguistic Design Acknowledgements**:
+  - Canonical NFC nukta composition-exclusion folding (`ড়`/`ঢ়`/`য়`) and legacy Khanda Ta normalization (`ত্‍` -> `ৎ`) informed by `krom` (`MIT`).
+  - Phonetic confusion equivalences informed by public IPA phoneme alignments (`ipa.bangla.gov.bd`) and `upodesh` (`MIT`).

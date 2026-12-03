@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use bangla_core::{
-    Dict, Engine, EngineAction, KeyCode, KeyEvent, LayoutKind, Modifiers,
+    fold_bengali_key, Dict, Engine, EngineAction, KeyCode, KeyEvent, LayoutKind, Modifiers,
     MAX_LEVENSHTEIN_QUERY_BYTES, MAX_RAW_BUFFER_LEN,
 };
 use proptest::prelude::*;
@@ -155,10 +155,60 @@ fn fixed_layouts_probhat_and_jatiya_emit_expected_characters() {
     assert!(act_k.consume);
     assert_eq!(act_k.commit, "ক");
 
+    let act_q = engine.process_key(press_char('q'));
+    assert_eq!(act_q.commit, "দ");
+
+    let act_bracket = engine.process_key(press_char('['));
+    assert_eq!(act_bracket.commit, "ে");
+
+    let act_nukta_r = engine.process_key(press_char('R'));
+    assert_eq!(act_nukta_r.commit, "ড\u{09BC}");
+    assert_eq!(act_nukta_r.commit, act_nukta_r.commit.nfc().collect::<String>());
+
     engine.set_layout(LayoutKind::Jatiya);
     let act_j = engine.process_key(press_char('j'));
     assert!(act_j.consume);
     assert_eq!(act_j.commit, "ক");
+
+    for layout in [LayoutKind::Probhat, LayoutKind::Jatiya] {
+        engine.set_layout(layout);
+        for b in 0x21u8..=0x7Eu8 {
+            let act = engine.process_key(press_char(b as char));
+            assert_eq!(act.commit, act.commit.nfc().collect::<String>());
+        }
+    }
+}
+
+#[test]
+fn canonical_bengali_key_folding_matches_nukta_and_khanda_ta() {
+    let dict = Dict::embedded();
+    let precomposed_bari = "বা\u{09DC}ি";
+    let decomposed_bari = "বাড\u{09BC}ি";
+    assert_eq!(fold_bengali_key(precomposed_bari), decomposed_bari);
+    assert!(dict.exact_freq(precomposed_bari).is_some());
+    assert_eq!(dict.exact_freq(precomposed_bari), dict.exact_freq(decomposed_bari));
+
+    let legacy_khanda = "হঠাত\u{09CD}\u{200D}";
+    assert_eq!(fold_bengali_key(legacy_khanda), "হঠাৎ");
+    assert!(dict.exact_freq(legacy_khanda).is_some());
+}
+
+#[test]
+fn session_recency_boosts_explicitly_selected_candidate() {
+    let mut engine = Engine::new();
+    for ch in "suru".chars() {
+        engine.process_key(press_char(ch));
+    }
+    assert!(engine.candidates().len() >= 2);
+    let second = engine.candidates()[1].clone();
+    let picked = engine.select_candidate(1).expect("select index 1");
+    assert_eq!(picked.commit, second);
+
+    // Next time `suru` is typed in the same session, `second` is promoted first.
+    for ch in "suru".chars() {
+        engine.process_key(press_char(ch));
+    }
+    assert_eq!(engine.candidates().first(), Some(&second));
 }
 
 #[test]
