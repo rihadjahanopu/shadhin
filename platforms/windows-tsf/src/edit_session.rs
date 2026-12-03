@@ -2,6 +2,7 @@
 
 use std::cell::RefCell;
 use std::mem::ManuallyDrop;
+use std::rc::Rc;
 
 use bangla_core::EngineAction;
 use windows::core::{implement, Interface, Result};
@@ -62,55 +63,61 @@ pub struct ApplyActionEditSession {
     context: ITfContext,
     composition_sink: ITfCompositionSink,
     action: EngineAction,
-    tracker: RefCell<*mut CompositionTracker>,
+    tracker: Rc<RefCell<CompositionTracker>>,
 }
 
 impl ApplyActionEditSession {
-    /// # Safety
-    /// `tracker` must point to live `TextServiceState` storage for the duration of the synchronous
-    /// `RequestEditSession(..., TF_ES_SYNC | TF_ES_READWRITE)` call.
-    pub unsafe fn new(
+    pub fn new(
         context: ITfContext,
         composition_sink: ITfCompositionSink,
         action: EngineAction,
-        tracker: *mut CompositionTracker,
+        tracker: Rc<RefCell<CompositionTracker>>,
     ) -> Self {
         Self {
             context,
             composition_sink,
             action,
-            tracker: RefCell::new(tracker),
+            tracker,
         }
     }
 }
 
 impl ITfEditSession_Impl for ApplyActionEditSession_Impl {
     fn DoEditSession(&self, ec: u32) -> Result<()> {
-        let tracker_ptr = *self.tracker.borrow();
-        let tracker = unsafe { &mut *tracker_ptr };
-
         unsafe {
             // 1. Handle any finalized commit string first.
             if !self.action.commit.is_empty() {
                 let commit_u16 = utf8_to_utf16_vec(&self.action.commit);
-                if let Some(comp) = tracker.active.take() {
+                let taken_comp = self
+                    .tracker
+                    .try_borrow_mut()
+                    .ok()
+                    .and_then(|mut t| t.active.take());
+                if let Some(comp) = taken_comp {
                     if let Ok(range) = comp.GetRange() {
                         let _ = range.SetText(ec, 0, &commit_u16);
                         let _ = range.Collapse(ec, TF_ANCHOR_END);
                         set_caret(&self.context, ec, &range);
                     }
+                    // No RefMut held here if TSF synchronously invokes OnCompositionTerminated.
                     let _ = comp.EndComposition(ec);
                 } else if let Ok(ins) = self.context.cast::<ITfInsertAtSelection>() {
-                    if let Ok(range) = ins.InsertTextAtSelection(ec, Default::default(), &commit_u16) {
+                    if let Ok(range) = ins.InsertTextAtSelection(ec, Default::default(), &commit_u16)
+                    {
                         let _ = range.Collapse(ec, TF_ANCHOR_END);
                         set_caret(&self.context, ec, &range);
                     }
                 }
             }
 
-            // 2. Update or clear preedit composition.
+            // 2. Clear composition cleanly when preedit becomes empty.
             if self.action.preedit.is_empty() {
-                if let Some(comp) = tracker.active.take() {
+                let taken_comp = self
+                    .tracker
+                    .try_borrow_mut()
+                    .ok()
+                    .and_then(|mut t| t.active.take());
+                if let Some(comp) = taken_comp {
                     if let Ok(range) = comp.GetRange() {
                         let _ = range.SetText(ec, 0, &[]);
                         let _ = range.Collapse(ec, TF_ANCHOR_END);
@@ -121,8 +128,13 @@ impl ITfEditSession_Impl for ApplyActionEditSession_Impl {
                 return Ok(());
             }
 
-            let preedit_u16 = utf8_to_utf16_vec(&self.action.preedit);
-            if tracker.active.is_none() {
+            // 3. Ensure active ITfComposition exists before applying preedit.
+            let need_start = self
+                .tracker
+                .try_borrow()
+                .map(|t| t.active.is_none())
+                .unwrap_or(false);
+            if need_start {
                 if let (Ok(ins), Ok(ctx_comp)) = (
                     self.context.cast::<ITfInsertAtSelection>(),
                     self.context.cast::<ITfContextComposition>(),
@@ -131,17 +143,26 @@ impl ITfEditSession_Impl for ApplyActionEditSession_Impl {
                         if let Ok(comp) =
                             ctx_comp.StartComposition(ec, &anchor_range, &self.composition_sink)
                         {
-                            tracker.active = Some(comp);
+                            if let Ok(mut t) = self.tracker.try_borrow_mut() {
+                                t.active = Some(comp);
+                            }
                         }
                     }
                 }
             }
 
-            if let Some(comp) = &tracker.active {
+            let preedit_u16 = utf8_to_utf16_vec(&self.action.preedit);
+            let (active_comp, attr_atom) = self
+                .tracker
+                .try_borrow()
+                .map(|t| (t.active.clone(), t.attr_atom))
+                .unwrap_or((None, 0));
+
+            if let Some(comp) = active_comp {
                 if let Ok(range) = comp.GetRange() {
                     let _ = range.SetText(ec, 0, &preedit_u16);
 
-                    if tracker.attr_atom != 0 {
+                    if attr_atom != 0 {
                         if let Ok(prop) = self.context.GetProperty(&GUID_PROP_ATTRIBUTE) {
                             let val = VARIANT {
                                 Anonymous: VARIANT_0 {
@@ -151,7 +172,7 @@ impl ITfEditSession_Impl for ApplyActionEditSession_Impl {
                                         wReserved2: 0,
                                         wReserved3: 0,
                                         Anonymous: VARIANT_0_0_0 {
-                                            lVal: tracker.attr_atom as i32,
+                                            lVal: attr_atom as i32,
                                         },
                                     }),
                                 },
@@ -176,7 +197,9 @@ impl ITfEditSession_Impl for ApplyActionEditSession_Impl {
                         let mut rc = RECT::default();
                         let mut clipped = windows::core::BOOL(0);
                         if view.GetTextExt(ec, &range, &mut rc, &mut clipped).is_ok() {
-                            tracker.last_rect = rc;
+                            if let Ok(mut t) = self.tracker.try_borrow_mut() {
+                                t.last_rect = rc;
+                            }
                         }
                     }
                 }

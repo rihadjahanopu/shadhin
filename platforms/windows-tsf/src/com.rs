@@ -6,9 +6,10 @@
 //! same `IUnknown` identity (preventing `E_INVALIDARG` from `AdviseKeyEventSink`).
 
 use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use bangla_core::Engine;
+use bangla_core::{Engine, LayoutKind};
 use windows::core::{implement, Interface, IUnknownImpl, Ref, Result, BOOL, BSTR, GUID};
 use windows::Win32::Foundation::{
     CLASS_E_NOAGGREGATION, E_FAIL, E_INVALIDARG, E_NOINTERFACE, E_POINTER, HINSTANCE,
@@ -54,7 +55,7 @@ struct TextServiceState {
     thread_mgr: Option<ITfThreadMgr>,
     client_id: u32,
     thread_mgr_cookie: u32,
-    tracker: CompositionTracker,
+    tracker: Rc<RefCell<CompositionTracker>>,
     popup: Option<CandidateWindow>,
 }
 
@@ -66,7 +67,7 @@ impl TextServiceState {
             thread_mgr: None,
             client_id: 0,
             thread_mgr_cookie: 0,
-            tracker: CompositionTracker::default(),
+            tracker: Rc::new(RefCell::new(CompositionTracker::default())),
             popup: None,
         }
     }
@@ -128,7 +129,9 @@ impl BanglaTextService_Impl {
             CoCreateInstance::<_, ITfCategoryMgr>(&CLSID_TF_CategoryMgr, None, CLSCTX_INPROC_SERVER)
         } {
             if let Ok(atom) = unsafe { cat_mgr.RegisterGUID(&GUID_BANGLA_DISPLAY_ATTR) } {
-                st.tracker.attr_atom = atom;
+                if let Ok(mut t) = st.tracker.try_borrow_mut() {
+                    t.attr_atom = atom;
+                }
             }
         }
 
@@ -160,7 +163,9 @@ impl BanglaTextService_Impl {
     fn clear_composition_on_focus_change(&self) {
         if let Ok(mut st) = self.inner.try_borrow_mut() {
             st.engine.reset();
-            st.tracker.active = None;
+            if let Ok(mut t) = st.tracker.try_borrow_mut() {
+                t.active = None;
+            }
             if let Some(popup) = &st.popup {
                 popup.hide();
             }
@@ -180,7 +185,9 @@ impl ITfTextInputProcessor_Impl for BanglaTextService_Impl {
             .map_err(|_| windows::core::Error::from(E_FAIL))?;
 
         st.engine.reset();
-        st.tracker.active = None;
+        if let Ok(mut t) = st.tracker.try_borrow_mut() {
+            t.active = None;
+        }
         st.popup = None;
 
         if let Some(tm) = st.thread_mgr.take() {
@@ -232,9 +239,16 @@ impl ITfKeyEventSink_Impl for BanglaTextService_Impl {
         let Some(ev) = vk_to_key_event(vk, shift, ctrl, alt, win, caps, true) else {
             return Ok(BOOL(0));
         };
-        // Avoid consuming navigation/Enter/Backspace/Space when idle unless composing.
+        // Avoid consuming navigation/Enter/Backspace/Space or non-composition punctuation when idle.
         let might_consume = match ev.code {
-            bangla_core::KeyCode::Char => true,
+            bangla_core::KeyCode::Char => {
+                let ch = ev.ascii as char;
+                if st.engine.is_composing() || st.engine.layout() != LayoutKind::Phonetic {
+                    true
+                } else {
+                    ch.is_ascii_alphanumeric() || matches!(ch, '.' | '`' | '^' | ':' | '\'')
+                }
+            }
             bangla_core::KeyCode::Backspace
             | bangla_core::KeyCode::Enter
             | bangla_core::KeyCode::Space
@@ -271,30 +285,38 @@ impl ITfKeyEventSink_Impl for BanglaTextService_Impl {
             return Ok(BOOL(0));
         };
 
-        let Ok(mut st) = self.inner.try_borrow_mut() else {
-            return Ok(BOOL(0));
+        let (action, client_id, tracker) = {
+            let Ok(mut st) = self.inner.try_borrow_mut() else {
+                return Ok(BOOL(0));
+            };
+            let action = st.engine.process_key(ev);
+            if !action.consume {
+                return Ok(BOOL(0));
+            }
+            (action, st.client_id, Rc::clone(&st.tracker))
         };
-        let action = st.engine.process_key(ev);
-        if !action.consume {
-            return Ok(BOOL(0));
-        }
-
-        let client_id = st.client_id;
-        let tracker_ptr: *mut CompositionTracker = &mut st.tracker;
+        // RefMut<TextServiceState> is intentionally released before RequestEditSession
+        // so synchronous reentrant callbacks (e.g. OnCompositionTerminated) never fail to borrow.
         let comp_sink = self.to_interface::<ITfCompositionSink>();
 
         let session: ITfEditSession =
-            unsafe { ApplyActionEditSession::new(context.clone(), comp_sink, action.clone(), tracker_ptr) }.into();
+            ApplyActionEditSession::new(context.clone(), comp_sink, action.clone(), Rc::clone(&tracker))
+                .into();
         let _ = unsafe {
             context.RequestEditSession(client_id, &session, TF_ES_SYNC | TF_ES_READWRITE)
         };
 
-        let rect = st.tracker.last_rect;
-        if let Some(popup) = &st.popup {
-            if action.candidates.is_empty() || action.preedit.is_empty() {
-                popup.hide();
-            } else {
-                popup.update_and_position(&action.candidates, action.selected_candidate, rect);
+        let rect = tracker
+            .try_borrow()
+            .map(|t| t.last_rect)
+            .unwrap_or_default();
+        if let Ok(st) = self.inner.try_borrow() {
+            if let Some(popup) = &st.popup {
+                if action.candidates.is_empty() || action.preedit.is_empty() {
+                    popup.hide();
+                } else {
+                    popup.update_and_position(&action.candidates, action.selected_candidate, rect);
+                }
             }
         }
 

@@ -135,7 +135,17 @@ final class BanglaInputController: IMKInputController {
             return
         }
 
+        let hadMarkedText = !session.activePreedit.isEmpty
         if !result.commit.isEmpty {
+            if hadMarkedText {
+                // Clear marked range before committing so Chromium/Electron/AppKit never retain
+                // orphaned preedit attributes around newly committed text.
+                textInput.setMarkedText(
+                    "",
+                    selectionRange: NSRange(location: 0, length: 0),
+                    replacementRange: NSRange(location: NSNotFound, length: 0)
+                )
+            }
             textInput.insertText(
                 result.commit,
                 replacementRange: NSRange(location: NSNotFound, length: 0)
@@ -143,13 +153,21 @@ final class BanglaInputController: IMKInputController {
         }
 
         session.activePreedit = result.preedit
-        let utf16Len = result.preedit.utf16.count
-        let selRange = NSRange(location: utf16Len, length: 0)
-        textInput.setMarkedText(
-            result.preedit,
-            selectionRange: selRange,
-            replacementRange: NSRange(location: NSNotFound, length: 0)
-        )
+        if !result.preedit.isEmpty {
+            let utf16Len = result.preedit.utf16.count
+            let selRange = NSRange(location: utf16Len, length: 0)
+            textInput.setMarkedText(
+                result.preedit,
+                selectionRange: selRange,
+                replacementRange: NSRange(location: NSNotFound, length: 0)
+            )
+        } else if hadMarkedText && result.commit.isEmpty {
+            textInput.setMarkedText(
+                "",
+                selectionRange: NSRange(location: 0, length: 0),
+                replacementRange: NSRange(location: NSNotFound, length: 0)
+            )
+        }
 
         if result.preedit.isEmpty || result.candidates.isEmpty {
             CandidatePanel.shared.hide()
