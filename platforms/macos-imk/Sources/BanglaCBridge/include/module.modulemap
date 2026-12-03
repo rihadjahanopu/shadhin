@@ -1,0 +1,4 @@
+module BanglaCBridge {
+    header "BanglaCBridge.h"
+    export *
+}
