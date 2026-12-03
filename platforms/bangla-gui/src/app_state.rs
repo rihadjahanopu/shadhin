@@ -1,8 +1,16 @@
 use std::path::PathBuf;
+use std::sync::{mpsc, Arc};
 
 use bangla_core::{
     default_config_dir, load_config_dir, save_config_dir, AppConfig, Dict, Engine, LayoutKind,
+    VoiceInboundCommand, VoiceIpcOp, VoiceIpcPublisher,
 };
+use bangla_voice::audio::{list_input_devices, AudioCaptureHandle};
+use bangla_voice::commands::VoiceCommand;
+use bangla_voice::eval::{builtin_eval_suite, run_eval_fixtures};
+use bangla_voice::hallucination_guard::{DecoderSource, RawHypothesis};
+use bangla_voice::models::{download_and_install_pack, setup_offline_voice};
+use bangla_voice::pipeline::{VoicePipeline, VoicePipelineEvent};
 use gpui::{
     px, size, App, AppContext, Bounds, Context, Entity, WindowBounds, WindowDecorations,
     WindowHandle, WindowKind, WindowOptions,
@@ -26,6 +34,7 @@ pub enum SettingsTab {
     Phonetic,
     FixedLayouts,
     AutoCorrect,
+    Voice,
     GlobalOutput,
 }
 
@@ -37,6 +46,7 @@ impl SettingsTab {
         Self::Phonetic,
         Self::FixedLayouts,
         Self::AutoCorrect,
+        Self::Voice,
         Self::GlobalOutput,
     ];
 
@@ -48,6 +58,7 @@ impl SettingsTab {
             Self::Phonetic => "Avro Phonetic",
             Self::FixedLayouts => "Fixed Layouts",
             Self::AutoCorrect => "Auto Correct & Dict",
+            Self::Voice => "Voice Typing (99%)",
             Self::GlobalOutput => "Global Output & About",
         }
     }
@@ -60,6 +71,7 @@ impl SettingsTab {
             Self::Phonetic => "PHN",
             Self::FixedLayouts => "FIX",
             Self::AutoCorrect => "ACR",
+            Self::Voice => "MIC",
             Self::GlobalOutput => "OUT",
         }
     }
@@ -82,6 +94,18 @@ pub struct AppState {
     pub settings_window: Option<WindowHandle<SettingsWindow>>,
     pub top_bar_window: Option<WindowHandle<TopBarWindow>>,
     pub layout_viewer_window: Option<WindowHandle<LayoutViewerWindow>>,
+    pub voice_pipeline: Option<VoicePipeline>,
+    pub voice_capture: Option<AudioCaptureHandle>,
+    pub voice_ipc: Option<VoiceIpcPublisher>,
+    pub voice_listening: bool,
+    pub voice_rms: f32,
+    pub voice_partial: String,
+    pub voice_last_commit: String,
+    pub voice_abstain_hint: Option<String>,
+    pub voice_eval_summary: Option<String>,
+    pub voice_download_active: Option<String>,
+    pub voice_download_rx: Option<mpsc::Receiver<Result<String, String>>>,
+    pub voice_devices: Vec<String>,
 }
 
 impl AppState {
@@ -93,11 +117,13 @@ impl AppState {
         let bangla_mode = saved.start_bangla_mode;
         let top_bar_visible = !saved.start_in_tray;
 
-        let mut playground_engine = Engine::with_dict(
-            std::sync::Arc::new(Dict::embedded()),
-            Default::default(),
-        );
+        let dict = Arc::new(Dict::embedded());
+        let mut playground_engine = Engine::with_dict(dict.clone(), Default::default());
         playground_engine.apply_config(&saved);
+
+        let voice_pipeline = VoicePipeline::new(&saved, dict).ok();
+        let voice_ipc = VoiceIpcPublisher::bind_default();
+        let voice_devices = list_input_devices();
 
         let shader_surface = AvroShaderSurface::compile().ok();
         let gpu_info = WgpuAdapterSummary::probe();
@@ -118,6 +144,18 @@ impl AppState {
             settings_window: None,
             top_bar_window: None,
             layout_viewer_window: None,
+            voice_pipeline,
+            voice_capture: None,
+            voice_ipc,
+            voice_listening: false,
+            voice_rms: 0.0,
+            voice_partial: String::new(),
+            voice_last_commit: String::new(),
+            voice_abstain_hint: None,
+            voice_eval_summary: None,
+            voice_download_active: None,
+            voice_download_rx: None,
+            voice_devices,
         }
     }
 
@@ -137,6 +175,7 @@ impl AppState {
                 self.draft.phonetic.auto_correct,
                 self.top_bar_visible,
             );
+            tray.sync_voice_listening(self.voice_listening);
         }
     }
 
@@ -144,6 +183,9 @@ impl AppState {
         let prev_startup = self.saved.run_at_startup;
         self.saved = self.draft.clone();
         self.playground_engine.apply_config(&self.saved);
+        if let Some(vp) = self.voice_pipeline.as_mut() {
+            vp.apply_app_config(&self.saved);
+        }
 
         if let Err(err) = save_config_dir(&self.config_dir, &self.saved) {
             self.status_message = Some(format!("Failed saving config: {err}"));
@@ -216,6 +258,269 @@ impl AppState {
         let _ = save_config_dir(&self.config_dir, &self.saved);
         self.status_message = Some("Cleared session learned bigrams & user overlay words.".to_owned());
         cx.notify();
+    }
+
+    pub fn refresh_voice_devices(&mut self, cx: &mut Context<Self>) {
+        self.voice_devices = list_input_devices();
+        cx.notify();
+    }
+
+    pub fn toggle_voice_listening(&mut self, cx: &mut Context<Self>) {
+        if self.voice_listening {
+            if let Some(mut cap) = self.voice_capture.take() {
+                cap.stop();
+            }
+            if let Some(vp) = self.voice_pipeline.as_mut()
+                && let Ok(events) = vp.flush()
+            {
+                self.dispatch_voice_events(events);
+            }
+            if let Some(ipc) = self.voice_ipc.as_mut() {
+                ipc.publish(VoiceIpcOp::ClearPreedit, 0, "", 10_000);
+            }
+            self.voice_listening = false;
+            self.voice_rms = 0.0;
+            self.voice_partial.clear();
+            self.sync_tray();
+            cx.notify();
+            return;
+        }
+
+        if let Some(vp) = self.voice_pipeline.as_mut() {
+            vp.reset();
+            vp.apply_app_config(&self.draft);
+        }
+        match AudioCaptureHandle::start(&self.draft.voice.mic_device) {
+            Ok(cap) => {
+                self.voice_capture = Some(cap);
+                self.voice_listening = true;
+                self.voice_abstain_hint = None;
+                self.status_message = Some("শুনছি... (বাংলায় স্পষ্ট কথা বলুন)".to_owned());
+            }
+            Err(err) => {
+                self.voice_listening = false;
+                self.voice_abstain_hint = Some(format!("মাইক্রোফোন ত্রুটি: {err}"));
+            }
+        }
+        self.sync_tray();
+        cx.notify();
+    }
+
+    /// Pumps OS IME IPC commands, microphone chunks, and model download progress non-blockingly.
+    pub fn pump_voice_tick(&mut self, cx: &mut Context<Self>) {
+        let mut changed = false;
+
+        let inbound = if let Some(ipc) = self.voice_ipc.as_mut() {
+            ipc.poll_inbound_commands()
+        } else {
+            Vec::new()
+        };
+        for cmd in inbound {
+            if cmd == VoiceInboundCommand::ToggleListening {
+                self.toggle_voice_listening(cx);
+                return;
+            }
+        }
+
+        if let Some(rx) = self.voice_download_rx.as_ref()
+            && let Ok(res) = rx.try_recv()
+        {
+            self.voice_download_active = None;
+            self.voice_download_rx = None;
+            match res {
+                Ok(msg) => {
+                    self.status_message = Some(msg);
+                    self.voice_pipeline = VoicePipeline::new(&self.draft, Arc::new(Dict::embedded())).ok();
+                }
+                Err(err) => {
+                    self.status_message = Some(format!("Model download error: {err}"));
+                }
+            }
+            changed = true;
+        }
+
+        if self.voice_listening {
+            let chunks = self
+                .voice_capture
+                .as_ref()
+                .map(AudioCaptureHandle::poll_chunks)
+                .unwrap_or_default();
+            if !chunks.is_empty() {
+                let mut collected = Vec::new();
+                if let Some(vp) = self.voice_pipeline.as_mut() {
+                    for ch in chunks {
+                        if let Ok(evs) = vp.push_capture_audio(&ch) {
+                            collected.extend(evs);
+                        }
+                    }
+                }
+                if !collected.is_empty() {
+                    self.dispatch_voice_events(collected);
+                    changed = true;
+                }
+            }
+        }
+
+        if changed {
+            cx.notify();
+        }
+    }
+
+    pub fn run_voice_self_eval(&mut self, cx: &mut Context<Self>) {
+        let cfg = self
+            .voice_pipeline
+            .as_ref()
+            .map(|vp| vp.config().clone())
+            .unwrap_or_else(|| bangla_voice::config::VoiceEngineConfig::from_core_options(&self.draft.voice));
+        match run_eval_fixtures(&cfg, &builtin_eval_suite()) {
+            Ok(rep) => {
+                self.voice_eval_summary = Some(format!(
+                    "Clean Pass: {}/{} ({:.1}%) | Silence Hallucinations: {}/{} ({:.1}% clean) | CER: {:.4}",
+                    rep.clean_exact_matches,
+                    rep.clean_total,
+                    rep.clean_pass_rate_pct,
+                    rep.silence_hallucinations,
+                    rep.silence_total,
+                    rep.zero_hallucination_rate_pct,
+                    rep.mean_cer
+                ));
+            }
+            Err(err) => {
+                self.voice_eval_summary = Some(format!("Eval failed: {err}"));
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn simulate_voice_hypothesis(&mut self, raw_bn: &str, conf: f32, no_speech: f32, cx: &mut Context<Self>) {
+        if let Some(vp) = self.voice_pipeline.as_mut() {
+            vp.apply_app_config(&self.draft);
+            let hyp = RawHypothesis {
+                text: raw_bn.to_owned(),
+                mean_token_prob: conf,
+                avg_logprob: if conf >= 0.85 { -0.12 } else { -1.1 },
+                no_speech_prob: no_speech,
+                blank_dominance_ratio: if no_speech > 0.5 { 0.96 } else { 0.58 },
+                source: DecoderSource::ZipformerCtc,
+            };
+            let evs = vp.evaluate_hypotheses(hyp, None, true, 12);
+            self.dispatch_voice_events(evs);
+            cx.notify();
+        }
+    }
+
+    pub fn start_model_download(&mut self, pack_id: &'static str, cx: &mut Context<Self>) {
+        if self.voice_download_active.is_some() {
+            return;
+        }
+        let models_dir = self
+            .voice_pipeline
+            .as_ref()
+            .map(|vp| vp.config().models_dir.clone())
+            .unwrap_or_else(bangla_voice::config::default_models_dir);
+        let (tx, rx) = mpsc::channel();
+        self.voice_download_active = Some(pack_id.to_owned());
+        self.voice_download_rx = Some(rx);
+        self.status_message = Some(format!("Downloading model pack `{pack_id}`..."));
+        std::thread::spawn(move || {
+            let res = download_and_install_pack(&models_dir, pack_id)
+                .map(|dir| format!("Installed `{pack_id}` into {}", dir.display()))
+                .map_err(|e| e.to_string());
+            let _ = tx.send(res);
+        });
+        cx.notify();
+    }
+
+    /// Downloads Silero VAD v5.1.2 (~2 MB) and Bengali Zipformer (~84 MB) purely in-process.
+    pub fn start_one_click_voice_setup(&mut self, cx: &mut Context<Self>) {
+        if self.voice_download_active.is_some() {
+            return;
+        }
+        let models_dir = self
+            .voice_pipeline
+            .as_ref()
+            .map(|vp| vp.config().models_dir.clone())
+            .unwrap_or_else(bangla_voice::config::default_models_dir);
+        let (tx, rx) = mpsc::channel();
+        self.voice_download_active = Some("full-setup".to_owned());
+        self.voice_download_rx = Some(rx);
+        self.status_message = Some("অফলাইন ভয়েস সেটআপ চলছে (Pure-Rust Silero VAD + Zipformer BN)...".to_owned());
+        std::thread::spawn(move || {
+            let res = setup_offline_voice(&models_dir)
+                .map(|rep| format!("Voice Engine Ready ({})", rep.asr_dir.display()))
+                .map_err(|e| e.to_string());
+            let _ = tx.send(res);
+        });
+        cx.notify();
+    }
+
+    fn dispatch_voice_events(&mut self, events: Vec<VoicePipelineEvent>) {
+        let mut stop_after = false;
+        for ev in events {
+            match ev {
+                VoicePipelineEvent::Energy { rms, .. } => {
+                    self.voice_rms = rms;
+                }
+                VoicePipelineEvent::ListeningStarted => {
+                    self.voice_abstain_hint = None;
+                }
+                VoicePipelineEvent::Preedit { text, confidence } => {
+                    self.voice_partial = text.clone();
+                    self.voice_abstain_hint = None;
+                    if let Some(ipc) = self.voice_ipc.as_mut() {
+                        ipc.publish(
+                            VoiceIpcOp::Preedit,
+                            0,
+                            &text,
+                            (confidence * 10_000.0) as u16,
+                        );
+                    }
+                }
+                VoicePipelineEvent::Commit {
+                    utterance_id,
+                    text,
+                    confidence,
+                    ..
+                } => {
+                    self.voice_partial.clear();
+                    self.voice_abstain_hint = None;
+                    self.voice_last_commit = text.clone();
+                    if let Some(ipc) = self.voice_ipc.as_mut() {
+                        ipc.publish(
+                            VoiceIpcOp::Commit,
+                            utterance_id,
+                            &text,
+                            (confidence * 10_000.0) as u16,
+                        );
+                    }
+                }
+                VoicePipelineEvent::Abstained { message_bn, .. } => {
+                    self.voice_partial.clear();
+                    self.voice_abstain_hint = Some(message_bn);
+                    if let Some(ipc) = self.voice_ipc.as_mut() {
+                        ipc.publish(VoiceIpcOp::ClearPreedit, 0, "", 0);
+                    }
+                }
+                VoicePipelineEvent::Command(cmd) => match cmd {
+                    VoiceCommand::UndoLastUtterance => {
+                        if let Some(ipc) = self.voice_ipc.as_mut() {
+                            ipc.publish(VoiceIpcOp::UndoLast, 0, "", 10_000);
+                        }
+                    }
+                    VoiceCommand::StopListening => {
+                        stop_after = true;
+                    }
+                },
+                VoicePipelineEvent::ShortNoiseIgnored { .. } => {}
+            }
+        }
+        if stop_after {
+            self.voice_listening = false;
+            if let Some(mut cap) = self.voice_capture.take() {
+                cap.stop();
+            }
+            self.sync_tray();
+        }
     }
 }
 
@@ -308,10 +613,10 @@ pub fn toggle_top_bar_window(state: &Entity<AppState>, show_only: bool, cx: &mut
     let bounds = if x >= 0 && y >= 0 {
         Bounds::new(
             gpui::point(px(x as f32), px(y as f32)),
-            size(px(510.), px(48.)),
+            size(px(640.), px(48.)),
         )
     } else {
-        Bounds::new(gpui::point(px(340.), px(14.)), size(px(510.), px(48.)))
+        Bounds::new(gpui::point(px(280.), px(14.)), size(px(640.), px(48.)))
     };
 
     let state_clone = state.clone();
@@ -380,6 +685,9 @@ pub fn handle_tray_actions(state: &Entity<AppState>, actions: Vec<TrayAction>, c
     for action in actions {
         match action {
             TrayAction::ToggleBanglaMode => state.update(cx, |st, cx| st.toggle_mode(cx)),
+            TrayAction::ToggleVoiceDictation => {
+                state.update(cx, |st, cx| st.toggle_voice_listening(cx));
+            }
             TrayAction::SelectLayout(l) => state.update(cx, |st, cx| st.set_layout_immediate(l, cx)),
             TrayAction::OpenLayoutViewer => open_layout_viewer(state, false, cx),
             TrayAction::OpenAvroMouse => open_layout_viewer(state, true, cx),
@@ -389,6 +697,9 @@ pub fn handle_tray_actions(state: &Entity<AppState>, actions: Vec<TrayAction>, c
             }
             TrayAction::OpenOutputConverterTab | TrayAction::OpenAboutTab => {
                 open_or_focus_settings(state, Some(SettingsTab::GlobalOutput), cx);
+            }
+            TrayAction::OpenVoiceTab => {
+                open_or_focus_settings(state, Some(SettingsTab::Voice), cx);
             }
             TrayAction::ToggleTopBar => toggle_top_bar_window(state, false, cx),
             TrayAction::OpenSettings => open_or_focus_settings(state, None, cx),

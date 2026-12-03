@@ -33,6 +33,7 @@ private:
 class BanglaEnginePlugin final : public fcitx::InputMethodEngineV2 {
 public:
     explicit BanglaEnginePlugin(fcitx::Instance* instance);
+    ~BanglaEnginePlugin() override;
 
     void activate(const fcitx::InputMethodEntry& entry, fcitx::InputContextEvent& event) override;
     void keyEvent(const fcitx::InputMethodEntry& entry, fcitx::KeyEvent& event) override;
@@ -44,6 +45,10 @@ private:
     fcitx::FactoryFor<BanglaSession> factory_;
 
     void applyOutput(fcitx::InputContext* ic, BanglaSession* session, const BanglaOutput& out);
+    void pollVoiceEvents(fcitx::InputContext* ic);
+
+    BanglaVoiceClient* voice_client_ = nullptr;
+    uint32_t last_voice_chars_ = 0;
 };
 
 class BanglaEngineFactory final : public fcitx::AddonFactory {

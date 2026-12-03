@@ -51,21 +51,37 @@ fn resolve_ibus_address() -> Option<String> {
 }
 
 async fn run() -> Result<(), Box<dyn Error>> {
+    let active_paths = std::sync::Arc::new(std::sync::Mutex::new(vec![
+        "/org/freedesktop/IBus/Engine/1".to_owned(),
+    ]));
+    let factory = BanglaIbusFactory::with_shared_paths(active_paths.clone());
+
     let conn = if let Some(addr) = resolve_ibus_address() {
         Builder::address(addr.as_str())?
             .name("org.freedesktop.IBus.Bangla")?
-            .serve_at("/org/freedesktop/IBus/Factory", BanglaIbusFactory::new())?
+            .serve_at("/org/freedesktop/IBus/Factory", factory)?
             .serve_at("/org/freedesktop/IBus/Engine/1", BanglaIbusEngine::new())?
             .build()
             .await?
     } else {
         Builder::session()?
             .name("org.freedesktop.IBus.Bangla")?
-            .serve_at("/org/freedesktop/IBus/Factory", BanglaIbusFactory::new())?
+            .serve_at("/org/freedesktop/IBus/Factory", factory)?
             .serve_at("/org/freedesktop/IBus/Engine/1", BanglaIbusEngine::new())?
             .build()
             .await?
     };
+
+    let voice_conn = conn.clone();
+    std::thread::Builder::new()
+        .name("bangla-ibus-voice-ipc".to_owned())
+        .spawn(move || loop {
+            std::thread::sleep(std::time::Duration::from_millis(35));
+            zbus::block_on(BanglaIbusEngine::flush_voice_paths(
+                &voice_conn,
+                &active_paths,
+            ));
+        })?;
 
     let _keep_alive = conn;
     pending::<()>().await;

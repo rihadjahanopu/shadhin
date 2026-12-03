@@ -24,8 +24,17 @@ final class BanglaSessionPool {
     private var sessions: [UInt: BanglaSession] = [:]
     private var currentLayout: BanglaLayout = BANGLA_LAYOUT_PHONETIC
     private var lastAppliedSuiteIni: String = ""
+    private let voiceBridge = VoiceBridge()
+    private weak var activeController: BanglaInputController?
+    private var voiceTimer: Timer?
 
-    private init() {}
+    private init() {
+        voiceTimer = Timer.scheduledTimer(withTimeInterval: 0.04, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.pumpVoiceEvents()
+            }
+        }
+    }
 
     func controllerKey(_ controller: IMKInputController) -> UInt {
         UInt(bitPattern: Unmanaged.passUnretained(controller).toOpaque())
@@ -61,7 +70,24 @@ final class BanglaSessionPool {
         if newClientAddr != 0 {
             session.lastClientAddress = newClientAddr
         }
+        activeController = controller
         return session
+    }
+
+    func syncVoiceBaseline(controller: BanglaInputController) {
+        activeController = controller
+        voiceBridge.syncBaseline()
+    }
+
+    func toggleVoiceListening() {
+        voiceBridge.requestToggle()
+    }
+
+    private func pumpVoiceEvents() {
+        guard let controller = activeController else { return }
+        while let ev = voiceBridge.poll() {
+            controller.applyVoiceEvent(ev)
+        }
     }
 
     func setLayout(_ layout: BanglaLayout) {

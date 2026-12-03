@@ -5,6 +5,7 @@
 
 use std::error::Error;
 use std::os::fd::AsFd;
+use std::sync::{Arc, Mutex};
 
 use bangla_wayland::{WaylandCommand, WaylandImeState};
 use wayland_client::globals::{registry_queue_init, GlobalListContents};
@@ -17,61 +18,80 @@ use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::{
     zwp_virtual_keyboard_manager_v1, zwp_virtual_keyboard_v1,
 };
 
-struct App {
+struct SharedWaylandState {
     ime: WaylandImeState,
     input_method: Option<zwp_input_method_v2::ZwpInputMethodV2>,
-    keyboard_grab: Option<zwp_input_method_keyboard_grab_v2::ZwpInputMethodKeyboardGrabV2>,
-    virtual_keyboard: Option<zwp_virtual_keyboard_v1::ZwpVirtualKeyboardV1>,
     running: bool,
 }
 
+struct App {
+    shared: Arc<Mutex<SharedWaylandState>>,
+    keyboard_grab: Option<zwp_input_method_keyboard_grab_v2::ZwpInputMethodKeyboardGrabV2>,
+    virtual_keyboard: Option<zwp_virtual_keyboard_v1::ZwpVirtualKeyboardV1>,
+}
+
+fn dispatch_wayland_commands(
+    input_method: Option<&zwp_input_method_v2::ZwpInputMethodV2>,
+    virtual_keyboard: Option<&zwp_virtual_keyboard_v1::ZwpVirtualKeyboardV1>,
+    cmds: Vec<WaylandCommand>,
+) {
+    for cmd in cmds {
+        match cmd {
+            WaylandCommand::SetPreedit {
+                text,
+                cursor_begin,
+                cursor_end,
+            } => {
+                if let Some(im) = input_method {
+                    im.set_preedit_string(text, cursor_begin, cursor_end);
+                }
+            }
+            WaylandCommand::CommitString(text) => {
+                if let Some(im) = input_method {
+                    im.commit_string(text);
+                }
+            }
+            WaylandCommand::DeleteSurroundingBytes(len) => {
+                if let Some(im) = input_method {
+                    im.delete_surrounding_text(len, 0);
+                }
+            }
+            WaylandCommand::CommitState(serial) => {
+                if let Some(im) = input_method {
+                    im.commit(serial);
+                }
+            }
+            WaylandCommand::ForwardVirtualKey { time, key, pressed } => {
+                if let Some(vk) = virtual_keyboard {
+                    let state = if pressed {
+                        u32::from(wl_keyboard::KeyState::Pressed)
+                    } else {
+                        u32::from(wl_keyboard::KeyState::Released)
+                    };
+                    vk.key(time, key, state);
+                }
+            }
+            WaylandCommand::UpdateCandidates { .. } => {}
+        }
+    }
+}
+
 impl App {
-    fn new() -> Self {
+    fn new(shared: Arc<Mutex<SharedWaylandState>>) -> Self {
         Self {
-            ime: WaylandImeState::new(),
-            input_method: None,
+            shared,
             keyboard_grab: None,
             virtual_keyboard: None,
-            running: true,
         }
     }
 
-    fn execute_commands(&mut self, cmds: Vec<WaylandCommand>) {
-        for cmd in cmds {
-            match cmd {
-                WaylandCommand::SetPreedit {
-                    text,
-                    cursor_begin,
-                    cursor_end,
-                } => {
-                    if let Some(im) = &self.input_method {
-                        im.set_preedit_string(text, cursor_begin, cursor_end);
-                    }
-                }
-                WaylandCommand::CommitString(text) => {
-                    if let Some(im) = &self.input_method {
-                        im.commit_string(text);
-                    }
-                }
-                WaylandCommand::CommitState(serial) => {
-                    if let Some(im) = &self.input_method {
-                        im.commit(serial);
-                    }
-                }
-                WaylandCommand::ForwardVirtualKey { time, key, pressed } => {
-                    if let Some(vk) = &self.virtual_keyboard {
-                        let state = if pressed {
-                            u32::from(wl_keyboard::KeyState::Pressed)
-                        } else {
-                            u32::from(wl_keyboard::KeyState::Released)
-                        };
-                        vk.key(time, key, state);
-                    }
-                }
-                WaylandCommand::UpdateCandidates { .. } => {
-                    // Candidate popup surface rendering hook (`zwp_input_popup_surface_v2`).
-                }
-            }
+    fn execute_commands(&self, cmds: Vec<WaylandCommand>) {
+        if let Ok(guard) = self.shared.lock() {
+            dispatch_wayland_commands(
+                guard.input_method.as_ref(),
+                self.virtual_keyboard.as_ref(),
+                cmds,
+            );
         }
     }
 }
@@ -104,19 +124,30 @@ impl Dispatch<zwp_input_method_v2::ZwpInputMethodV2, ()> for App {
     ) {
         match event {
             zwp_input_method_v2::Event::Activate => {
-                state.ime.on_activate();
+                if let Ok(mut g) = state.shared.lock() {
+                    g.ime.on_activate();
+                }
             }
             zwp_input_method_v2::Event::Deactivate => {
-                state.ime.on_deactivate();
+                if let Ok(mut g) = state.shared.lock() {
+                    g.ime.on_deactivate();
+                }
             }
             zwp_input_method_v2::Event::SurroundingText { .. } => {
-                state.ime.on_surrounding_text();
+                if let Ok(mut g) = state.shared.lock() {
+                    g.ime.on_surrounding_text();
+                }
             }
             zwp_input_method_v2::Event::Done => {
-                let cmds = state.ime.on_done();
-                if state.ime.is_active() && state.keyboard_grab.is_none() {
+                let (cmds, is_active) = if let Ok(mut g) = state.shared.lock() {
+                    let c = g.ime.on_done();
+                    (c, g.ime.is_active())
+                } else {
+                    (Vec::new(), false)
+                };
+                if is_active && state.keyboard_grab.is_none() {
                     state.keyboard_grab = Some(proxy.grab_keyboard(qh, ()));
-                } else if !state.ime.is_active() {
+                } else if !is_active {
                     if let Some(grab) = state.keyboard_grab.take() {
                         grab.release();
                     }
@@ -124,14 +155,19 @@ impl Dispatch<zwp_input_method_v2::ZwpInputMethodV2, ()> for App {
                 state.execute_commands(cmds);
             }
             zwp_input_method_v2::Event::Unavailable => {
-                let cmds = state.ime.on_unavailable();
+                let cmds = if let Ok(mut g) = state.shared.lock() {
+                    let c = g.ime.on_unavailable();
+                    g.input_method = None;
+                    g.running = false;
+                    c
+                } else {
+                    Vec::new()
+                };
                 state.execute_commands(cmds);
                 if let Some(grab) = state.keyboard_grab.take() {
                     grab.release();
                 }
                 proxy.destroy();
-                state.input_method = None;
-                state.running = false;
             }
             _ => {}
         }
@@ -160,9 +196,9 @@ impl Dispatch<zwp_input_method_keyboard_grab_v2::ZwpInputMethodKeyboardGrabV2, (
                 group,
                 ..
             } => {
-                state
-                    .ime
-                    .on_modifiers(mods_depressed, mods_latched, mods_locked);
+                if let Ok(mut g) = state.shared.lock() {
+                    g.ime.on_modifiers(mods_depressed, mods_latched, mods_locked);
+                }
                 if let Some(vk) = &state.virtual_keyboard {
                     vk.modifiers(mods_depressed, mods_latched, mods_locked, group);
                 }
@@ -174,7 +210,11 @@ impl Dispatch<zwp_input_method_keyboard_grab_v2::ZwpInputMethodKeyboardGrabV2, (
                 ..
             } => {
                 let pressed = matches!(key_state, WEnum::Value(wl_keyboard::KeyState::Pressed));
-                let cmds = state.ime.on_key(time, key, pressed);
+                let cmds = if let Ok(mut g) = state.shared.lock() {
+                    g.ime.on_key(time, key, pressed)
+                } else {
+                    Vec::new()
+                };
                 state.execute_commands(cmds);
             }
             _ => {}
@@ -199,11 +239,39 @@ fn main() -> Result<(), Box<dyn Error>> {
         .ok()
         .map(|mgr| mgr.create_virtual_keyboard(&seat, &qh, ()));
 
-    let mut app = App::new();
-    app.virtual_keyboard = virtual_keyboard;
-    app.input_method = Some(im_mgr.get_input_method(&seat, &qh, ()));
+    let shared = Arc::new(Mutex::new(SharedWaylandState {
+        ime: WaylandImeState::new(),
+        input_method: Some(im_mgr.get_input_method(&seat, &qh, ())),
+        running: true,
+    }));
 
-    while app.running {
+    let mut app = App::new(shared.clone());
+    app.virtual_keyboard = virtual_keyboard;
+
+    let voice_shared = shared.clone();
+    let voice_conn = conn.clone();
+    std::thread::Builder::new()
+        .name("bangla-wayland-voice-ipc".to_owned())
+        .spawn(move || loop {
+            std::thread::sleep(std::time::Duration::from_millis(35));
+            let Ok(mut guard) = voice_shared.lock() else {
+                break;
+            };
+            if !guard.running {
+                break;
+            }
+            let cmds = guard.ime.poll_voice_commands();
+            if !cmds.is_empty() {
+                dispatch_wayland_commands(guard.input_method.as_ref(), None, cmds);
+                let _ = voice_conn.flush();
+            }
+        })?;
+
+    loop {
+        let keep_running = shared.lock().map(|g| g.running).unwrap_or(false);
+        if !keep_running {
+            break;
+        }
         event_queue.blocking_dispatch(&mut app)?;
     }
     Ok(())

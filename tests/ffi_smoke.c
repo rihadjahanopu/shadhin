@@ -41,6 +41,14 @@ int main(void) {
     assert(bangla_engine_clear_user_data(engine) == BANGLA_OK);
 
     bangla_engine_free(engine);
+
+    BanglaVoiceClient *vc = bangla_voice_client_new();
+    assert(vc != NULL);
+    assert(bangla_voice_client_sync_baseline(vc) == BANGLA_OK);
+    BanglaVoiceEvent vev = {0};
+    assert(bangla_voice_client_poll(vc, &vev) >= 0);
+    bangla_voice_client_free(vc);
+
     printf("C ABI smoke test passed.\n");
     return 0;
 }

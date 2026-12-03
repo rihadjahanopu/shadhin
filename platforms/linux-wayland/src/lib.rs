@@ -12,7 +12,7 @@ pub mod keymap;
 use std::collections::HashSet;
 use std::time::SystemTime;
 
-use bangla_core::{Engine, EngineAction};
+use bangla_core::{Engine, EngineAction, Modifiers, VoiceIpcFrame, VoiceIpcOp, VoiceIpcSubscriber};
 
 use crate::keymap::evdev_to_key_event;
 
@@ -35,6 +35,8 @@ pub enum WaylandCommand {
         key: u32,
         pressed: bool,
     },
+    /// Delete committed UTF-8 bytes before cursor (`zwp_input_method_v2::delete_surrounding_text`).
+    DeleteSurroundingBytes(u32),
     /// Update active popup visibility / candidate list.
     UpdateCandidates {
         candidates: Vec<String>,
@@ -58,6 +60,8 @@ pub struct WaylandImeState {
     preedit_visible: bool,
     /// Evdev keys whose Press was consumed by the IME, so matching Release is swallowed.
     consumed_keys: HashSet<u32>,
+    last_voice_bytes: u32,
+    voice_sub: VoiceIpcSubscriber,
 }
 
 impl Default for WaylandImeState {
@@ -84,6 +88,8 @@ impl WaylandImeState {
             mods_locked: 0,
             preedit_visible: false,
             consumed_keys: HashSet::new(),
+            last_voice_bytes: 0,
+            voice_sub: VoiceIpcSubscriber::new(),
         }
     }
 
@@ -122,6 +128,7 @@ impl WaylandImeState {
             self.active = next_active;
             if next_active {
                 self.surrounding_supported = self.pending_surrounding_seen;
+                self.voice_sub.sync_baseline();
                 self.engine
                     .reload_default_config_if_changed(&mut self.last_config_mtime);
             }
@@ -185,6 +192,26 @@ impl WaylandImeState {
             }];
         }
 
+        let voice_hk = self.engine.config().voice_hotkey;
+        let mods = crate::keymap::xkb_mods_to_modifiers(
+            self.mods_depressed,
+            self.mods_latched,
+            self.mods_locked,
+        );
+        if let Some(fn_idx) = voice_hk.fn_key_number() {
+            let expected_evdev = match fn_idx {
+                1..=10 => 58 + u32::from(fn_idx),
+                11 => 87,
+                12 => 88,
+                _ => 0,
+            };
+            if key == expected_evdev {
+                self.voice_sub.request_toggle_listening();
+                self.consumed_keys.insert(key);
+                return Vec::new();
+            }
+        }
+
         let Some(ev) = evdev_to_key_event(
             key,
             self.mods_depressed,
@@ -198,6 +225,18 @@ impl WaylandImeState {
                 pressed: true,
             }];
         };
+
+        if voice_hk.matches_combo(
+            ev.ascii,
+            mods.contains(Modifiers::CTRL),
+            mods.contains(Modifiers::ALT),
+            mods.contains(Modifiers::SHIFT),
+            mods.contains(Modifiers::SUPER),
+        ) {
+            self.voice_sub.request_toggle_listening();
+            self.consumed_keys.insert(key);
+            return Vec::new();
+        }
 
         let action = self.engine.process_key(ev);
         if !action.consume {
@@ -254,6 +293,89 @@ impl WaylandImeState {
             candidates: action.candidates.clone(),
             selected: action.selected_candidate,
         });
+        cmds
+    }
+
+    /// Drains unseen Voice IPC events non-blockingly when compositor input method is active.
+    pub fn poll_voice_commands(&mut self) -> Vec<WaylandCommand> {
+        if !self.active {
+            return Vec::new();
+        }
+        let frames = self.voice_sub.poll_events();
+        let mut cmds = Vec::new();
+        for frame in &frames {
+            cmds.extend(self.apply_voice_frame(frame));
+        }
+        cmds
+    }
+
+    /// Translates a `VoiceIpcFrame` into atomic `zwp_input_method_v2` commands + `CommitState`.
+    pub fn apply_voice_frame(&mut self, frame: &VoiceIpcFrame) -> Vec<WaylandCommand> {
+        let mut cmds = Vec::new();
+        match frame.op {
+            VoiceIpcOp::Preedit => {
+                if frame.text.is_empty() {
+                    if self.preedit_visible {
+                        self.preedit_visible = false;
+                        cmds.push(WaylandCommand::SetPreedit {
+                            text: String::new(),
+                            cursor_begin: 0,
+                            cursor_end: 0,
+                        });
+                    }
+                } else {
+                    self.preedit_visible = true;
+                    let bytes = frame.text.len() as i32;
+                    cmds.push(WaylandCommand::SetPreedit {
+                        text: frame.text.clone(),
+                        cursor_begin: bytes,
+                        cursor_end: bytes,
+                    });
+                }
+            }
+            VoiceIpcOp::ClearPreedit => {
+                if self.preedit_visible {
+                    self.preedit_visible = false;
+                    cmds.push(WaylandCommand::SetPreedit {
+                        text: String::new(),
+                        cursor_begin: 0,
+                        cursor_end: 0,
+                    });
+                }
+            }
+            VoiceIpcOp::Commit => {
+                if self.preedit_visible {
+                    self.preedit_visible = false;
+                    cmds.push(WaylandCommand::SetPreedit {
+                        text: String::new(),
+                        cursor_begin: 0,
+                        cursor_end: 0,
+                    });
+                }
+                if !frame.text.is_empty() {
+                    self.last_voice_bytes = frame.text.len() as u32;
+                    cmds.push(WaylandCommand::CommitString(frame.text.clone()));
+                }
+            }
+            VoiceIpcOp::UndoLast => {
+                if self.preedit_visible {
+                    self.preedit_visible = false;
+                    cmds.push(WaylandCommand::SetPreedit {
+                        text: String::new(),
+                        cursor_begin: 0,
+                        cursor_end: 0,
+                    });
+                }
+                if self.surrounding_supported && self.last_voice_bytes > 0 {
+                    let n = self.last_voice_bytes;
+                    self.last_voice_bytes = 0;
+                    cmds.push(WaylandCommand::DeleteSurroundingBytes(n));
+                }
+            }
+        }
+        if !cmds.is_empty() {
+            cmds.push(WaylandCommand::CommitState(self.done_serial));
+        }
         cmds
     }
 }
@@ -351,5 +473,52 @@ mod tests {
             .position(|c| matches!(c, WaylandCommand::CommitString(_)))
             .expect("commits string");
         assert!(clear_pos < commit_pos);
+    }
+
+    #[test]
+    fn voice_ipc_preedit_commit_and_undo_work_over_wayland() {
+        let mut ime = WaylandImeState::new();
+        ime.on_activate();
+        ime.on_surrounding_text();
+        ime.on_done();
+
+        let pre = VoiceIpcFrame {
+            seq: 1,
+            utterance_id: 1,
+            op: VoiceIpcOp::Preedit,
+            confidence_bps: 9000,
+            text: "বাংলা".to_owned(),
+        };
+        let pre_cmds = ime.apply_voice_frame(&pre);
+        assert!(pre_cmds.iter().any(|c| matches!(c, WaylandCommand::SetPreedit { text, .. } if text == "বাংলা")));
+        assert!(pre_cmds.iter().any(|c| matches!(c, WaylandCommand::CommitState(1))));
+
+        let com = VoiceIpcFrame {
+            seq: 2,
+            utterance_id: 1,
+            op: VoiceIpcOp::Commit,
+            confidence_bps: 9600,
+            text: "বাংলা।".to_owned(),
+        };
+        let com_cmds = ime.apply_voice_frame(&com);
+        let clear_pos = com_cmds
+            .iter()
+            .position(|c| matches!(c, WaylandCommand::SetPreedit { text, .. } if text.is_empty()))
+            .expect("clear preedit before commit");
+        let commit_pos = com_cmds
+            .iter()
+            .position(|c| matches!(c, WaylandCommand::CommitString(t) if t == "বাংলা।"))
+            .expect("commit string");
+        assert!(clear_pos < commit_pos);
+
+        let undo = VoiceIpcFrame {
+            seq: 3,
+            utterance_id: 1,
+            op: VoiceIpcOp::UndoLast,
+            confidence_bps: 10_000,
+            text: String::new(),
+        };
+        let undo_cmds = ime.apply_voice_frame(&undo);
+        assert!(undo_cmds.contains(&WaylandCommand::DeleteSurroundingBytes("বাংলা।".len() as u32)));
     }
 }

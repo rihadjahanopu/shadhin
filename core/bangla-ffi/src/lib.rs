@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::ffi::CStr;
 use std::os::raw::c_char;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -6,7 +7,8 @@ use std::ptr;
 use std::time::SystemTime;
 
 use bangla_core::{
-    AppConfig, Engine, EngineAction, KeyCode, KeyEvent, LayoutKind, Modifiers, MAX_CONFIG_BYTES,
+    AppConfig, Engine, EngineAction, KeyCode, KeyEvent, LayoutKind, Modifiers, VoiceIpcFrame,
+    VoiceIpcSubscriber, MAX_CONFIG_BYTES,
 };
 
 pub const BANGLA_OK: i32 = 0;
@@ -436,6 +438,150 @@ pub unsafe extern "C" fn bangla_engine_get_candidate(
         buf.as_ptr()
     }))
     .unwrap_or(ptr::null())
+}
+
+/// C-compatible Voice IPC event returned by `bangla_voice_client_poll`.
+///
+/// `text_utf8` remains valid until the next `bangla_voice_client_poll` or
+/// `bangla_voice_client_free` call on the same client.
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct BanglaVoiceEvent {
+    pub status: i32,
+    pub op: u8,
+    pub utterance_id: u64,
+    pub confidence_bps: u16,
+    pub text_utf8: *const u8,
+    pub text_len: usize,
+}
+
+impl Default for BanglaVoiceEvent {
+    fn default() -> Self {
+        Self {
+            status: BANGLA_OK,
+            op: 0,
+            utterance_id: 0,
+            confidence_bps: 0,
+            text_utf8: ptr::null(),
+            text_len: 0,
+        }
+    }
+}
+
+/// Opaque FFI handle polling authenticated local Voice preedit/commits cleanly for C++/Swift IMEs.
+pub struct BanglaVoiceClient {
+    sub: VoiceIpcSubscriber,
+    pending: VecDeque<VoiceIpcFrame>,
+    text_buf: Vec<u8>,
+}
+
+/// Allocates a new `BanglaVoiceClient` handle initialized at the current latest IPC sequence.
+#[no_mangle]
+pub extern "C" fn bangla_voice_client_new() -> *mut BanglaVoiceClient {
+    catch_unwind(|| {
+        let client = Box::new(BanglaVoiceClient {
+            sub: VoiceIpcSubscriber::new(),
+            pending: VecDeque::new(),
+            text_buf: Vec::new(),
+        });
+        Box::into_raw(client)
+    })
+    .unwrap_or(ptr::null_mut())
+}
+
+/// Frees a `BanglaVoiceClient` allocated by `bangla_voice_client_new`.
+///
+/// # Safety
+/// `client` must be null or a valid pointer returned by `bangla_voice_client_new`.
+#[no_mangle]
+pub unsafe extern "C" fn bangla_voice_client_free(client: *mut BanglaVoiceClient) {
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if !client.is_null() {
+            // SAFETY: Caller transfers exclusive ownership of non-null `client`.
+            drop(unsafe { Box::from_raw(client) });
+        }
+    }));
+}
+
+/// Syncs focus-in baseline sequence so previous window utterances are not replayed.
+///
+/// # Safety
+/// `client` must be a valid non-null pointer to `BanglaVoiceClient`.
+#[no_mangle]
+pub unsafe extern "C" fn bangla_voice_client_sync_baseline(client: *mut BanglaVoiceClient) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if client.is_null() {
+            return BANGLA_ERR_NULL;
+        }
+        // SAFETY: Caller guarantees unique mutable access to non-null `client`.
+        let handle = unsafe { &mut *client };
+        handle.sub.sync_baseline();
+        handle.pending.clear();
+        BANGLA_OK
+    }))
+    .unwrap_or(BANGLA_ERR_PANIC)
+}
+
+/// Polls next queued Voice IPC event (`1` = event written to `out_event`, `0` = none, `< 0` = error).
+///
+/// # Safety
+/// `client` and `out_event` must be valid non-null pointers.
+#[no_mangle]
+pub unsafe extern "C" fn bangla_voice_client_poll(
+    client: *mut BanglaVoiceClient,
+    out_event: *mut BanglaVoiceEvent,
+) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if client.is_null() || out_event.is_null() {
+            return BANGLA_ERR_NULL;
+        }
+        // SAFETY: Caller guarantees valid pointers to `client` and writable `out_event`.
+        let handle = unsafe { &mut *client };
+        if handle.pending.is_empty() {
+            for frame in handle.sub.poll_events() {
+                handle.pending.push_back(frame);
+            }
+        }
+        let Some(frame) = handle.pending.pop_front() else {
+            unsafe { *out_event = BanglaVoiceEvent::default() };
+            return 0;
+        };
+        handle.text_buf.clear();
+        handle.text_buf.extend_from_slice(frame.text.as_bytes());
+        unsafe {
+            *out_event = BanglaVoiceEvent {
+                status: BANGLA_OK,
+                op: frame.op as u8,
+                utterance_id: frame.utterance_id,
+                confidence_bps: frame.confidence_bps,
+                text_utf8: handle.text_buf.as_ptr(),
+                text_len: handle.text_buf.len(),
+            };
+        }
+        1
+    }))
+    .unwrap_or(BANGLA_ERR_PANIC)
+}
+
+/// Sends a non-blocking toggle-microphone signal from active OS IME hotkey to the Voice Host.
+///
+/// # Safety
+/// `client` must be a valid non-null pointer to `BanglaVoiceClient`.
+#[no_mangle]
+pub unsafe extern "C" fn bangla_voice_client_request_toggle(client: *mut BanglaVoiceClient) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if client.is_null() {
+            return BANGLA_ERR_NULL;
+        }
+        // SAFETY: Caller guarantees unique mutable access to non-null `client`.
+        let handle = unsafe { &mut *client };
+        if handle.sub.request_toggle_listening() {
+            BANGLA_OK
+        } else {
+            BANGLA_ERR_IO
+        }
+    }))
+    .unwrap_or(BANGLA_ERR_PANIC)
 }
 
 #[cfg(test)]

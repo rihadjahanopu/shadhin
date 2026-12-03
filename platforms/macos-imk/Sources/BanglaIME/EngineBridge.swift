@@ -113,3 +113,59 @@ final class EngineBridge {
         return String(decoding: buf, as: UTF8.self)
     }
 }
+
+/// Snapshot of one Voice IPC event polled from `BanglaVoiceClient*`.
+struct VoiceEvent {
+    let op: UInt8
+    let utteranceId: UInt64
+    let confidenceBps: UInt16
+    let text: String
+}
+
+/// Strictly `@MainActor` RAII wrapper owning a `BanglaVoiceClient*` FFI handle.
+@MainActor
+final class VoiceBridge {
+    private var handle: OpaquePointer?
+
+    init() {
+        self.handle = bangla_voice_client_new()
+    }
+
+    deinit {
+        if let client = handle {
+            bangla_voice_client_free(client)
+        }
+    }
+
+    func syncBaseline() {
+        guard let client = handle else { return }
+        _ = bangla_voice_client_sync_baseline(client)
+    }
+
+    func requestToggle() {
+        guard let client = handle else { return }
+        _ = bangla_voice_client_request_toggle(client)
+    }
+
+    func poll() -> VoiceEvent? {
+        guard let client = handle else { return nil }
+        var raw = BanglaVoiceEvent()
+        let rc = bangla_voice_client_poll(client, &raw)
+        guard rc == 1, raw.status == BANGLA_OK.rawValue else {
+            return nil
+        }
+        let txt: String
+        if let ptr = raw.text_utf8, raw.text_len > 0 {
+            let buf = UnsafeBufferPointer(start: ptr, count: raw.text_len)
+            txt = String(decoding: buf, as: UTF8.self)
+        } else {
+            txt = ""
+        }
+        return VoiceEvent(
+            op: raw.op,
+            utteranceId: raw.utterance_id,
+            confidenceBps: raw.confidence_bps,
+            text: txt
+        )
+    }
+}

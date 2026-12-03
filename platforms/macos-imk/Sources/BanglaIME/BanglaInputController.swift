@@ -18,6 +18,7 @@ final class BanglaInputController: IMKInputController {
         MainActor.assumeIsolated {
             let session = BanglaSessionPool.shared.adopt(controller: self, client: sender ?? self.client())
             BanglaSessionPool.shared.syncConfig(session: session)
+            BanglaSessionPool.shared.syncVoiceBaseline(controller: self)
         }
     }
 
@@ -37,6 +38,10 @@ final class BanglaInputController: IMKInputController {
     override func handle(_ event: NSEvent!, client sender: Any!) -> Bool {
         guard let event else { return false }
         return MainActor.assumeIsolated {
+            if KeyTranslator.isVoiceToggleHotkey(event: event) {
+                BanglaSessionPool.shared.toggleVoiceListening()
+                return true
+            }
             guard let banglaEvent = KeyTranslator.translate(event: event) else {
                 return false
             }
@@ -107,6 +112,34 @@ final class BanglaInputController: IMKInputController {
     @objc private func selectJatiya(_ sender: Any?) {
         MainActor.assumeIsolated {
             BanglaSessionPool.shared.setLayout(BANGLA_LAYOUT_JATIYA)
+        }
+    }
+
+    @MainActor
+    func applyVoiceEvent(_ ev: VoiceEvent) {
+        guard let textInput = self.client() as? IMKTextInput else { return }
+        if ev.op == UInt8(BANGLA_VOICE_PREEDIT.rawValue) {
+            let utf16Len = ev.text.utf16.count
+            textInput.setMarkedText(
+                ev.text,
+                selectionRange: NSRange(location: utf16Len, length: 0),
+                replacementRange: NSRange(location: NSNotFound, length: 0)
+            )
+        } else if ev.op == UInt8(BANGLA_VOICE_CLEAR_PREEDIT.rawValue) {
+            textInput.setMarkedText(
+                "",
+                selectionRange: NSRange(location: 0, length: 0),
+                replacementRange: NSRange(location: NSNotFound, length: 0)
+            )
+        } else if ev.op == UInt8(BANGLA_VOICE_COMMIT.rawValue) {
+            textInput.setMarkedText(
+                "",
+                selectionRange: NSRange(location: 0, length: 0),
+                replacementRange: NSRange(location: NSNotFound, length: 0)
+            )
+            if !ev.text.isEmpty {
+                textInput.insertText(ev.text, replacementRange: NSRange(location: NSNotFound, length: 0))
+            }
         }
     }
 

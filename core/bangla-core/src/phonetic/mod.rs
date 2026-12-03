@@ -1,6 +1,11 @@
+mod confusion;
 mod shortcuts;
 mod suffix;
 
+pub use confusion::{
+    normalize_voice_orthography, rescore_asr_sentence, rescore_asr_word, AsrSentenceRescore,
+    AsrWordCorrection,
+};
 pub use shortcuts::builtin_shortcuts;
 
 use std::collections::HashSet;

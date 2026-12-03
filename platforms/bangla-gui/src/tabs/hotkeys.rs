@@ -84,6 +84,24 @@ pub fn render_hotkeys_tab(
         ));
     }
 
+    let mut voice_chips = div().flex().flex_wrap().gap_1p5().pt_1();
+    for &hk in HotkeyBinding::VOICE_PRESETS {
+        let active = draft.voice.voice_hotkey == hk;
+        let st = state.clone();
+        voice_chips = voice_chips.child(pill_chip(
+            format!("hk-voice-{}", hk.as_str()),
+            hk.as_str(),
+            active,
+            palette,
+            move |_, _, cx| {
+                st.update(cx, |s, cx| {
+                    s.draft.voice.voice_hotkey = hk;
+                    cx.notify();
+                });
+            },
+        ));
+    }
+
     let mode_card = section_card(
         "Keyboard Mode Switch Key (English <-> Bangla)",
         Some("Avro classic default is F12 or Ctrl+Space. Stored for OS IME & input switcher profiles."),
@@ -132,6 +150,15 @@ pub fn render_hotkeys_tab(
             .pt_2()
             .child(div().text_xs().text_color(palette.text_secondary).child("Open Active Keyboard Layout Viewer"))
             .child(viewer_chips),
+    )
+    .child(
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .pt_2()
+            .child(div().text_xs().text_color(palette.text_secondary).child("Toggle Offline Bengali Voice Typing (Mic)"))
+            .child(voice_chips),
     );
 
     let conflict_banner = if draft.mode_hotkey == HotkeyBinding::SuperSpaceHint {

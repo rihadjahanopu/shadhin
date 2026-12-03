@@ -18,6 +18,19 @@ enum KeyTranslator {
     private static let kVKRightArrow: UInt16 = 0x7C
     private static let kVKDownArrow: UInt16 = 0x7D
     private static let kVKUpArrow: UInt16 = 0x7E
+    private static let kVKF7: UInt16 = 0x62
+
+    static func isVoiceToggleHotkey(event: NSEvent) -> Bool {
+        guard event.type == .keyDown else { return false }
+        if event.keyCode == kVKF7 && event.modifierFlags.intersection([.command, .control, .option]).isEmpty {
+            return true
+        }
+        let text = (event.charactersIgnoringModifiers ?? "").lowercased()
+        return text == "v"
+            && event.modifierFlags.contains(.control)
+            && event.modifierFlags.contains(.option)
+            && !event.modifierFlags.contains(.command)
+    }
 
     static func modifiers(from flags: NSEvent.ModifierFlags) -> UInt32 {
         var mask: UInt32 = 0

@@ -195,6 +195,7 @@ pub enum HotkeyBinding {
     F12,
     CtrlSpace,
     CtrlShiftL,
+    CtrlAltV,
     AltShiftB,
     SuperSpaceHint,
     Disabled,
@@ -217,6 +218,7 @@ impl HotkeyBinding {
             Self::F12 => "F12",
             Self::CtrlSpace => "Ctrl+Space",
             Self::CtrlShiftL => "Ctrl+Shift+L",
+            Self::CtrlAltV => "Ctrl+Alt+V",
             Self::AltShiftB => "Alt+Shift+B",
             Self::SuperSpaceHint => "Super+Space",
             Self::Disabled => "Disabled",
@@ -238,6 +240,7 @@ impl HotkeyBinding {
             "F11" => Self::F11,
             "Ctrl+Space" => Self::CtrlSpace,
             "Ctrl+Shift+L" => Self::CtrlShiftL,
+            "Ctrl+Alt+V" => Self::CtrlAltV,
             "Alt+Shift+B" => Self::AltShiftB,
             "Super+Space" => Self::SuperSpaceHint,
             "Disabled" => Self::Disabled,
@@ -272,6 +275,129 @@ impl HotkeyBinding {
         Self::F11,
         Self::Disabled,
     ];
+
+    pub const VOICE_PRESETS: &'static [Self] = &[
+        Self::F7,
+        Self::CtrlAltV,
+        Self::F6,
+        Self::F8,
+        Self::F9,
+        Self::Disabled,
+    ];
+
+    /// Returns function key index (`1..=12`) if this binding is `F1..=F12`.
+    pub fn fn_key_number(self) -> Option<u8> {
+        match self {
+            Self::F1 => Some(1),
+            Self::F2 => Some(2),
+            Self::F3 => Some(3),
+            Self::F4 => Some(4),
+            Self::F5 => Some(5),
+            Self::F6 => Some(6),
+            Self::F7 => Some(7),
+            Self::F8 => Some(8),
+            Self::F9 => Some(9),
+            Self::F10 => Some(10),
+            Self::F11 => Some(11),
+            Self::F12 => Some(12),
+            _ => None,
+        }
+    }
+
+    /// Matches modifier+key hotkeys (`Ctrl+Alt+V`, `Ctrl+Shift+L`, `Ctrl+Space`, `Alt+Shift+B`)
+    /// from platform-normalized `(ascii, ctrl, alt, shift, super_key)` flags.
+    pub fn matches_combo(
+        self,
+        ascii: u8,
+        ctrl: bool,
+        alt: bool,
+        shift: bool,
+        super_key: bool,
+    ) -> bool {
+        match self {
+            Self::CtrlSpace => ctrl && !alt && !shift && !super_key && ascii == b' ',
+            Self::CtrlShiftL => {
+                ctrl && shift && !alt && !super_key && ascii.eq_ignore_ascii_case(&b'l')
+            }
+            Self::CtrlAltV => {
+                ctrl && alt && !shift && !super_key && ascii.eq_ignore_ascii_case(&b'v')
+            }
+            Self::AltShiftB => {
+                alt && shift && !ctrl && !super_key && ascii.eq_ignore_ascii_case(&b'b')
+            }
+            Self::SuperSpaceHint => super_key && !ctrl && !alt && !shift && ascii == b' ',
+            _ => false,
+        }
+    }
+}
+
+/// Anti-hallucination strictness policy for the Bengali Voice Typing engine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum VoiceStrictness {
+    FastStreaming,
+    Balanced,
+    #[default]
+    Strict99,
+}
+
+impl VoiceStrictness {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::FastStreaming => "fast_streaming",
+            Self::Balanced => "balanced",
+            Self::Strict99 => "strict_99",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::FastStreaming => "Fast Streaming (CTC Only)",
+            Self::Balanced => "Balanced (>= 0.72 Confidence)",
+            Self::Strict99 => "Strict 99% Safe Abstain (>= 0.85)",
+        }
+    }
+
+    pub fn from_config_str(val: &str) -> Self {
+        match val.trim() {
+            "fast_streaming" => Self::FastStreaming,
+            "balanced" => Self::Balanced,
+            _ => Self::Strict99,
+        }
+    }
+
+    pub const ALL: &'static [Self] = &[Self::Strict99, Self::Balanced, Self::FastStreaming];
+}
+
+/// Configuration for the offline Bengali Voice Typing engine (`engine/bangla-voice`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VoiceOptions {
+    pub enabled: bool,
+    pub strictness: VoiceStrictness,
+    pub abstain_threshold_pct: u8,
+    pub auto_punctuate: bool,
+    pub spoken_commands: bool,
+    pub second_pass_verifier: bool,
+    pub noise_suppression: bool,
+    pub voice_hotkey: HotkeyBinding,
+    pub active_model_pack: String,
+    pub mic_device: String,
+}
+
+impl Default for VoiceOptions {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            strictness: VoiceStrictness::Strict99,
+            abstain_threshold_pct: 85,
+            auto_punctuate: true,
+            spoken_commands: true,
+            second_pass_verifier: true,
+            noise_suppression: true,
+            voice_hotkey: HotkeyBinding::F7,
+            active_model_pack: "zipformer-bn-int8".to_owned(),
+            mic_device: String::new(),
+        }
+    }
 }
 
 /// Options specific to Avro Phonetic transliteration and suggestions.
@@ -371,6 +497,7 @@ pub struct AppConfig {
     // Phonetic & Fixed Engine Options
     pub phonetic: PhoneticOptions,
     pub fixed: FixedLayoutOptions,
+    pub voice: VoiceOptions,
 
     // Global Output & Locale
     pub output_encoding: OutputEncoding,
@@ -413,6 +540,7 @@ impl Default for AppConfig {
             layout_viewer_hotkey: HotkeyBinding::F9,
             phonetic: PhoneticOptions::default(),
             fixed: FixedLayoutOptions::default(),
+            voice: VoiceOptions::default(),
             output_encoding: OutputEncoding::Unicode,
             locale: LocaleVariant::BnBd,
             autocorrect_rules: Vec::new(),
@@ -555,6 +683,35 @@ impl AppConfig {
             self.output_encoding.as_str()
         ));
         out.push_str(&format!("locale={}\n", self.locale.as_str()));
+
+        out.push_str(&format!("voice.enabled={}\n", self.voice.enabled));
+        out.push_str(&format!("voice.strictness={}\n", self.voice.strictness.as_str()));
+        out.push_str(&format!(
+            "voice.abstain_threshold_pct={}\n",
+            self.voice.abstain_threshold_pct.clamp(50, 98)
+        ));
+        out.push_str(&format!("voice.auto_punctuate={}\n", self.voice.auto_punctuate));
+        out.push_str(&format!("voice.spoken_commands={}\n", self.voice.spoken_commands));
+        out.push_str(&format!(
+            "voice.second_pass_verifier={}\n",
+            self.voice.second_pass_verifier
+        ));
+        out.push_str(&format!(
+            "voice.noise_suppression={}\n",
+            self.voice.noise_suppression
+        ));
+        out.push_str(&format!(
+            "voice.voice_hotkey={}\n",
+            self.voice.voice_hotkey.as_str()
+        ));
+        out.push_str(&format!(
+            "voice.active_model_pack={}\n",
+            sanitize_single_line(&self.voice.active_model_pack)
+        ));
+        out.push_str(&format!(
+            "voice.mic_device={}\n",
+            sanitize_single_line(&self.voice.mic_device)
+        ));
         out
     }
 
@@ -690,6 +847,33 @@ impl AppConfig {
                 }
                 "output_encoding" => cfg.output_encoding = OutputEncoding::from_config_str(val),
                 "locale" => cfg.locale = LocaleVariant::from_config_str(val),
+                "voice.enabled" => cfg.voice.enabled = parse_bool(val, cfg.voice.enabled),
+                "voice.strictness" => cfg.voice.strictness = VoiceStrictness::from_config_str(val),
+                "voice.abstain_threshold_pct" => {
+                    if let Ok(pct) = val.parse::<u8>() {
+                        cfg.voice.abstain_threshold_pct = pct.clamp(50, 98);
+                    }
+                }
+                "voice.auto_punctuate" => {
+                    cfg.voice.auto_punctuate = parse_bool(val, cfg.voice.auto_punctuate)
+                }
+                "voice.spoken_commands" => {
+                    cfg.voice.spoken_commands = parse_bool(val, cfg.voice.spoken_commands)
+                }
+                "voice.second_pass_verifier" => {
+                    cfg.voice.second_pass_verifier = parse_bool(val, cfg.voice.second_pass_verifier)
+                }
+                "voice.noise_suppression" => {
+                    cfg.voice.noise_suppression = parse_bool(val, cfg.voice.noise_suppression)
+                }
+                "voice.voice_hotkey" => cfg.voice.voice_hotkey = HotkeyBinding::from_config_str(val),
+                "voice.active_model_pack" => {
+                    let clean = sanitize_single_line(val);
+                    if !clean.is_empty() {
+                        cfg.voice.active_model_pack = clean;
+                    }
+                }
+                "voice.mic_device" => cfg.voice.mic_device = sanitize_single_line(val),
                 _ => {}
             }
         }

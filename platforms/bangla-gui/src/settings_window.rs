@@ -19,6 +19,7 @@ pub struct SettingsWindow {
     uw_word: Entity<TextField>,
     uw_freq: Entity<TextField>,
     ansi_source: Entity<TextField>,
+    voice_test_input: Entity<TextField>,
     ansi_to_bijoy: bool,
     splash_visible: bool,
 }
@@ -35,6 +36,7 @@ impl SettingsWindow {
         let uw_word = cx.new(|cx| TextField::new("", "e.g. বাংলাইএমই", cx));
         let uw_freq = cx.new(|cx| TextField::new("50000", "50000", cx));
         let ansi_source = cx.new(|cx| TextField::new("আমার সোনার বাংলা।", "Paste Unicode or Bijoy ANSI text...", cx));
+        let voice_test_input = cx.new(|cx| TextField::new("আমার সোনার বাংলা দাঁড়ি", "Enter Bengali text to test 99% Guard & FST...", cx));
 
         let st_font = state.clone();
         cx.subscribe(&ui_font_field, move |_, _, ev: &TextChanged, cx| {
@@ -52,6 +54,7 @@ impl SettingsWindow {
             &fixed_test_input,
             &ac_filter,
             &ansi_source,
+            &voice_test_input,
         ] {
             cx.subscribe(watched, |_, _, _: &TextChanged, cx| {
                 cx.notify();
@@ -71,6 +74,7 @@ impl SettingsWindow {
             uw_word,
             uw_freq,
             ansi_source,
+            voice_test_input,
             ansi_to_bijoy: true,
             splash_visible: show_splash,
         }
@@ -106,6 +110,13 @@ impl SettingsWindow {
                     word: &self.uw_word,
                     freq: &self.uw_freq,
                 },
+                &palette,
+                window,
+                cx,
+            ),
+            SettingsTab::Voice => tabs::voice::render_voice_tab(
+                &self.state,
+                &self.voice_test_input,
                 &palette,
                 window,
                 cx,

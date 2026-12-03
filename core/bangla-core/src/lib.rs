@@ -6,13 +6,14 @@ pub mod engine;
 pub mod error;
 pub mod layout;
 pub mod phonetic;
+pub mod voice_ipc;
 
 pub use config::{
     autocorrect_from_tsv, autocorrect_to_tsv, config_dir_mtime, default_config_dir,
     layout_to_str, load_config_dir, save_config_dir, str_to_layout, user_words_from_tsv,
     user_words_to_tsv, AppConfig, CandidateScale, CloseAction, FixedLayoutOptions, HotkeyBinding,
-    LocaleVariant, OutputEncoding, PhoneticOptions, ThemeKind, MAX_AUTOCORRECT_RULES,
-    MAX_CONFIG_BYTES,
+    LocaleVariant, OutputEncoding, PhoneticOptions, ThemeKind, VoiceOptions, VoiceStrictness,
+    MAX_AUTOCORRECT_RULES, MAX_CONFIG_BYTES,
 };
 pub use dict::{
     fold_bengali_key, Dict, DictCandidate, FST_MAGIC, MAX_LEVENSHTEIN_DISTANCE,
@@ -24,4 +25,11 @@ pub use engine::{
 };
 pub use error::BanglaError;
 pub use layout::{layout_keycaps, map_fixed_ascii, map_fixed_ascii_with_options, KeycapSpec, LayoutKind};
-pub use phonetic::{builtin_shortcuts, PhoneticTransliterator};
+pub use phonetic::{
+    builtin_shortcuts, normalize_voice_orthography, rescore_asr_sentence, rescore_asr_word,
+    AsrSentenceRescore, AsrWordCorrection, PhoneticTransliterator,
+};
+pub use voice_ipc::{
+    default_voice_ipc_dir, VoiceInboundCommand, VoiceIpcFrame, VoiceIpcOp, VoiceIpcPublisher,
+    VoiceIpcSubscriber,
+};

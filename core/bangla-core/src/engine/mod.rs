@@ -8,7 +8,7 @@ use unicode_normalization::UnicodeNormalization;
 
 use crate::config::{
     config_dir_mtime, default_config_dir, load_config_dir, AppConfig, FixedLayoutOptions,
-    LocaleVariant, PhoneticOptions, MAX_AUTOCORRECT_RULES,
+    HotkeyBinding, LocaleVariant, PhoneticOptions, MAX_AUTOCORRECT_RULES,
 };
 use crate::dict::{fold_bengali_key, Dict};
 use crate::error::BanglaError;
@@ -97,6 +97,7 @@ pub struct EngineConfig {
     pub phonetic: PhoneticOptions,
     pub fixed: FixedLayoutOptions,
     pub locale: LocaleVariant,
+    pub voice_hotkey: HotkeyBinding,
 }
 
 impl Default for EngineConfig {
@@ -107,6 +108,7 @@ impl Default for EngineConfig {
             phonetic: PhoneticOptions::default(),
             fixed: FixedLayoutOptions::default(),
             locale: LocaleVariant::BnBd,
+            voice_hotkey: HotkeyBinding::F7,
         }
     }
 }
@@ -211,6 +213,7 @@ impl Engine {
         }
         self.config.fixed = cfg.fixed;
         self.config.locale = cfg.locale;
+        self.config.voice_hotkey = cfg.voice.voice_hotkey;
 
         self.autocorrect_rules.clear();
         for (roman, bangla) in cfg.autocorrect_rules.iter().take(MAX_AUTOCORRECT_RULES) {

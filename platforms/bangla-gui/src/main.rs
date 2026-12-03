@@ -39,11 +39,11 @@ fn main() {
         }
         open_or_focus_settings(&state, None, cx);
 
-        // Non-blocking periodic tray event pump on GPUI's background executor.
+        // Non-blocking periodic tray + Voice Host pump on GPUI's background executor.
         let state_poll = state.clone();
         cx.spawn(async move |cx| {
             loop {
-                cx.background_executor().timer(Duration::from_millis(75)).await;
+                cx.background_executor().timer(Duration::from_millis(30)).await;
                 let pending = cx.update(|app| {
                     state_poll
                         .read(app)
@@ -55,6 +55,9 @@ fn main() {
                 if !pending.is_empty() {
                     cx.update(|app| handle_tray_actions(&state_poll, pending, app));
                 }
+                cx.update(|app| {
+                    state_poll.update(app, |st, cx| st.pump_voice_tick(cx));
+                });
             }
         })
         .detach();

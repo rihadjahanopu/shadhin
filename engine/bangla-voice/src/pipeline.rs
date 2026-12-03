@@ -1,0 +1,440 @@
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Instant;
+
+use bangla_core::{AppConfig, Dict};
+
+use crate::asr_ctc::{AsrDecoderBackend, ZipformerCtcEngine};
+use crate::asr_whisper::WhisperBnVerifier;
+use crate::audio::VoiceResampler;
+use crate::commands::VoiceCommand;
+use crate::config::VoiceEngineConfig;
+use crate::denoise::SpeechDenoiser;
+use crate::error::VoiceError;
+use crate::hallucination_guard::{AbstainReason, GuardVerdict, HallucinationGuard, RawHypothesis};
+use crate::models::{find_file_in_pack_dir, inspect_all_packs, ModelPackStatus};
+use crate::postprocess::{finalize_bengali_utterance, PostprocessContext};
+use crate::vad::{SileroVadOnnx, SpeechSegment, VadEvent, VoiceActivityDetector};
+
+/// Incremental events emitted by `VoicePipeline` to GPUI host & OS IME IPC adapters.
+#[derive(Debug, Clone, PartialEq)]
+pub enum VoicePipelineEvent {
+    ListeningStarted,
+    Energy {
+        rms: f32,
+        rnnoise_speech_prob: f32,
+        in_speech: bool,
+    },
+    Preedit {
+        text: String,
+        confidence: f32,
+    },
+    Commit {
+        utterance_id: u64,
+        text: String,
+        confidence: f32,
+        verified_ratio: f32,
+        lexicon_corrections: usize,
+        latency_ms: u64,
+    },
+    Abstained {
+        reason: AbstainReason,
+        message_bn: String,
+        confidence: f32,
+    },
+    Command(VoiceCommand),
+    ShortNoiseIgnored {
+        duration_ms: usize,
+    },
+}
+
+/// Live telemetry & accuracy diagnostics displayed in Settings -> Voice & Floating Bar.
+#[derive(Debug, Clone, Default)]
+pub struct VoiceStats {
+    pub accepted_count: u64,
+    pub abstained_count: u64,
+    pub dropped_short_clicks: u64,
+    pub last_rms: f32,
+    pub last_speech_prob: f32,
+    pub last_confidence: f32,
+    pub last_latency_ms: u64,
+    pub last_abstain_reason: Option<AbstainReason>,
+    pub runtime_ready: bool,
+    pub runtime_note: String,
+    pub last_decode_error: Option<String>,
+}
+
+/// Complete 4-stage Bengali Voice-to-Text engine orchestrator.
+pub struct VoicePipeline {
+    cfg: VoiceEngineConfig,
+    dict: Arc<Dict>,
+    user_words: Vec<(String, u64)>,
+    autocorrect_rules: Vec<(String, String)>,
+    bigrams: HashMap<(String, String), u64>,
+    denoiser: SpeechDenoiser,
+    resampler: VoiceResampler,
+    vad: VoiceActivityDetector,
+    primary_backend: Option<Box<dyn AsrDecoderBackend>>,
+    verifier_backend: Option<Box<dyn AsrDecoderBackend>>,
+    next_utterance_id: u64,
+    last_raw_hypothesis: Option<RawHypothesis>,
+    pub stats: VoiceStats,
+}
+
+impl VoicePipeline {
+    /// Creates a new `VoicePipeline`, probing ONNX Runtime & downloaded model packs gracefully.
+    pub fn new(app_cfg: &AppConfig, dict: Arc<Dict>) -> Result<Self, VoiceError> {
+        let cfg = VoiceEngineConfig::from_core_options(&app_cfg.voice);
+        let resampler = VoiceResampler::new(cfg.capture_sample_rate, cfg.target_sample_rate)?;
+
+        let mut silero = None;
+        let mut primary: Option<Box<dyn AsrDecoderBackend>> = None;
+        let mut verifier: Option<Box<dyn AsrDecoderBackend>> = None;
+        let mut runtime_ready = false;
+
+        let vad_dir = cfg.models_dir.join("silero-vad-v5");
+        if let Some(vad_onnx) = find_file_in_pack_dir(&vad_dir, "silero_vad.onnx")
+            && let Ok(loaded_vad) = SileroVadOnnx::load(&vad_onnx)
+        {
+            silero = Some(loaded_vad);
+        }
+
+        let primary_dir = cfg.models_dir.join(&cfg.active_model_pack);
+        let vad_tag = if silero.is_some() {
+            "Pure-Rust Silero VAD v5"
+        } else {
+            "Acoustic VAD"
+        };
+        let mut runtime_note = match ZipformerCtcEngine::load(&primary_dir) {
+            Ok(engine) => {
+                primary = Some(Box::new(engine));
+                runtime_ready = true;
+                format!("Pure-Rust Neural Active: {} + {vad_tag}", cfg.active_model_pack)
+            }
+            Err(err) => {
+                format!("Pure-Rust Engine Ready ({vad_tag}); primary model unavailable ({err})")
+            }
+        };
+
+        if cfg.second_pass_verifier {
+            let verifier_dir = cfg.models_dir.join("whisper-turbo-bn-q5");
+            if let Ok(w) = WhisperBnVerifier::load(&verifier_dir) {
+                verifier = Some(Box::new(w));
+                if runtime_ready {
+                    runtime_note = format!(
+                        "Pure-Rust Dual-Engine: {} + whisper-turbo + {vad_tag}",
+                        cfg.active_model_pack
+                    );
+                }
+            }
+        }
+
+        let denoiser = SpeechDenoiser::new(cfg.noise_suppression, cfg.capture_sample_rate);
+        let vad = VoiceActivityDetector::new(&cfg, silero);
+
+        Ok(Self {
+            cfg,
+            dict,
+            user_words: app_cfg.user_words.clone(),
+            autocorrect_rules: app_cfg.autocorrect_rules.clone(),
+            bigrams: HashMap::new(),
+            denoiser,
+            resampler,
+            vad,
+            primary_backend: primary,
+            verifier_backend: verifier,
+            next_utterance_id: 1,
+            last_raw_hypothesis: None,
+            stats: VoiceStats {
+                runtime_ready,
+                runtime_note,
+                ..VoiceStats::default()
+            },
+        })
+    }
+
+    /// Creates a deterministic pipeline with custom/injected ASR backends (used in tests & eval).
+    pub fn with_backends(
+        cfg: VoiceEngineConfig,
+        dict: Arc<Dict>,
+        primary: Box<dyn AsrDecoderBackend>,
+        verifier: Option<Box<dyn AsrDecoderBackend>>,
+    ) -> Result<Self, VoiceError> {
+        let resampler = VoiceResampler::new(cfg.capture_sample_rate, cfg.target_sample_rate)?;
+        let denoiser = SpeechDenoiser::new(cfg.noise_suppression, cfg.capture_sample_rate);
+        let vad = VoiceActivityDetector::new(&cfg, None);
+        Ok(Self {
+            cfg,
+            dict,
+            user_words: Vec::new(),
+            autocorrect_rules: Vec::new(),
+            bigrams: HashMap::new(),
+            denoiser,
+            resampler,
+            vad,
+            primary_backend: Some(primary),
+            verifier_backend: verifier,
+            next_utterance_id: 1,
+            last_raw_hypothesis: None,
+            stats: VoiceStats {
+                runtime_ready: true,
+                runtime_note: "Custom injected backend".to_owned(),
+                ..VoiceStats::default()
+            },
+        })
+    }
+
+    pub fn apply_app_config(&mut self, app_cfg: &AppConfig) {
+        let mut updated = VoiceEngineConfig::from_core_options(&app_cfg.voice);
+        updated.models_dir = self.cfg.models_dir.clone();
+        self.denoiser.set_enabled(updated.noise_suppression);
+        self.cfg = updated;
+        self.user_words = app_cfg.user_words.clone();
+        self.autocorrect_rules = app_cfg.autocorrect_rules.clone();
+    }
+
+    pub fn model_statuses(&self) -> Vec<ModelPackStatus> {
+        inspect_all_packs(&self.cfg.models_dir)
+    }
+
+    pub fn config(&self) -> &VoiceEngineConfig {
+        &self.cfg
+    }
+
+    pub fn peek_last_raw_hypothesis(&self) -> Option<&RawHypothesis> {
+        self.last_raw_hypothesis.as_ref()
+    }
+
+    pub fn reset(&mut self) {
+        self.denoiser.reset();
+        self.vad.reset();
+        self.stats.last_rms = 0.0;
+        self.stats.last_speech_prob = 0.0;
+    }
+
+    /// Feeds incoming `capture_sample_rate` (default 48 kHz) mono PCM chunks through RNNoise,
+    /// FFT resampling, Silero VAD, Dual ASR, Hallucination Guard, and `bangla-core` FST rescorer.
+    pub fn push_capture_audio(&mut self, samples: &[f32]) -> Result<Vec<VoicePipelineEvent>, VoiceError> {
+        let batch = self.denoiser.process_chunk(samples);
+        self.stats.last_rms = batch.rms_level;
+        self.stats.last_speech_prob = batch.rnnoise_speech_prob;
+
+        let mut events = Vec::new();
+        if batch.samples_48k.is_empty() {
+            return Ok(events);
+        }
+
+        let resampled_16k = self.resampler.push_and_resample(&batch.samples_48k)?;
+        let vad_events = self
+            .vad
+            .push_16k(&resampled_16k, Some(batch.rnnoise_speech_prob));
+
+        events.push(VoicePipelineEvent::Energy {
+            rms: batch.rms_level,
+            rnnoise_speech_prob: batch.rnnoise_speech_prob,
+            in_speech: self.vad.is_in_speech(),
+        });
+
+        self.handle_vad_events(vad_events, &mut events);
+        Ok(events)
+    }
+
+    /// Feeds pre-resampled 16 kHz audio directly (useful for WAV evaluation & adversarial suites).
+    pub fn push_16k_audio(&mut self, samples_16k: &[f32]) -> Vec<VoicePipelineEvent> {
+        let mut events = Vec::new();
+        let vad_events = self.vad.push_16k(samples_16k, None);
+        self.handle_vad_events(vad_events, &mut events);
+        events
+    }
+
+    /// Flushes any active buffered speech at mic-stop or end of audio clip.
+    pub fn flush(&mut self) -> Result<Vec<VoicePipelineEvent>, VoiceError> {
+        let mut events = Vec::new();
+        let denoise_tail = self.denoiser.flush();
+        if !denoise_tail.samples_48k.is_empty() {
+            let tail_16k = self.resampler.resample_clip(&denoise_tail.samples_48k)?;
+            let evs = self
+                .vad
+                .push_16k(&tail_16k, Some(denoise_tail.rnnoise_speech_prob));
+            self.handle_vad_events(evs, &mut events);
+        }
+        let vad_tail = self.vad.flush();
+        self.handle_vad_events(vad_tail, &mut events);
+        Ok(events)
+    }
+
+    /// Directly evaluates raw decoder hypotheses through the Anti-Hallucination & Lexicon pipeline.
+    pub fn evaluate_hypotheses(
+        &mut self,
+        primary: RawHypothesis,
+        verifier: Option<RawHypothesis>,
+        is_final: bool,
+        elapsed_ms: u64,
+    ) -> Vec<VoicePipelineEvent> {
+        let pre_lex = finalize_bengali_utterance(
+            &primary.text,
+            &PostprocessContext {
+                dict: &self.dict,
+                user_words: &self.user_words,
+                autocorrect: &self.autocorrect_rules,
+                bigrams: Some(&self.bigrams),
+                spoken_commands: self.cfg.spoken_commands,
+                auto_punctuate: false,
+                is_final: false,
+            },
+        );
+
+        let guard = HallucinationGuard::new(&self.cfg);
+        let verdict = guard.evaluate(
+            &primary,
+            verifier.as_ref(),
+            pre_lex.verified_ratio,
+            pre_lex.total_words,
+        );
+
+        match verdict {
+            GuardVerdict::Abstained {
+                reason,
+                confidence,
+                ..
+            } => {
+                if !is_final {
+                    return Vec::new();
+                }
+                self.stats.abstained_count += 1;
+                self.stats.last_confidence = confidence;
+                self.stats.last_abstain_reason = Some(reason);
+                vec![VoicePipelineEvent::Abstained {
+                    reason,
+                    message_bn: reason.user_hint_bn().to_owned(),
+                    confidence,
+                }]
+            }
+            GuardVerdict::Accepted {
+                text,
+                confidence,
+                ..
+            } => {
+                let post = finalize_bengali_utterance(
+                    &text,
+                    &PostprocessContext {
+                        dict: &self.dict,
+                        user_words: &self.user_words,
+                        autocorrect: &self.autocorrect_rules,
+                        bigrams: Some(&self.bigrams),
+                        spoken_commands: is_final && self.cfg.spoken_commands,
+                        auto_punctuate: self.cfg.auto_punctuate,
+                        is_final,
+                    },
+                );
+
+                if !is_final {
+                    if post.text.is_empty() {
+                        return Vec::new();
+                    }
+                    return vec![VoicePipelineEvent::Preedit {
+                        text: post.text,
+                        confidence,
+                    }];
+                }
+
+                let mut out = Vec::new();
+                if !post.text.is_empty() {
+                    self.record_session_bigrams(&post.text);
+                    let id = self.next_utterance_id;
+                    self.next_utterance_id += 1;
+                    self.stats.accepted_count += 1;
+                    self.stats.last_confidence = confidence;
+                    self.stats.last_abstain_reason = None;
+                    self.stats.last_latency_ms = elapsed_ms;
+                    out.push(VoicePipelineEvent::Commit {
+                        utterance_id: id,
+                        text: post.text,
+                        confidence,
+                        verified_ratio: post.verified_ratio,
+                        lexicon_corrections: post.lexicon_corrections,
+                        latency_ms: elapsed_ms,
+                    });
+                }
+                for cmd in post.commands {
+                    out.push(VoicePipelineEvent::Command(cmd));
+                }
+                out
+            }
+        }
+    }
+
+    fn handle_vad_events(&mut self, vad_events: Vec<VadEvent>, out: &mut Vec<VoicePipelineEvent>) {
+        for ev in vad_events {
+            match ev {
+                VadEvent::SpeechStarted => out.push(VoicePipelineEvent::ListeningStarted),
+                VadEvent::ShortNoiseDropped { duration_ms } => {
+                    self.stats.dropped_short_clicks += 1;
+                    out.push(VoicePipelineEvent::ShortNoiseIgnored { duration_ms });
+                }
+                VadEvent::Partial(seg) => {
+                    if seg.duration_ms <= 3_500 {
+                        self.decode_segment_and_push(&seg, false, out);
+                    }
+                }
+                VadEvent::UtteranceComplete(seg) => {
+                    self.decode_segment_and_push(&seg, true, out);
+                }
+            }
+        }
+    }
+
+    fn decode_segment_and_push(
+        &mut self,
+        seg: &SpeechSegment,
+        is_final: bool,
+        out: &mut Vec<VoicePipelineEvent>,
+    ) {
+        let Some(primary) = self.primary_backend.as_mut() else {
+            return;
+        };
+        let t0 = Instant::now();
+        let primary_hyp = match primary.decode_segment(&seg.samples_16k) {
+            Ok(hyp) => {
+                self.stats.last_decode_error = None;
+                self.last_raw_hypothesis = Some(hyp.clone());
+                hyp
+            }
+            Err(err) => {
+                self.stats.last_decode_error = Some(err.to_string());
+                return;
+            }
+        };
+
+        let verifier_hyp = if is_final
+            && self.cfg.second_pass_verifier
+            && primary_hyp.mean_token_prob < 0.94
+        {
+            self.verifier_backend
+                .as_mut()
+                .and_then(|v| v.decode_segment(&seg.samples_16k).ok())
+        } else {
+            None
+        };
+
+        let elapsed_ms = t0.elapsed().as_millis() as u64;
+        out.extend(self.evaluate_hypotheses(primary_hyp, verifier_hyp, is_final, elapsed_ms));
+    }
+
+    fn record_session_bigrams(&mut self, text: &str) {
+        let words: Vec<&str> = text
+            .split_whitespace()
+            .map(|w| w.trim_matches(|c: char| matches!(c, '।' | ',' | '?' | '!' | '.')))
+            .filter(|w| !w.is_empty())
+            .collect();
+        for pair in words.windows(2) {
+            if self.bigrams.len() < 4_096 {
+                let count = self
+                    .bigrams
+                    .entry((pair[0].to_owned(), pair[1].to_owned()))
+                    .or_insert(0);
+                *count = count.saturating_add(1);
+            }
+        }
+    }
+}

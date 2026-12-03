@@ -9,9 +9,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
-use bangla_core::{Engine, EngineAction, LayoutKind};
+use bangla_core::{Engine, EngineAction, LayoutKind, Modifiers, VoiceIpcFrame, VoiceIpcOp, VoiceIpcSubscriber};
 use zbus::zvariant::{Array, Dict, OwnedObjectPath, OwnedValue, Signature, StructureBuilder, Value};
-use zbus::{interface, object_server::SignalEmitter};
+use zbus::{interface, object_server::SignalEmitter, Connection};
 
 use crate::keymap::translate_ibus_key;
 
@@ -34,6 +34,7 @@ pub enum IbusCommand {
     UpdatePreedit { text: String, cursor: u32 },
     HidePreedit,
     CommitText(String),
+    DeleteSurrounding { offset: i32, n_chars: u32 },
     UpdateLookupTable { candidates: Vec<String>, cursor: u32 },
     HideLookupTable,
 }
@@ -47,6 +48,9 @@ pub struct IbusSessionState {
     capabilities: u32,
     preedit_visible: bool,
     lookup_visible: bool,
+    focused: bool,
+    last_voice_chars: u32,
+    voice_sub: VoiceIpcSubscriber,
 }
 
 impl Default for IbusSessionState {
@@ -67,10 +71,15 @@ impl IbusSessionState {
             capabilities: IBUS_CAP_PREEDIT_TEXT | IBUS_CAP_FOCUS,
             preedit_visible: false,
             lookup_visible: false,
+            focused: false,
+            last_voice_chars: 0,
+            voice_sub: VoiceIpcSubscriber::new(),
         }
     }
 
     pub fn sync_config(&mut self) {
+        self.focused = true;
+        self.voice_sub.sync_baseline();
         if self
             .engine
             .reload_default_config_if_changed(&mut self.last_config_mtime)
@@ -104,12 +113,91 @@ impl IbusSessionState {
     }
 
     pub fn process_key(&mut self, keyval: u32, _keycode: u32, state: u32) -> (bool, Vec<IbusCommand>) {
+        let is_press = (state & crate::keymap::IBUS_RELEASE_MASK) == 0;
+        let voice_hk = self.engine.config().voice_hotkey;
+        if let Some(fn_idx) = voice_hk.fn_key_number() {
+            if keyval == 0xFFBE + u32::from(fn_idx - 1) {
+                if is_press {
+                    self.voice_sub.request_toggle_listening();
+                }
+                return (true, Vec::new());
+            }
+        }
         let Some(ev) = translate_ibus_key(keyval, state) else {
             return (false, Vec::new());
         };
+        if voice_hk.matches_combo(
+            ev.ascii,
+            ev.modifiers.contains(Modifiers::CTRL),
+            ev.modifiers.contains(Modifiers::ALT),
+            ev.modifiers.contains(Modifiers::SHIFT),
+            ev.modifiers.contains(Modifiers::SUPER),
+        ) {
+            if ev.is_press {
+                self.voice_sub.request_toggle_listening();
+            }
+            return (true, Vec::new());
+        }
         let action = self.engine.process_key(ev);
         let cmds = self.translate_action(&action);
         (action.consume, cmds)
+    }
+
+    /// Polls any pending Voice IPC events when focused without blocking D-Bus dispatch.
+    pub fn poll_voice_commands(&mut self) -> Vec<IbusCommand> {
+        if !self.focused {
+            return Vec::new();
+        }
+        let frames = self.voice_sub.poll_events();
+        let mut cmds = Vec::new();
+        for frame in &frames {
+            cmds.extend(self.apply_voice_frame(frame));
+        }
+        cmds
+    }
+
+    /// Translates a `VoiceIpcFrame` atomically into IBus preedit, commit, or undo commands.
+    pub fn apply_voice_frame(&mut self, frame: &VoiceIpcFrame) -> Vec<IbusCommand> {
+        let mut cmds = Vec::new();
+        match frame.op {
+            VoiceIpcOp::Preedit => {
+                if self.lookup_visible {
+                    self.lookup_visible = false;
+                    cmds.push(IbusCommand::HideLookupTable);
+                }
+                if frame.text.is_empty() {
+                    self.clear_preedit_cmds(&mut cmds);
+                } else {
+                    self.preedit_visible = true;
+                    cmds.push(IbusCommand::UpdatePreedit {
+                        cursor: frame.text.chars().count() as u32,
+                        text: frame.text.clone(),
+                    });
+                }
+            }
+            VoiceIpcOp::ClearPreedit => {
+                self.clear_preedit_cmds(&mut cmds);
+            }
+            VoiceIpcOp::Commit => {
+                self.clear_preedit_cmds(&mut cmds);
+                if !frame.text.is_empty() {
+                    self.last_voice_chars = frame.text.chars().count() as u32;
+                    cmds.push(IbusCommand::CommitText(frame.text.clone()));
+                }
+            }
+            VoiceIpcOp::UndoLast => {
+                self.clear_preedit_cmds(&mut cmds);
+                if self.last_voice_chars > 0 {
+                    let n = self.last_voice_chars;
+                    self.last_voice_chars = 0;
+                    cmds.push(IbusCommand::DeleteSurrounding {
+                        offset: -(n as i32),
+                        n_chars: n,
+                    });
+                }
+            }
+        }
+        cmds
     }
 
     pub fn candidate_clicked(&mut self, index: u32) -> Vec<IbusCommand> {
@@ -122,6 +210,7 @@ impl IbusSessionState {
     /// GTK4 `text-input-v3` and XWayland require atomic clearing of preedit
     /// and lookup state on FocusOut / Reset so stale underscores never linger.
     pub fn reset_or_focus_out(&mut self) -> Vec<IbusCommand> {
+        self.focused = false;
         self.engine.reset();
         let mut cmds = Vec::new();
         self.clear_preedit_cmds(&mut cmds);
@@ -276,6 +365,9 @@ impl BanglaIbusEngine {
                     let ibus_text = encode_ibus_text(&text, false)
                         .map_err(|e| zbus::fdo::Error::Failed(e.to_string()))?;
                     Self::commit_text(emitter, ibus_text).await?;
+                }
+                IbusCommand::DeleteSurrounding { offset, n_chars } => {
+                    Self::delete_surrounding_text(emitter, offset, n_chars).await?;
                 }
                 IbusCommand::UpdateLookupTable { candidates, cursor } => {
                     let table = encode_ibus_lookup_table(&candidates, cursor)
@@ -444,17 +536,57 @@ impl BanglaIbusEngine {
 
     #[zbus(signal)]
     async fn hide_lookup_table(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
+
+    #[zbus(signal)]
+    async fn delete_surrounding_text(
+        emitter: &SignalEmitter<'_>,
+        offset_from_cursor: i32,
+        nchars: u32,
+    ) -> zbus::Result<()>;
+}
+
+impl BanglaIbusEngine {
+    /// Flushes any pending Voice IPC events across active IBus engine object paths on `conn`.
+    pub async fn flush_voice_paths(conn: &Connection, paths: &Arc<Mutex<Vec<String>>>) {
+        let path_list = match paths.lock() {
+            Ok(g) => g.clone(),
+            Err(_) => return,
+        };
+        for path in path_list {
+            if let Ok(iface) = conn.object_server().interface::<_, BanglaIbusEngine>(path.as_str()).await {
+                let cmds = {
+                    let instance = iface.get().await;
+                    let Ok(mut st) = instance.state.lock() else {
+                        continue;
+                    };
+                    st.poll_voice_commands()
+                };
+                if !cmds.is_empty() {
+                    let _ = Self::emit_commands(iface.signal_emitter(), cmds).await;
+                }
+            }
+        }
+    }
 }
 
 /// `org.freedesktop.IBus.Factory` interface that creates `BanglaIbusEngine` instances on demand.
 pub struct BanglaIbusFactory {
     next_id: AtomicU64,
+    active_paths: Arc<Mutex<Vec<String>>>,
 }
 
 impl BanglaIbusFactory {
     pub fn new() -> Self {
         Self {
             next_id: AtomicU64::new(1),
+            active_paths: Arc::new(Mutex::new(vec!["/org/freedesktop/IBus/Engine/1".to_owned()])),
+        }
+    }
+
+    pub fn with_shared_paths(active_paths: Arc<Mutex<Vec<String>>>) -> Self {
+        Self {
+            next_id: AtomicU64::new(1),
+            active_paths,
         }
     }
 }
@@ -484,12 +616,17 @@ impl BanglaIbusFactory {
                 guard.pin_layout(LayoutKind::Jatiya);
             }
         }
-        let path = OwnedObjectPath::try_from(path_str)
+        let path = OwnedObjectPath::try_from(path_str.clone())
             .map_err(|e| zbus::fdo::Error::Failed(e.to_string()))?;
         server
             .at(path.clone(), engine)
             .await
             .map_err(|e| zbus::fdo::Error::Failed(e.to_string()))?;
+        if let Ok(mut paths) = self.active_paths.lock() {
+            if !paths.contains(&path_str) {
+                paths.push(path_str);
+            }
+        }
         Ok(path)
     }
 }
@@ -572,6 +709,57 @@ mod tests {
         assert_eq!(
             parse_ibus_bus_file(sample).as_deref(),
             Some("unix:abstract=/tmp/ibus-1000/dbus-abc")
+        );
+    }
+
+    #[test]
+    fn voice_ipc_preedit_commit_and_undo_emit_atomic_ibus_commands() {
+        let mut session = IbusSessionState::new();
+        let pre = VoiceIpcFrame {
+            seq: 1,
+            utterance_id: 1,
+            op: VoiceIpcOp::Preedit,
+            confidence_bps: 9100,
+            text: "বাংলা".to_owned(),
+        };
+        let pre_cmds = session.apply_voice_frame(&pre);
+        assert!(matches!(
+            pre_cmds.as_slice(),
+            [IbusCommand::UpdatePreedit { text, .. }] if text == "বাংলা"
+        ));
+
+        let com = VoiceIpcFrame {
+            seq: 2,
+            utterance_id: 1,
+            op: VoiceIpcOp::Commit,
+            confidence_bps: 9600,
+            text: "বাংলা।".to_owned(),
+        };
+        let com_cmds = session.apply_voice_frame(&com);
+        let hide_pos = com_cmds
+            .iter()
+            .position(|c| matches!(c, IbusCommand::HidePreedit))
+            .expect("clear preedit before commit");
+        let commit_pos = com_cmds
+            .iter()
+            .position(|c| matches!(c, IbusCommand::CommitText(t) if t == "বাংলা।"))
+            .expect("commit voice utterance");
+        assert!(hide_pos < commit_pos);
+
+        let undo = VoiceIpcFrame {
+            seq: 3,
+            utterance_id: 1,
+            op: VoiceIpcOp::UndoLast,
+            confidence_bps: 10_000,
+            text: String::new(),
+        };
+        let undo_cmds = session.apply_voice_frame(&undo);
+        assert_eq!(
+            undo_cmds,
+            vec![IbusCommand::DeleteSurrounding {
+                offset: -6,
+                n_chars: 6,
+            }]
         );
     }
 }

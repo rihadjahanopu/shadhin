@@ -9,6 +9,7 @@ members = [
     "platforms/windows-tsf",
     "platforms/bangla-gui-support",
     "platforms/bangla-gui",
+    "engine/bangla-voice",
 ]
 
 [workspace.package]
@@ -26,3 +27,6 @@ thiserror = "2.0"
 unicode-normalization = "0.1"
 proptest = "1.5"
 windows = "0.62"
+
+[profile.dev.package.matrixmultiply]
+opt-level = 3

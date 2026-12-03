@@ -1,0 +1,584 @@
+//! Authenticated per-user local IPC for streaming Voice preedit, commits, undo, and mic toggles
+//! between the `bangla-gui` Voice Host and active OS IME adapters (`IBus`, `Wayland`, `Fcitx5`,
+//! `Windows TSF`, and `macOS IMK`) without OS-wide global keyboard hooks.
+//!
+//! Enforces strict `#![deny(unsafe_code)]`: Unix sockets reside inside a `0o700` UID-owned
+//! directory with `0o600` socket/inbox modes, and atomic `voice_inbox.tsv` fallback enables
+//! read-only AppContainer (`S-1-15-2-1`) / Sandbox delivery on Windows and macOS.
+
+use std::collections::VecDeque;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+#[cfg(unix)]
+use std::io::Read;
+use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::time::{Duration, Instant};
+use std::time::SystemTime;
+
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
+#[cfg(unix)]
+use std::os::unix::net::{UnixListener, UnixStream};
+
+use unicode_normalization::UnicodeNormalization;
+
+pub const MAX_VOICE_IPC_LINE_BYTES: usize = 16 * 1024;
+const MAX_INBOX_FRAMES: usize = 32;
+
+/// Operation carried by a Voice IPC frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum VoiceIpcOp {
+    Preedit = 0,
+    Commit = 1,
+    ClearPreedit = 2,
+    UndoLast = 3,
+}
+
+impl VoiceIpcOp {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Preedit => "preedit",
+            Self::Commit => "commit",
+            Self::ClearPreedit => "clear",
+            Self::UndoLast => "undo_last",
+        }
+    }
+
+    pub fn from_wire(s: &str) -> Option<Self> {
+        match s.trim() {
+            "preedit" => Some(Self::Preedit),
+            "commit" => Some(Self::Commit),
+            "clear" => Some(Self::ClearPreedit),
+            "undo_last" => Some(Self::UndoLast),
+            _ => None,
+        }
+    }
+}
+
+/// Inbound control request sent by an active OS IME adapter (`F7` / `Ctrl+Alt+V`) to Voice Host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VoiceInboundCommand {
+    ToggleListening,
+}
+
+/// Compact line-framed UTF-8 NFC Voice IPC event (`<= 16 KiB`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VoiceIpcFrame {
+    pub seq: u64,
+    pub utterance_id: u64,
+    pub op: VoiceIpcOp,
+    pub confidence_bps: u16,
+    pub text: String,
+}
+
+impl VoiceIpcFrame {
+    pub fn to_wire_line(&self) -> String {
+        let escaped = escape_wire_text(&self.text);
+        format!(
+            "{}\t{}\t{}\t{}\t{}\n",
+            self.seq,
+            self.utterance_id,
+            self.op.as_str(),
+            self.confidence_bps.min(10_000),
+            escaped
+        )
+    }
+
+    pub fn from_wire_line(line: &str) -> Option<Self> {
+        if line.len() > MAX_VOICE_IPC_LINE_BYTES {
+            return None;
+        }
+        let trimmed = line.trim_end_matches(&['\r', '\n'][..]);
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            return None;
+        }
+        let mut parts = trimmed.splitn(5, '\t');
+        let seq = parts.next()?.parse::<u64>().ok()?;
+        let utterance_id = parts.next()?.parse::<u64>().ok()?;
+        let op = VoiceIpcOp::from_wire(parts.next()?)?;
+        let confidence_bps = parts.next()?.parse::<u16>().ok()?.min(10_000);
+        let text: String = unescape_wire_text(parts.next().unwrap_or("")).nfc().collect();
+        Some(Self {
+            seq,
+            utterance_id,
+            op,
+            confidence_bps,
+            text,
+        })
+    }
+}
+
+/// Resolves the per-user Voice IPC directory (`0o700` on Unix, AppContainer RX-safe on Windows).
+pub fn default_voice_ipc_dir() -> Option<PathBuf> {
+    #[cfg(target_os = "windows")]
+    {
+        std::env::var_os("LOCALAPPDATA")
+            .filter(|v| !v.is_empty())
+            .map(|p| PathBuf::from(p).join("BanglaIME").join("voice"))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::env::var_os("HOME")
+            .filter(|v| !v.is_empty())
+            .map(|h| {
+                PathBuf::from(h)
+                    .join("Library")
+                    .join("Application Support")
+                    .join("BanglaIME")
+                    .join("voice")
+            })
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        if let Some(rt) = std::env::var_os("XDG_RUNTIME_DIR").filter(|v| !v.is_empty()) {
+            return Some(PathBuf::from(rt).join("bangla-ime-voice"));
+        }
+        crate::config::default_config_dir().map(|d| d.join("voice-ipc"))
+    }
+}
+
+fn ensure_private_dir(dir: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(dir)?;
+    #[cfg(unix)]
+    {
+        let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
+    }
+    Ok(())
+}
+
+/// Publisher owned by the single `bangla-gui` Voice Host broadcasting verified speech updates.
+pub struct VoiceIpcPublisher {
+    dir: PathBuf,
+    next_seq: u64,
+    recent: VecDeque<VoiceIpcFrame>,
+    last_trigger_seq: u64,
+    #[cfg(unix)]
+    listener: Option<UnixListener>,
+    #[cfg(unix)]
+    clients: Vec<UnixStream>,
+    #[cfg(unix)]
+    client_bufs: Vec<String>,
+}
+
+impl VoiceIpcPublisher {
+    pub fn bind_default() -> Option<Self> {
+        let dir = default_voice_ipc_dir()?;
+        Self::bind_dir(dir).ok()
+    }
+
+    pub fn bind_dir(dir: PathBuf) -> std::io::Result<Self> {
+        ensure_private_dir(&dir)?;
+
+        let existing_max = read_inbox_frames(&dir.join("voice_inbox.tsv"))
+            .last()
+            .map_or(0, |f| f.seq);
+        let trigger_seq = read_trigger_seq(&dir.join("voice_trigger.seq")).unwrap_or(0);
+
+        #[cfg(unix)]
+        let listener = {
+            let sock_path = dir.join("voice_bus.sock");
+            let _ = fs::remove_file(&sock_path);
+            match UnixListener::bind(&sock_path) {
+                Ok(l) => {
+                    let _ = l.set_nonblocking(true);
+                    let _ = fs::set_permissions(&sock_path, fs::Permissions::from_mode(0o600));
+                    Some(l)
+                }
+                Err(_) => None,
+            }
+        };
+
+        Ok(Self {
+            dir,
+            next_seq: existing_max.saturating_add(1),
+            recent: VecDeque::with_capacity(MAX_INBOX_FRAMES),
+            last_trigger_seq: trigger_seq,
+            #[cfg(unix)]
+            listener,
+            #[cfg(unix)]
+            clients: Vec::new(),
+            #[cfg(unix)]
+            client_bufs: Vec::new(),
+        })
+    }
+
+    /// Publishes an event atomically to both `voice_inbox.tsv` and connected socket clients.
+    pub fn publish(
+        &mut self,
+        op: VoiceIpcOp,
+        utterance_id: u64,
+        text: &str,
+        confidence_bps: u16,
+    ) -> VoiceIpcFrame {
+        let frame = VoiceIpcFrame {
+            seq: self.next_seq,
+            utterance_id,
+            op,
+            confidence_bps: confidence_bps.min(10_000),
+            text: text.nfc().collect(),
+        };
+        self.next_seq = self.next_seq.saturating_add(1);
+
+        if self.recent.len() >= MAX_INBOX_FRAMES {
+            self.recent.pop_front();
+        }
+        self.recent.push_back(frame.clone());
+        let _ = write_inbox_atomic(&self.dir.join("voice_inbox.tsv"), &self.recent);
+
+        #[cfg(unix)]
+        self.broadcast_unix(&frame.to_wire_line());
+
+        frame
+    }
+
+    /// Drains any non-blocking hotkey toggle triggers requested by OS IME adapters.
+    pub fn poll_inbound_commands(&mut self) -> Vec<VoiceInboundCommand> {
+        let mut cmds = Vec::new();
+        let cur_trig = read_trigger_seq(&self.dir.join("voice_trigger.seq")).unwrap_or(self.last_trigger_seq);
+        if cur_trig > self.last_trigger_seq {
+            self.last_trigger_seq = cur_trig;
+            cmds.push(VoiceInboundCommand::ToggleListening);
+        }
+
+        #[cfg(unix)]
+        {
+            self.accept_unix_clients();
+            let mut buf = [0u8; 256];
+            let mut i = 0usize;
+            while i < self.clients.len() {
+                let mut drop_client = false;
+                match self.clients[i].read(&mut buf) {
+                    Ok(0) => drop_client = true,
+                    Ok(n) => {
+                        let chunk = String::from_utf8_lossy(&buf[..n]);
+                        self.client_bufs[i].push_str(&chunk);
+                        if self.client_bufs[i].len() > 1024 {
+                            self.client_bufs[i].clear();
+                        }
+                        while let Some(pos) = self.client_bufs[i].find('\n') {
+                            let line = self.client_bufs[i][..pos].trim().to_owned();
+                            self.client_bufs[i].drain(..=pos);
+                            if line == "TOGGLE_VOICE" {
+                                cmds.push(VoiceInboundCommand::ToggleListening);
+                            }
+                        }
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                    Err(_) => drop_client = true,
+                }
+                if drop_client {
+                    self.clients.swap_remove(i);
+                    self.client_bufs.swap_remove(i);
+                } else {
+                    i += 1;
+                }
+            }
+        }
+
+        cmds
+    }
+
+    #[cfg(unix)]
+    fn accept_unix_clients(&mut self) {
+        let Some(listener) = self.listener.as_ref() else {
+            return;
+        };
+        while self.clients.len() < 32 {
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    let _ = stream.set_nonblocking(true);
+                    self.clients.push(stream);
+                    self.client_bufs.push(String::new());
+                }
+                Err(_) => break,
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    fn broadcast_unix(&mut self, line: &str) {
+        self.accept_unix_clients();
+        let bytes = line.as_bytes();
+        let mut i = 0usize;
+        while i < self.clients.len() {
+            match self.clients[i].write_all(bytes) {
+                Ok(()) => {
+                    i += 1;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    i += 1;
+                }
+                Err(_) => {
+                    self.clients.swap_remove(i);
+                    self.client_bufs.swap_remove(i);
+                }
+            }
+        }
+    }
+}
+
+/// Non-blocking client subscriber embedded cleanly inside OS IME adapters (`IBus`, `Wayland`,
+/// `Windows TSF`, `Fcitx5` FFI, `macOS IMK` FFI).
+#[derive(Debug)]
+pub struct VoiceIpcSubscriber {
+    dir: PathBuf,
+    last_seq: u64,
+    last_inbox_mtime: Option<SystemTime>,
+    #[cfg(unix)]
+    stream: Option<UnixStream>,
+    #[cfg(unix)]
+    read_buf: String,
+    #[cfg(unix)]
+    last_connect_attempt: Option<Instant>,
+}
+
+impl Default for VoiceIpcSubscriber {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl VoiceIpcSubscriber {
+    pub fn new() -> Self {
+        let dir = default_voice_ipc_dir().unwrap_or_else(|| std::env::temp_dir().join("bangla-ime-voice"));
+        Self::with_dir(dir)
+    }
+
+    pub fn with_dir(dir: PathBuf) -> Self {
+        let mut sub = Self {
+            dir,
+            last_seq: 0,
+            last_inbox_mtime: None,
+            #[cfg(unix)]
+            stream: None,
+            #[cfg(unix)]
+            read_buf: String::new(),
+            #[cfg(unix)]
+            last_connect_attempt: None,
+        };
+        sub.sync_baseline();
+        sub
+    }
+
+    /// Snapshots current latest sequence on focus-in so stale voice text from another window
+    /// is never replayed into a newly focused editor.
+    pub fn sync_baseline(&mut self) {
+        let inbox = self.dir.join("voice_inbox.tsv");
+        let frames = read_inbox_frames(&inbox);
+        if let Some(last) = frames.last() {
+            self.last_seq = self.last_seq.max(last.seq);
+        }
+        self.last_inbox_mtime = fs::metadata(&inbox).ok().and_then(|m| m.modified().ok());
+        #[cfg(unix)]
+        self.read_buf.clear();
+    }
+
+    /// Polls any unseen Voice IPC frames in monotonic `seq` order cleanly without blocking.
+    pub fn poll_events(&mut self) -> Vec<VoiceIpcFrame> {
+        let mut out = Vec::new();
+
+        #[cfg(unix)]
+        {
+            self.ensure_connected();
+            if let Some(stream) = self.stream.as_mut() {
+                let mut raw = [0u8; 4096];
+                let mut broken = false;
+                loop {
+                    match stream.read(&mut raw) {
+                        Ok(0) => {
+                            broken = true;
+                            break;
+                        }
+                        Ok(n) => {
+                            self.read_buf.push_str(&String::from_utf8_lossy(&raw[..n]));
+                            if self.read_buf.len() > MAX_VOICE_IPC_LINE_BYTES * 8 {
+                                self.read_buf.clear();
+                            }
+                        }
+                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                        Err(_) => {
+                            broken = true;
+                            break;
+                        }
+                    }
+                }
+                while let Some(pos) = self.read_buf.find('\n') {
+                    let line = self.read_buf[..pos].to_owned();
+                    self.read_buf.drain(..=pos);
+                    if let Some(frame) = VoiceIpcFrame::from_wire_line(&line) {
+                        if frame.seq > self.last_seq {
+                            self.last_seq = frame.seq;
+                            out.push(frame);
+                        }
+                    }
+                }
+                if broken {
+                    self.stream = None;
+                }
+            }
+        }
+
+        // Atomic file fallback / catch-up (also serves read-only Windows AppContainer & macOS Sandbox).
+        let inbox = self.dir.join("voice_inbox.tsv");
+        if let Ok(meta) = fs::metadata(&inbox) {
+            if let Ok(mtime) = meta.modified() {
+                if self.last_inbox_mtime != Some(mtime) {
+                    self.last_inbox_mtime = Some(mtime);
+                    for frame in read_inbox_frames(&inbox) {
+                        if frame.seq > self.last_seq {
+                            self.last_seq = frame.seq;
+                            out.push(frame);
+                        }
+                    }
+                }
+            }
+        }
+
+        out
+    }
+
+    /// Requests the active `bangla-gui` Voice Host to toggle listening via the authenticated bus.
+    pub fn request_toggle_listening(&mut self) -> bool {
+        #[cfg(unix)]
+        {
+            self.ensure_connected();
+            if let Some(stream) = self.stream.as_mut() {
+                if stream.write_all(b"TOGGLE_VOICE\n").is_ok() {
+                    return true;
+                }
+            }
+        }
+        let trig_path = self.dir.join("voice_trigger.seq");
+        let next = read_trigger_seq(&trig_path).unwrap_or(0).saturating_add(1);
+        let _ = ensure_private_dir(&self.dir);
+        fs::write(trig_path, format!("{next}\n")).is_ok()
+    }
+
+    #[cfg(unix)]
+    fn ensure_connected(&mut self) {
+        if self.stream.is_some() {
+            return;
+        }
+        let now = Instant::now();
+        if let Some(prev) = self.last_connect_attempt {
+            if now.duration_since(prev) < Duration::from_millis(400) {
+                return;
+            }
+        }
+        self.last_connect_attempt = Some(now);
+        let sock = self.dir.join("voice_bus.sock");
+        if sock.exists() {
+            if let Ok(stream) = UnixStream::connect(&sock) {
+                let _ = stream.set_nonblocking(true);
+                self.stream = Some(stream);
+            }
+        }
+    }
+}
+
+fn write_inbox_atomic(path: &Path, frames: &VecDeque<VoiceIpcFrame>) -> std::io::Result<()> {
+    let mut raw = String::new();
+    for frame in frames {
+        raw.push_str(&frame.to_wire_line());
+    }
+    let tmp = path.with_file_name(format!(".voice_inbox.tmp.{}", std::process::id()));
+    let mut f = OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(true)
+        .open(&tmp)?;
+    f.write_all(raw.as_bytes())?;
+    drop(f);
+    fs::rename(&tmp, path)?;
+    #[cfg(unix)]
+    {
+        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
+    }
+    Ok(())
+}
+
+fn read_inbox_frames(path: &Path) -> Vec<VoiceIpcFrame> {
+    let Ok(meta) = fs::metadata(path) else {
+        return Vec::new();
+    };
+    if meta.len() as usize > MAX_VOICE_IPC_LINE_BYTES * MAX_INBOX_FRAMES {
+        return Vec::new();
+    }
+    let Ok(raw) = fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    raw.lines().filter_map(VoiceIpcFrame::from_wire_line).collect()
+}
+
+fn read_trigger_seq(path: &Path) -> Option<u64> {
+    fs::read_to_string(path).ok()?.trim().parse::<u64>().ok()
+}
+
+fn escape_wire_text(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars().take(2048) {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => {}
+            '\t' => out.push_str("\\t"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn unescape_wire_text(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            match chars.next() {
+                Some('n') => out.push('\n'),
+                Some('t') => out.push('\t'),
+                Some('\\') => out.push('\\'),
+                Some(other) => {
+                    out.push('\\');
+                    out.push(other);
+                }
+                None => out.push('\\'),
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn voice_ipc_wire_roundtrip_and_pub_sub_baseline_work() {
+        let dir = std::env::temp_dir().join(format!("bangla_voice_ipc_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+
+        let mut pub_hub = VoiceIpcPublisher::bind_dir(dir.clone()).expect("bind publisher");
+        let _stale = pub_hub.publish(VoiceIpcOp::Commit, 1, "পুরানো লেখা", 9100);
+
+        let mut sub = VoiceIpcSubscriber::with_dir(dir.clone());
+        // Focus-in baseline must NOT replay stale utterances from before focus.
+        assert!(sub.poll_events().is_empty());
+
+        let _fresh = pub_hub.publish(VoiceIpcOp::Commit, 2, "নতুন লাইন\nশেষ", 9650);
+        let events = sub.poll_events();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].op, VoiceIpcOp::Commit);
+        assert_eq!(events[0].text, "নতুন লাইন\nশেষ");
+        assert_eq!(events[0].confidence_bps, 9650);
+
+        assert!(sub.request_toggle_listening());
+        let inbound = pub_hub.poll_inbound_commands();
+        assert_eq!(inbound, vec![VoiceInboundCommand::ToggleListening]);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

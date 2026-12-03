@@ -4,10 +4,10 @@ use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use bangla_core::{
-    fold_bengali_key, layout_keycaps, load_config_dir, save_config_dir, AppConfig,
-    CandidateScale, Dict, Engine, EngineAction, FixedLayoutOptions, HotkeyBinding, KeyCode,
-    KeyEvent, LayoutKind, LocaleVariant, Modifiers, PhoneticOptions, ThemeKind,
-    MAX_LEVENSHTEIN_QUERY_BYTES, MAX_RAW_BUFFER_LEN,
+    fold_bengali_key, layout_keycaps, load_config_dir, rescore_asr_sentence, save_config_dir,
+    AppConfig, CandidateScale, Dict, Engine, EngineAction, FixedLayoutOptions, HotkeyBinding,
+    KeyCode, KeyEvent, LayoutKind, LocaleVariant, Modifiers, PhoneticOptions, ThemeKind,
+    VoiceStrictness, MAX_LEVENSHTEIN_QUERY_BYTES, MAX_RAW_BUFFER_LEN,
 };
 use proptest::prelude::*;
 use unicode_normalization::UnicodeNormalization;
@@ -345,6 +345,25 @@ fn config_ini_and_tsv_roundtrip_and_options_behavior() {
     // Reset fixed defaults check
     engine.set_fixed_options(FixedLayoutOptions::default());
     let _ = fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn voice_config_ini_and_asr_confusion_rescorer_work() {
+    let mut cfg = AppConfig::default();
+    cfg.voice.strictness = VoiceStrictness::Balanced;
+    cfg.voice.abstain_threshold_pct = 78;
+    cfg.voice.voice_hotkey = HotkeyBinding::CtrlAltV;
+    cfg.voice.mic_device = "Built-in Mic".to_owned();
+    let parsed = AppConfig::from_ini(&cfg.to_ini());
+    assert_eq!(parsed.voice, cfg.voice);
+
+    let dict = Dict::embedded();
+    let user_words = vec![("রিহাদ".to_owned(), 950_000)];
+    let ac = vec![("জিপিটি".to_owned(), "GPT".to_owned())];
+    let rescored = rescore_asr_sentence("রিহাদ বা ং ল া এবং শবদ, মানুশ!", &dict, &user_words, &ac, None);
+    assert!(rescored.text.contains("রিহাদ"), "got {}", rescored.text);
+    assert!(rescored.text.contains("শব্দ,"), "got {}", rescored.text);
+    assert!(rescored.text.contains("মানুষ!"), "got {}", rescored.text);
 }
 
 proptest! {

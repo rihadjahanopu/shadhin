@@ -241,7 +241,7 @@ doctor: ## Probe compilers, native OS dev headers, cross-targets & IME services
 # ==============================================================================
 
 .PHONY: build
-build: build-core build-adapters ## Build workspace artifacts for current host (auto-checks GUI if -dev libs absent)
+build: build-core build-voice build-adapters ## Build workspace artifacts for current host (auto-checks GUI if -dev libs absent)
 	$(Q)if $(probe_gui_link); then \
 		$(MAKE) build-gui PROFILE=$(PROFILE) V=$(V); \
 	elif [ "$(REQUIRE_GUI_LINK)" = "1" ]; then \
@@ -262,6 +262,12 @@ build-core: ## Build bangla-core, bangla-dict-builder, and bangla-ffi
 	$(Q)$(call log_step,Building core crates ($(PROFILE))...)
 	$(Q)$(CARGO) build $(CARGO_PROFILE_FLAG) $(CARGO_V) $(CARGO_TARGET_FLAG) $(CARGO_FEATURES_FLAG) $(CARGO_FLAGS) \
 		-p bangla-core -p bangla-dict-builder -p bangla-ffi
+
+.PHONY: build-voice
+build-voice: ## Build offline Bengali Voice-to-Text engine & CLI (engine/bangla-voice)
+	$(Q)$(call log_step,Building bangla-voice engine & CLI ($(PROFILE))...)
+	$(Q)$(CARGO) build $(CARGO_PROFILE_FLAG) $(CARGO_V) $(CARGO_TARGET_FLAG) $(CARGO_FEATURES_FLAG) $(CARGO_FLAGS) \
+		-p bangla-voice
 
 .PHONY: build-ffi
 build-ffi: ## Build bangla-ffi C ABI staticlib and cdylib
@@ -351,6 +357,16 @@ test-core: ## Run core engine, FST dict builder & FFI unit/property tests
 	$(Q)$(call log_step,Testing core crates...)
 	$(Q)$(CARGO) test $(CARGO_V) -p bangla-core -p bangla-dict-builder -p bangla-ffi --all-targets
 
+.PHONY: test-voice
+test-voice: ## Run offline Voice engine unit, DSP, VAD, FST & anti-hallucination tests
+	$(Q)$(call log_step,Testing bangla-voice engine...)
+	$(Q)$(CARGO) test $(CARGO_V) -p bangla-voice --all-targets
+
+.PHONY: voice-bench
+voice-bench: ## Run built-in 99% safe-abstain & zero-hallucination voice benchmark
+	$(Q)$(call log_step,Running bangla-voice built-in 99% clean-pass benchmark...)
+	$(Q)$(CARGO) run $(CARGO_PROFILE_FLAG) $(CARGO_V) -p bangla-voice --bin bangla_voice_cli -- eval
+
 .PHONY: test-adapters
 test-adapters: ## Run IBus, Wayland, Windows TSF & GUI-support adapter tests
 	$(Q)$(call log_step,Testing IME adapters & GUI support...)
@@ -403,15 +419,18 @@ import pathlib, re
 
 lib_rs = pathlib.Path("core/bangla-core/src/lib.rs").read_text()
 assert "#![deny(unsafe_code)]" in lib_rs, "Missing #![deny(unsafe_code)] in bangla-core/src/lib.rs"
+voice_lib_rs = pathlib.Path("engine/bangla-voice/src/lib.rs").read_text()
+assert "#![deny(unsafe_code)]" in voice_lib_rs, "Missing #![deny(unsafe_code)] in bangla-voice/src/lib.rs"
 
 unsafe_hits = []
-for p in pathlib.Path("core/bangla-core/src").rglob("*.rs"):
-    if p.as_posix() == "core/bangla-core/src/dict/mmap.rs":
-        continue
-    for i, line in enumerate(p.read_text().splitlines(), 1):
-        code = re.sub(r"//.*", "", line)
-        if re.search(r"\bunsafe(\s*\{|\s+(fn|impl|trait))", code):
-            unsafe_hits.append(f"{p}:{i}")
+for root in ("core/bangla-core/src", "engine/bangla-voice/src"):
+    for p in pathlib.Path(root).rglob("*.rs"):
+        if p.as_posix() == "core/bangla-core/src/dict/mmap.rs":
+            continue
+        for i, line in enumerate(p.read_text().splitlines(), 1):
+            code = re.sub(r"//.*", "", line)
+            if re.search(r"\bunsafe(\s*\{|\s+(fn|impl|trait))", code):
+                unsafe_hits.append(f"{p}:{i}")
 assert not unsafe_hits, f"Unexpected unsafe outside dict/mmap.rs: {unsafe_hits}"
 
 unbounded = [
@@ -423,14 +442,15 @@ unbounded = [
 assert not unbounded, f"Unbounded Levenshtein::new found: {unbounded}"
 
 prod_panics = []
-for p in pathlib.Path("core").rglob("*.rs"):
-    if "/src/" not in p.as_posix():
-        continue
-    text = p.read_text().split("#[cfg(test)]")[0]
-    for i, l in enumerate(text.splitlines(), 1):
-        if re.search(r"\.(unwrap|expect)\(", re.sub(r"//.*", "", l)):
-            prod_panics.append(f"{p}:{i}")
-assert not prod_panics, f"Production unwrap/expect found in core: {prod_panics}"
+for root in ("core", "engine"):
+    for p in pathlib.Path(root).rglob("*.rs"):
+        if "/src/" not in p.as_posix():
+            continue
+        text = p.read_text().split("#[cfg(test)]")[0]
+        for i, l in enumerate(text.splitlines(), 1):
+            if re.search(r"\.(unwrap|expect)\(", re.sub(r"//.*", "", l)):
+                prod_panics.append(f"{p}:{i}")
+assert not prod_panics, f"Production unwrap/expect found in core/engine: {prod_panics}"
 
 ffi_text = pathlib.Path("core/bangla-ffi/src/lib.rs").read_text().split("#[cfg(test)]")[0]
 fns = re.findall(
@@ -443,7 +463,7 @@ assert fns and not missing_cw, f"FFI fns missing catch_unwind: {missing_cw}"
 
 forbidden = re.compile(r"WH_KEYBOARD_LL|CGEventTapCreate|XGrabKey|XRecord|/dev/input/event|IMKCandidates")
 hook_hits = []
-for root in ("core", "platforms"):
+for root in ("core", "engine", "platforms"):
     for p in pathlib.Path(root).rglob("*"):
         if p.suffix not in {".rs", ".c", ".cpp", ".h", ".m", ".swift"}:
             continue
@@ -453,7 +473,16 @@ for root in ("core", "platforms"):
                 hook_hits.append(f"{p}:{i}")
 assert not hook_hits, f"Forbidden hook/IMKCandidates pattern in source: {hook_hits}"
 
-print("Safety invariants verified: deny(unsafe), bounded Levenshtein, catch_unwind, zero panics/hooks.")
+voice_bin_re = re.compile(r"\bCommand::new\b|\bort::|libonnxruntime|onnxruntime\.dll")
+voice_bin_hits = []
+for p in pathlib.Path("engine/bangla-voice/src").rglob("*.rs"):
+    for i, l in enumerate(p.read_text().splitlines(), 1):
+        code = re.sub(r"//.*", "", l)
+        if voice_bin_re.search(code):
+            voice_bin_hits.append(f"{p}:{i}")
+assert not voice_bin_hits, f"Forbidden external binary/ORT usage in bangla-voice: {voice_bin_hits}"
+
+print("Safety invariants verified: deny(unsafe), bounded Levenshtein, catch_unwind, zero panics/hooks/external-binaries.")
 endef
 export SAFETY_AUDIT_SCRIPT
 
@@ -468,7 +497,7 @@ license-audit: ## Run dependency license hygiene audit across all crates
 	$(Q)$(CARGO) metadata --format-version=1 | $(PYTHON) scripts/audit_licenses.py
 
 .PHONY: ci
-ci: check test dict ffi-header-check cross-check license-audit ## Full local CI pipeline matching .github/workflows/ci.yml
+ci: check test voice-bench dict ffi-header-check cross-check license-audit ## Full local CI pipeline matching .github/workflows/ci.yml
 	$(Q)if [ "$(HOST_OS)" = "Linux" ] && $(probe_fcitx5); then \
 		$(MAKE) build-fcitx5 V=$(V); \
 	elif [ "$(HOST_OS)" = "Darwin" ]; then \
@@ -554,6 +583,16 @@ run-wayland: ## Run bangla-wayland input-method-v2 client in foreground
 	$(Q)$(call log_step,Launching bangla-wayland...)
 	$(Q)$(CARGO) run $(CARGO_PROFILE_FLAG) -p bangla-wayland
 
+.PHONY: run-voice-listen
+run-voice-listen: ## Start live offline Bengali Voice Dictation loop (+ IME IPC)
+	$(Q)$(call log_step,Starting Bangla Voice Live Dictation (press F7/Ctrl+Alt+V to toggle, Ctrl+C to quit)...)
+	$(Q)$(CARGO) run $(CARGO_PROFILE_FLAG) -p bangla-voice --bin bangla_voice_cli -- listen
+
+.PHONY: setup-voice
+setup-voice: ## Download Silero VAD v5 & Bengali Zipformer (~86 MB) via pure-Rust TLS
+	$(Q)$(call log_step,Setting up offline Bengali Voice models (0 external binaries)...)
+	$(Q)$(CARGO) run $(CARGO_PROFILE_FLAG) -p bangla-voice --bin bangla_voice_cli -- setup
+
 .PHONY: watch
 watch: ## Watch files and re-run `make check` automatically (requires cargo-watch)
 	$(Q)if ! command -v cargo-watch >/dev/null 2>&1; then \
@@ -576,6 +615,7 @@ install-user: build dict ## Install binaries, IBus component XML & desktop entry
 	$(Q)$(INSTALL) -d "$(XDG_BIN_HOME)" "$(XDG_DATA_HOME)/ibus/component" "$(XDG_DATA_HOME)/applications" "$(XDG_DATA_HOME)/bangla-ime"
 	$(Q)$(INSTALL) -m 755 "$(TARGET_DIR)/bangla-ibus" "$(XDG_BIN_HOME)/bangla-ibus"
 	$(Q)$(INSTALL) -m 755 "$(TARGET_DIR)/bangla-wayland" "$(XDG_BIN_HOME)/bangla-wayland"
+	$(Q)$(INSTALL) -m 755 "$(TARGET_DIR)/bangla_voice_cli" "$(XDG_BIN_HOME)/bangla-voice-cli"
 	$(Q)if [ -x "$(TARGET_DIR)/bangla-gui" ]; then \
 		$(INSTALL) -m 755 "$(TARGET_DIR)/bangla-gui" "$(XDG_BIN_HOME)/bangla-gui"; \
 	else \
@@ -594,9 +634,11 @@ uninstall-user: ## Remove ~/.local binaries, IBus XML, FST dict & desktop entry
 	$(Q)rm -f \
 		"$(XDG_BIN_HOME)/bangla-ibus" \
 		"$(XDG_BIN_HOME)/bangla-wayland" \
+		"$(XDG_BIN_HOME)/bangla-voice-cli" \
 		"$(XDG_BIN_HOME)/bangla-gui" \
 		"$(XDG_DATA_HOME)/ibus/component/bangla.xml" \
 		"$(XDG_DATA_HOME)/applications/bangla-ime.desktop" \
+		"$(XDG_DATA_HOME)/applications/bangla-voice-dictation.desktop" \
 		"$(XDG_DATA_HOME)/bangla-ime/bn_seed.fst"
 	$(Q)rmdir "$(XDG_DATA_HOME)/bangla-ime" 2>/dev/null || true
 	$(Q)$(call log_ok,User uninstall complete)
@@ -613,6 +655,7 @@ install: build dict ## Install/stage binaries, C FFI lib/header & IBus XML (supp
 		"$(DESTDIR)$(DATADIR)/applications"
 	$(Q)$(INSTALL) -m 755 "$(TARGET_DIR)/bangla-ibus$(EXE_EXT)" "$(DESTDIR)$(LIBDIR)/bangla-ime/bangla-ibus$(EXE_EXT)"
 	$(Q)$(INSTALL) -m 755 "$(TARGET_DIR)/bangla-wayland$(EXE_EXT)" "$(DESTDIR)$(BINDIR)/bangla-wayland$(EXE_EXT)"
+	$(Q)$(INSTALL) -m 755 "$(TARGET_DIR)/bangla_voice_cli$(EXE_EXT)" "$(DESTDIR)$(BINDIR)/bangla-voice-cli$(EXE_EXT)"
 	$(Q)if [ -x "$(TARGET_DIR)/bangla-gui$(EXE_EXT)" ]; then \
 		$(INSTALL) -m 755 "$(TARGET_DIR)/bangla-gui$(EXE_EXT)" "$(DESTDIR)$(BINDIR)/bangla-gui$(EXE_EXT)"; \
 	fi
@@ -635,6 +678,7 @@ uninstall: ## Remove installed artifacts under $(DESTDIR)$(PREFIX)
 	$(Q)rm -f \
 		"$(DESTDIR)$(LIBDIR)/bangla-ime/bangla-ibus$(EXE_EXT)" \
 		"$(DESTDIR)$(BINDIR)/bangla-wayland$(EXE_EXT)" \
+		"$(DESTDIR)$(BINDIR)/bangla-voice-cli$(EXE_EXT)" \
 		"$(DESTDIR)$(BINDIR)/bangla-gui$(EXE_EXT)" \
 		"$(DESTDIR)$(LIBDIR)/libbangla_ffi.a" \
 		"$(DESTDIR)$(LIBDIR)/libbangla_ffi.$(SHLIB_EXT)" \
@@ -655,6 +699,7 @@ dist: build dict ffi-header-check ## Stage release bundle tarball & SHA-256 chec
 	mkdir -p "$$stage/bin" "$$stage/lib" "$$stage/include" "$$stage/share/bangla-ime" "$$stage/share/ibus/component"; \
 	cp "$(TARGET_DIR)/bangla-ibus$(EXE_EXT)" "$$stage/bin/"; \
 	cp "$(TARGET_DIR)/bangla-wayland$(EXE_EXT)" "$$stage/bin/"; \
+	cp "$(TARGET_DIR)/bangla_voice_cli$(EXE_EXT)" "$$stage/bin/"; \
 	if [ -x "$(TARGET_DIR)/bangla-gui$(EXE_EXT)" ]; then cp "$(TARGET_DIR)/bangla-gui$(EXE_EXT)" "$$stage/bin/"; fi; \
 	cp "$(FFI_STATIC_LIB)" "$$stage/lib/"; \
 	if [ -f "$(FFI_SHARED_LIB)" ]; then cp "$(FFI_SHARED_LIB)" "$$stage/lib/"; fi; \

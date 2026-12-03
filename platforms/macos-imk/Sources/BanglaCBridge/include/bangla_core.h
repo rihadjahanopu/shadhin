@@ -9,6 +9,23 @@ extern "C" {
 #endif
 
 typedef struct BanglaEngine BanglaEngine;
+typedef struct BanglaVoiceClient BanglaVoiceClient;
+
+enum BanglaVoiceOp {
+    BANGLA_VOICE_PREEDIT = 0,
+    BANGLA_VOICE_COMMIT = 1,
+    BANGLA_VOICE_CLEAR_PREEDIT = 2,
+    BANGLA_VOICE_UNDO_LAST = 3
+};
+
+typedef struct BanglaVoiceEvent {
+    int32_t status;
+    uint8_t op;
+    uint64_t utterance_id;
+    uint16_t confidence_bps;
+    const uint8_t *text_utf8;
+    size_t text_len;
+} BanglaVoiceEvent;
 
 enum BanglaStatus {
     BANGLA_OK = 0,
@@ -97,6 +114,15 @@ const uint8_t *bangla_engine_get_candidate(
     size_t index,
     size_t *out_len
 );
+
+BanglaVoiceClient *bangla_voice_client_new(void);
+void bangla_voice_client_free(BanglaVoiceClient *client);
+int32_t bangla_voice_client_sync_baseline(BanglaVoiceClient *client);
+int32_t bangla_voice_client_poll(
+    BanglaVoiceClient *client,
+    BanglaVoiceEvent *out_event
+);
+int32_t bangla_voice_client_request_toggle(BanglaVoiceClient *client);
 
 #ifdef __cplusplus
 }

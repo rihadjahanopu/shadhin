@@ -6,6 +6,7 @@ use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayAction {
     ToggleBanglaMode,
+    ToggleVoiceDictation,
     SelectLayout(LayoutKind),
     OpenLayoutViewer,
     OpenAvroMouse,
@@ -13,6 +14,7 @@ pub enum TrayAction {
     OpenAutoCorrectTab,
     OpenUserDictTab,
     OpenOutputConverterTab,
+    OpenVoiceTab,
     ToggleTopBar,
     OpenSettings,
     OpenAboutTab,
@@ -23,12 +25,14 @@ pub enum TrayAction {
 pub struct TrayController {
     _tray: Option<TrayIcon>,
     toggle_mode_item: CheckMenuItem,
+    voice_item: CheckMenuItem,
     phonetic_item: CheckMenuItem,
     probhat_item: CheckMenuItem,
     jatiya_item: CheckMenuItem,
     autocorrect_item: CheckMenuItem,
     topbar_toggle_item: MenuItem,
     id_toggle_mode: MenuId,
+    id_toggle_voice: MenuId,
     id_phonetic: MenuId,
     id_probhat: MenuId,
     id_jatiya: MenuId,
@@ -38,6 +42,7 @@ pub struct TrayController {
     id_edit_autocorrect: MenuId,
     id_personal_dict: MenuId,
     id_converter: MenuId,
+    id_open_voice: MenuId,
     id_toggle_topbar: MenuId,
     id_settings: MenuId,
     id_about: MenuId,
@@ -59,6 +64,12 @@ impl TrayController {
             format_mode_label(bangla_mode),
             true,
             bangla_mode,
+            None,
+        );
+        let voice_item = CheckMenuItem::new(
+            "Bengali Voice Typing (Dictate)",
+            true,
+            false,
             None,
         );
         let phonetic_item = CheckMenuItem::new(
@@ -105,6 +116,7 @@ impl TrayController {
         .ok();
 
         let converter_item = MenuItem::new("Unicode <-> Bijoy/ANSI Converter...", true, None);
+        let voice_tab_item = MenuItem::new("Voice Typing & Anti-Hallucination...", true, None);
         let topbar_toggle_item = MenuItem::new(
             format_topbar_label(top_bar_visible),
             true,
@@ -115,6 +127,7 @@ impl TrayController {
         let exit_item = MenuItem::new("Exit", true, None);
 
         let _ = menu.append(&toggle_mode_item);
+        let _ = menu.append(&voice_item);
         if let Some(sub) = &layout_sub {
             let _ = menu.append(sub);
         }
@@ -125,6 +138,7 @@ impl TrayController {
             let _ = menu.append(sub);
         }
         let _ = menu.append(&converter_item);
+        let _ = menu.append(&voice_tab_item);
         let _ = menu.append(&PredefinedMenuItem::separator());
         let _ = menu.append(&topbar_toggle_item);
         let _ = menu.append(&settings_item);
@@ -133,6 +147,7 @@ impl TrayController {
         let _ = menu.append(&exit_item);
 
         let id_toggle_mode = toggle_mode_item.id().clone();
+        let id_toggle_voice = voice_item.id().clone();
         let id_phonetic = phonetic_item.id().clone();
         let id_probhat = probhat_item.id().clone();
         let id_jatiya = jatiya_item.id().clone();
@@ -142,6 +157,7 @@ impl TrayController {
         let id_edit_autocorrect = edit_autocorrect_item.id().clone();
         let id_personal_dict = personal_dict_item.id().clone();
         let id_converter = converter_item.id().clone();
+        let id_open_voice = voice_tab_item.id().clone();
         let id_toggle_topbar = topbar_toggle_item.id().clone();
         let id_settings = settings_item.id().clone();
         let id_about = about_item.id().clone();
@@ -158,12 +174,14 @@ impl TrayController {
         Self {
             _tray: tray,
             toggle_mode_item,
+            voice_item,
             phonetic_item,
             probhat_item,
             jatiya_item,
             autocorrect_item,
             topbar_toggle_item,
             id_toggle_mode,
+            id_toggle_voice,
             id_phonetic,
             id_probhat,
             id_jatiya,
@@ -173,11 +191,21 @@ impl TrayController {
             id_edit_autocorrect,
             id_personal_dict,
             id_converter,
+            id_open_voice,
             id_toggle_topbar,
             id_settings,
             id_about,
             id_exit,
         }
+    }
+
+    pub fn sync_voice_listening(&self, listening: bool) {
+        self.voice_item.set_checked(listening);
+        self.voice_item.set_text(if listening {
+            "Stop Bengali Voice Typing"
+        } else {
+            "Bengali Voice Typing (Dictate)"
+        });
     }
 
     pub fn sync_state(
@@ -225,6 +253,8 @@ impl TrayController {
             let id = &ev.id;
             if id == &self.id_toggle_mode {
                 out.push(TrayAction::ToggleBanglaMode);
+            } else if id == &self.id_toggle_voice {
+                out.push(TrayAction::ToggleVoiceDictation);
             } else if id == &self.id_phonetic {
                 out.push(TrayAction::SelectLayout(LayoutKind::Phonetic));
             } else if id == &self.id_probhat {
@@ -243,6 +273,8 @@ impl TrayController {
                 out.push(TrayAction::OpenUserDictTab);
             } else if id == &self.id_converter {
                 out.push(TrayAction::OpenOutputConverterTab);
+            } else if id == &self.id_open_voice {
+                out.push(TrayAction::OpenVoiceTab);
             } else if id == &self.id_toggle_topbar {
                 out.push(TrayAction::ToggleTopBar);
             } else if id == &self.id_settings {

@@ -5,12 +5,12 @@
 //! inside ONE `#[implement(...)]` struct so `QueryInterface` always returns the
 //! same `IUnknown` identity (preventing `E_INVALIDARG` from `AdviseKeyEventSink`).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::SystemTime;
 
-use bangla_core::{Engine, LayoutKind};
+use bangla_core::{Engine, EngineAction, LayoutKind, VoiceIpcOp, VoiceIpcSubscriber};
 use windows::core::{implement, Interface, IUnknownImpl, Ref, Result, BOOL, BSTR, GUID};
 use windows::Win32::Foundation::{
     CLASS_E_NOAGGREGATION, E_FAIL, E_INVALIDARG, E_NOINTERFACE, E_POINTER, HINSTANCE,
@@ -30,6 +30,8 @@ use windows::Win32::UI::TextServices::{
     ITfThreadMgrEventSink, ITfThreadMgrEventSink_Impl, TF_ATTR_INPUT, TF_CT_NONE,
     TF_DISPLAYATTRIBUTE, TF_ES_READWRITE, TF_ES_SYNC, TF_LS_DOT,
 };
+use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 
 use crate::candidate_ui::CandidateWindow;
 use crate::edit_session::{
@@ -59,6 +61,31 @@ struct TextServiceState {
     thread_mgr_cookie: u32,
     tracker: Rc<RefCell<CompositionTracker>>,
     popup: Option<CandidateWindow>,
+    voice_sub: VoiceIpcSubscriber,
+    voice_timer_id: usize,
+    voice_alive: Rc<Cell<bool>>,
+}
+
+type VoicePollerSlot = Option<(usize, Rc<Cell<bool>>, usize)>;
+
+thread_local! {
+    static ACTIVE_VOICE_POLLER: RefCell<VoicePollerSlot> = const { RefCell::new(None) };
+}
+
+unsafe extern "system" fn voice_poll_timer_proc(_hwnd: HWND, _msg: u32, timer_id: usize, _time: u32) {
+    let target = ACTIVE_VOICE_POLLER.with(|slot| {
+        let borrow = slot.borrow();
+        if let Some((registered_id, alive, ptr_addr)) = &*borrow {
+            if *registered_id == timer_id && alive.get() {
+                return Some(*ptr_addr);
+            }
+        }
+        None
+    });
+    if let Some(addr) = target {
+        let svc = unsafe { &*(addr as *const BanglaTextService_Impl) };
+        svc.flush_voice_events_to_focused();
+    }
 }
 
 impl TextServiceState {
@@ -75,6 +102,9 @@ impl TextServiceState {
             thread_mgr_cookie: 0,
             tracker: Rc::new(RefCell::new(CompositionTracker::default())),
             popup: None,
+            voice_sub: VoiceIpcSubscriber::new(),
+            voice_timer_id: 0,
+            voice_alive: Rc::new(Cell::new(true)),
         }
     }
 
@@ -118,11 +148,83 @@ impl BanglaTextService {
 
 impl Drop for BanglaTextService {
     fn drop(&mut self) {
+        if let Ok(mut st) = self.inner.try_borrow_mut() {
+            st.voice_alive.set(false);
+            if st.voice_timer_id != 0 {
+                unsafe {
+                    let _ = KillTimer(None, st.voice_timer_id);
+                }
+                let tid = st.voice_timer_id;
+                ACTIVE_VOICE_POLLER.with(|slot| {
+                    let mut borrow = slot.borrow_mut();
+                    if borrow.as_ref().is_some_and(|(id, _, _)| *id == tid) {
+                        *borrow = None;
+                    }
+                });
+                st.voice_timer_id = 0;
+            }
+        }
         ACTIVE_COM_OBJECTS.fetch_sub(1, Ordering::Relaxed);
     }
 }
 
 impl BanglaTextService_Impl {
+    fn flush_voice_events_to_focused(&self) {
+        let (tm_opt, client_id, tracker, events) = {
+            let Ok(mut st) = self.inner.try_borrow_mut() else {
+                return;
+            };
+            let evs = st.voice_sub.poll_events();
+            if evs.is_empty() {
+                return;
+            }
+            (st.thread_mgr.clone(), st.client_id, Rc::clone(&st.tracker), evs)
+        };
+
+        let Some(tm) = tm_opt else {
+            return;
+        };
+        let Some(doc) = acquire_focus_document_mgr(&tm) else {
+            return;
+        };
+        let Ok(context) = (unsafe { doc.GetTop() }) else {
+            return;
+        };
+
+        let comp_sink = self.to_interface::<ITfCompositionSink>();
+        for frame in events {
+            let action = match frame.op {
+                VoiceIpcOp::Preedit => EngineAction {
+                    consume: true,
+                    preedit: frame.text,
+                    commit: String::new(),
+                    cursor_chars: 0,
+                    candidates: Vec::new(),
+                    selected_candidate: 0,
+                },
+                VoiceIpcOp::ClearPreedit | VoiceIpcOp::UndoLast => EngineAction {
+                    consume: true,
+                    preedit: String::new(),
+                    commit: String::new(),
+                    cursor_chars: 0,
+                    candidates: Vec::new(),
+                    selected_candidate: 0,
+                },
+                VoiceIpcOp::Commit => EngineAction {
+                    consume: true,
+                    preedit: String::new(),
+                    commit: frame.text,
+                    cursor_chars: 0,
+                    candidates: Vec::new(),
+                    selected_candidate: 0,
+                },
+            };
+            let session: ITfEditSession =
+                ApplyActionEditSession::new(context.clone(), comp_sink.clone(), action, Rc::clone(&tracker))
+                    .into();
+            let _ = unsafe { context.RequestEditSession(client_id, &session, TF_ES_SYNC | TF_ES_READWRITE) };
+        }
+    }
     fn activate_internal(&self, thread_mgr: Option<&ITfThreadMgr>, tid: u32) -> Result<()> {
         let Some(tm) = thread_mgr else {
             return Err(E_INVALIDARG.into());
@@ -169,6 +271,19 @@ impl BanglaTextService_Impl {
 
         // Warm focus lookup for Win11 UWP/CoreWindow startup timing.
         let _ = acquire_focus_document_mgr(tm);
+        st.voice_sub.sync_baseline();
+        st.voice_alive.set(true);
+        if st.voice_timer_id == 0 {
+            let tid = unsafe { SetTimer(None, 0, 50, Some(voice_poll_timer_proc)) };
+            if tid != 0 {
+                st.voice_timer_id = tid;
+                let addr = self as *const Self as usize;
+                let alive = Rc::clone(&st.voice_alive);
+                ACTIVE_VOICE_POLLER.with(|slot| {
+                    *slot.borrow_mut() = Some((tid, alive, addr));
+                });
+            }
+        }
         Ok(())
     }
 
@@ -197,6 +312,20 @@ impl ITfTextInputProcessor_Impl for BanglaTextService_Impl {
             .map_err(|_| windows::core::Error::from(E_FAIL))?;
 
         st.engine.reset();
+        st.voice_alive.set(false);
+        if st.voice_timer_id != 0 {
+            unsafe {
+                let _ = KillTimer(None, st.voice_timer_id);
+            }
+            let tid = st.voice_timer_id;
+            ACTIVE_VOICE_POLLER.with(|slot| {
+                let mut borrow = slot.borrow_mut();
+                if borrow.as_ref().is_some_and(|(id, _, _)| *id == tid) {
+                    *borrow = None;
+                }
+            });
+            st.voice_timer_id = 0;
+        }
         if let Ok(mut t) = st.tracker.try_borrow_mut() {
             t.active = None;
         }
@@ -231,6 +360,7 @@ impl ITfKeyEventSink_Impl for BanglaTextService_Impl {
         if fforeground.as_bool() {
             if let Ok(mut st) = self.inner.try_borrow_mut() {
                 st.reload_config_readonly();
+                st.voice_sub.sync_baseline();
             }
         } else {
             self.clear_composition_on_focus_change();
@@ -249,7 +379,18 @@ impl ITfKeyEventSink_Impl for BanglaTextService_Impl {
         };
         let vk = wparam.0 as u32;
         let (shift, ctrl, alt, win, caps) = TextServiceState::key_modifiers_snapshot();
+        let voice_hk = st.engine.config().voice_hotkey;
+        if let Some(fn_idx) = voice_hk.fn_key_number() {
+            if vk == 0x70 + u32::from(fn_idx - 1) && !ctrl && !alt && !win {
+                return Ok(BOOL(1));
+            }
+        }
         if is_non_intercepted_modifier_combo(shift, ctrl, alt, win, st.engine.is_composing(), vk) {
+            if let Some(ev_hk) = vk_to_key_event(vk, shift, ctrl, alt, win, caps, true) {
+                if voice_hk.matches_combo(ev_hk.ascii, ctrl, alt, shift, win) {
+                    return Ok(BOOL(1));
+                }
+            }
             return Ok(BOOL(0));
         }
         let Some(ev) = vk_to_key_event(vk, shift, ctrl, alt, win, caps, true) else {
@@ -301,9 +442,28 @@ impl ITfKeyEventSink_Impl for BanglaTextService_Impl {
         };
         let vk = wparam.0 as u32;
         let (shift, ctrl, alt, win, caps) = TextServiceState::key_modifiers_snapshot();
+        {
+            if let Ok(mut st) = self.inner.try_borrow_mut() {
+                let voice_hk = st.engine.config().voice_hotkey;
+                if let Some(fn_idx) = voice_hk.fn_key_number() {
+                    if vk == 0x70 + u32::from(fn_idx - 1) && !ctrl && !alt && !win {
+                        st.voice_sub.request_toggle_listening();
+                        return Ok(BOOL(1));
+                    }
+                }
+            }
+        }
         let Some(ev) = vk_to_key_event(vk, shift, ctrl, alt, win, caps, true) else {
             return Ok(BOOL(0));
         };
+        {
+            if let Ok(mut st) = self.inner.try_borrow_mut() {
+                if st.engine.config().voice_hotkey.matches_combo(ev.ascii, ctrl, alt, shift, win) {
+                    st.voice_sub.request_toggle_listening();
+                    return Ok(BOOL(1));
+                }
+            }
+        }
 
         let (action, client_id, tracker) = {
             let Ok(mut st) = self.inner.try_borrow_mut() else {
@@ -373,6 +533,9 @@ impl ITfThreadMgrEventSink_Impl for BanglaTextService_Impl {
         _pdimprevfocus: Ref<ITfDocumentMgr>,
     ) -> Result<()> {
         self.clear_composition_on_focus_change();
+        if let Ok(mut st) = self.inner.try_borrow_mut() {
+            st.voice_sub.sync_baseline();
+        }
         Ok(())
     }
 

@@ -31,6 +31,19 @@ impl gpui::Render for TopBarWindow {
         let palette = st.palette();
         let bangla = st.bangla_mode;
         let active_layout = st.draft.layout;
+        let voice_listening = st.voice_listening;
+        let voice_rms = st.voice_rms;
+        let voice_pill = if !st.voice_partial.is_empty() {
+            let trimmed: String = st.voice_partial.chars().take(16).collect();
+            Some((trimmed, false))
+        } else if let Some(ref hint) = st.voice_abstain_hint {
+            let trimmed: String = hint.chars().take(18).collect();
+            Some((trimmed, true))
+        } else if voice_listening {
+            Some(("শুনছে...".to_owned(), false))
+        } else {
+            None
+        };
         let ui_font: SharedString = st.draft.ui_font.clone().into();
         let confirm_exit = st.draft.confirm_on_exit;
         let close_action = st.draft.close_action;
@@ -49,11 +62,18 @@ impl gpui::Render for TopBarWindow {
         };
 
         let st_mode = self.state.clone();
+        let st_voice = self.state.clone();
         let st_cycle = self.state.clone();
         let st_viewer = self.state.clone();
         let st_mouse = self.state.clone();
         let st_settings = self.state.clone();
         let st_close = self.state.clone();
+
+        let shader_glow = if voice_listening {
+            (0.90 + voice_rms * 0.8).min(1.0)
+        } else {
+            0.85
+        };
 
         painted()
             .size_full()
@@ -63,8 +83,14 @@ impl gpui::Render for TopBarWindow {
             .bg_paint(make_gpu_paint(
                 shader.as_ref(),
                 &palette,
-                if bangla { [0.22, 0.5] } else { [0.78, 0.5] },
-                0.85,
+                if voice_listening {
+                    [0.50, 0.50]
+                } else if bangla {
+                    [0.22, 0.5]
+                } else {
+                    [0.78, 0.5]
+                },
+                shader_glow,
                 22.0,
                 Some(alpha),
             ))
@@ -119,7 +145,31 @@ impl gpui::Render for TopBarWindow {
                                 move |_, _, cx| {
                                     st_cycle.update(cx, |s, cx| s.set_layout_immediate(next_layout, cx))
                                 },
-                            )),
+                            ))
+                            .child(action_button(
+                                "tb-voice-toggle",
+                                if voice_listening { "Listening" } else { "Mic" },
+                                voice_listening,
+                                &palette,
+                                move |_, _, cx| {
+                                    st_voice.update(cx, |s, cx| s.toggle_voice_listening(cx))
+                                },
+                            ))
+                            .when_some(voice_pill, |el, (pill_text, is_warn)| {
+                                el.child(
+                                    div()
+                                        .px_2()
+                                        .py_1()
+                                        .rounded_full()
+                                        .bg(palette.bg_elevated)
+                                        .border_1()
+                                        .border_color(if is_warn { palette.warning } else { palette.success })
+                                        .font_family(ui_font.clone())
+                                        .text_xs()
+                                        .text_color(if is_warn { palette.warning } else { palette.text_primary })
+                                        .child(pill_text),
+                                )
+                            }),
                     )
                     .child(
                         div()

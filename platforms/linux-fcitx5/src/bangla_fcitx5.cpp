@@ -152,8 +152,16 @@ BanglaSession::~BanglaSession() {
 
 BanglaEnginePlugin::BanglaEnginePlugin(fcitx::Instance* instance)
     : instance_(instance),
-      factory_([](fcitx::InputContext&) { return new BanglaSession(BANGLA_LAYOUT_PHONETIC); }) {
+      factory_([](fcitx::InputContext&) { return new BanglaSession(BANGLA_LAYOUT_PHONETIC); }),
+      voice_client_(bangla_voice_client_new()) {
     instance_->inputContextManager().registerProperty("banglaSession", &factory_);
+}
+
+BanglaEnginePlugin::~BanglaEnginePlugin() {
+    if (voice_client_) {
+        bangla_voice_client_free(voice_client_);
+        voice_client_ = nullptr;
+    }
 }
 
 void BanglaEnginePlugin::activate(const fcitx::InputMethodEntry& entry, fcitx::InputContextEvent& event) {
@@ -163,6 +171,9 @@ void BanglaEnginePlugin::activate(const fcitx::InputMethodEntry& entry, fcitx::I
         bangla_engine_reload_default_config(session->handle());
         bangla_engine_set_layout(session->handle(), layoutFromEntry(entry));
     }
+    if (voice_client_) {
+        bangla_voice_client_sync_baseline(voice_client_);
+    }
 }
 
 void BanglaEnginePlugin::keyEvent(const fcitx::InputMethodEntry& entry, fcitx::KeyEvent& event) {
@@ -170,6 +181,19 @@ void BanglaEnginePlugin::keyEvent(const fcitx::InputMethodEntry& entry, fcitx::K
         return;
     }
     auto* ic = event.inputContext();
+    pollVoiceEvents(ic);
+    if (voice_client_) {
+        const auto sym = event.key().sym();
+        const auto states = event.key().states();
+        const bool isCtrlAltV = states.test(fcitx::KeyState::Ctrl) &&
+                                states.test(fcitx::KeyState::Alt) &&
+                                (sym == 'v' || sym == 'V');
+        if (sym == FcitxKey_F7 || isCtrlAltV) {
+            bangla_voice_client_request_toggle(voice_client_);
+            event.filterAndAccept();
+            return;
+        }
+    }
     auto* session = ic ? ic->propertyFor(&factory_) : nullptr;
     if (!session || !session->handle()) {
         return;
@@ -259,6 +283,49 @@ void BanglaEnginePlugin::applyOutput(fcitx::InputContext* ic, BanglaSession* ses
 
     ic->updatePreedit();
     ic->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
+}
+
+void BanglaEnginePlugin::pollVoiceEvents(fcitx::InputContext* ic) {
+    if (!voice_client_ || !ic) {
+        return;
+    }
+    BanglaVoiceEvent vev{};
+    while (bangla_voice_client_poll(voice_client_, &vev) == 1) {
+        std::string txt;
+        if (vev.text_utf8 && vev.text_len > 0) {
+            txt.assign(reinterpret_cast<const char*>(vev.text_utf8), vev.text_len);
+        }
+        if (vev.op == BANGLA_VOICE_PREEDIT) {
+            fcitx::Text preedit;
+            if (!txt.empty()) {
+                preedit.append(txt, fcitx::TextFormatFlag::Underline);
+                preedit.setCursor(static_cast<int>(txt.size()));
+            }
+            if (ic->capabilityFlags().test(fcitx::CapabilityFlag::Preedit)) {
+                ic->inputPanel().setClientPreedit(preedit);
+            } else {
+                ic->inputPanel().setPreedit(preedit);
+            }
+            ic->updatePreedit();
+        } else if (vev.op == BANGLA_VOICE_CLEAR_PREEDIT) {
+            fcitx::Text emptyPreedit;
+            ic->inputPanel().setClientPreedit(emptyPreedit);
+            ic->updatePreedit();
+        } else if (vev.op == BANGLA_VOICE_COMMIT) {
+            fcitx::Text emptyPreedit;
+            ic->inputPanel().setClientPreedit(emptyPreedit);
+            ic->updatePreedit();
+            if (!txt.empty()) {
+                ic->commitString(txt);
+                last_voice_chars_ = static_cast<uint32_t>(txt.size());
+            }
+        } else if (vev.op == BANGLA_VOICE_UNDO_LAST) {
+            if (last_voice_chars_ > 0) {
+                ic->deleteSurroundingText(-static_cast<int>(last_voice_chars_), last_voice_chars_);
+                last_voice_chars_ = 0;
+            }
+        }
+    }
 }
 
 fcitx::AddonInstance* BanglaEngineFactory::create(fcitx::AddonManager* manager) {
