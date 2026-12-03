@@ -1,17 +1,27 @@
-# Bangla — Offline-First Cross-Platform Bengali IME in Rust
+# Bangla — Offline-First Cross-Platform Bengali IME & Voice Engine
 
-`bangla` is an offline-first, memory-safe, zero-bloat Bengali Input Method Engine (IME) written in pure Rust (`core/`) with thin native OS adapters (`platforms/`) and zero global keyboard hooks.
+`bangla` is an offline-first, memory-safe, zero-bloat Bengali Input Method Engine (IME) and Voice-to-Text engine written in Rust (`core/`, `engine/`) with thin native OS adapters (`platforms/`) and zero OS-wide keyboard hooks.
 
 ## Architecture
 
-```
+```text
 core/
   bangla-core          Pure-Rust phonetic parser (Avro-compatible), Probhat & Jatiya
                        tables, Hasanta conjunct composer, NFC normalizer, bounded FST
-                       dictionary + fuzzy ranker (`#![deny(unsafe_code)]`)
+                       dictionary + voice confusion rescorer (`#![deny(unsafe_code)]`)
   bangla-dict-builder  TSV -> offline `.fst` binary dictionary compiler
   bangla-ffi           Flat `#[repr(C)]` C ABI (`staticlib` + `cdylib`) with mandatory
                        `catch_unwind` panic guards and zero per-keystroke allocations
+
+engine/
+  bangla-voice         Pure-Rust offline Bengali Speech-to-Text engine with zero
+                       external runtime binaries (`#![deny(unsafe_code)]`):
+                       - `pure_nn`: Self-built ONNX protobuf + tensor VM + `matrixmultiply`
+                       - `pulse_wire`: Pure-Rust PipeWire/Pulse UNIX-socket mic capture (Linux)
+                       - `cpal`: Native `WASAPI` (Windows) & `CoreAudio` (macOS) capture
+                       - `pure_fetch`: In-process `ureq` + `rustls` + `bzip2-rs` + `tar`
+                       - RNNoise denoising (`nnnoiseless`), Silero VAD v5, Zipformer2 BN,
+                         Strict99 anti-hallucination guard & FST lexicon repair
 
 platforms/
   linux-ibus           Pure-Rust `zbus` IBus D-Bus engine (GNOME Wayland, X11, XWayland)
@@ -19,39 +29,65 @@ platforms/
   linux-fcitx5         Isolated LGPL-2.1-or-later C++20 addon linking `libbangla_ffi.a`
   windows-tsf          Rust `windows-rs` TSF COM DLL (Win32 & UWP AppContainer S-1-16-4096)
   macos-imk            Universal Binary `@MainActor` InputMethodKit `.app` bundle
-  bangla-gui-support   Non-windowing `wgpu`/WGSL shaders, Avro themes, `tray-icon` (`ksni`),
+  bangla-gui-support   Non-windowing `wgpu`/WGSL shaders, Avro themes, `tray-icon`,
                        autostart manifests & Bijoy/Unicode ANSI converter
-  bangla-gui           Cross-platform `xgpui` + `wgpu` Avro-parity Settings UI, Floating
-                       Top Bar & Interactive Layout Viewer / Avro Mouse
+  bangla-gui           Cross-platform `xgpui` + `wgpu` Settings UI, Floating Top Bar &
+                       Interactive Layout Viewer
 ```
 
-## Build & Verification Commands
+## Quick Start
+
+```bash
+# Run full workspace CI (Clippy, safety audit, FFI smoke test, tests, license audit)
+make ci
+
+# Check local toolchain and OS dev packages
+make doctor
+```
+
+### Offline Voice Dictation Setup (~86 MB permissive weights, zero external binaries)
+
+```bash
+# Downloads Silero VAD v5.1.2 (MIT, ~2 MB) & Bengali Zipformer (Apache-2.0, ~84 MB)
+cargo run --release -p bangla-voice --bin bangla_voice_cli -- setup
+
+# Inspect runtime & microphones, then start live dictation (+ IME IPC)
+cargo run --release -p bangla-voice --bin bangla_voice_cli -- doctor
+cargo run --release -p bangla-voice --bin bangla_voice_cli -- listen
+```
+
+On Linux, you can also run `./scripts/setup-voice-linux.sh` for user-local installation into `~/.local/bin` and `~/.local/share` (no root required).
+
+### Manual Build & Verification Commands
 
 ```bash
 # Core engine, FST dictionary builder, and C-ABI FFI tests
 cargo test -p bangla-core -p bangla-dict-builder -p bangla-ffi --all-targets
+
+# Offline Voice unit tests & 99% anti-hallucination evaluation
+cargo test -p bangla-voice --all-targets
+cargo run --release -p bangla-voice --bin bangla_voice_cli -- eval
 
 # Build offline dictionary & C ABI smoke binary
 cargo run -p bangla-dict-builder -- --input data/bn_words.tsv --output target/bn_seed.fst
 cargo build -p bangla-ffi
 cc -Wall -Wextra -Werror -Icore/bangla-ffi/include tests/ffi_smoke.c target/debug/libbangla_ffi.a -lpthread -ldl -lm -o /tmp/ffi_smoke && /tmp/ffi_smoke
 
-# Linux Wayland / IBus adapters
+# Linux Wayland / IBus adapters & GUI
 cargo test -p bangla-ibus -p bangla-wayland --all-targets
-
-# Cross-check Windows TSF, macOS targets & GUI companion
-cargo test -p bangla-windows-tsf --lib
 cargo test -p bangla-gui-support --all-targets
 cargo check -p bangla-gui
-# Note: linking `bangla-gui` binary on Linux requires `libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev`
-cargo check -p bangla-windows-tsf --target x86_64-pc-windows-gnu
-cargo check -p bangla-ffi --target aarch64-apple-darwin
-cargo check -p bangla-ffi --target x86_64-apple-darwin
+# Linking `bangla-gui` binary on Linux requires: libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
 
-# Workspace license audit
-cargo metadata --format-version=1 | python3 scripts/audit_licenses.py
+# Dependency license audit & core safety invariants
+make safety-audit
+make license-audit
 ```
 
-## License Boundaries
+## Contributing & License Boundaries
 
-All core crates (`bangla-core`, `bangla-dict-builder`, `bangla-ffi`), Linux pure-Rust adapters (`bangla-ibus`, `bangla-wayland`), `windows-tsf`, and `macos-imk` are licensed under `MIT OR Apache-2.0`. The optional C++ Fcitx5 adapter in `platforms/linux-fcitx5` is isolated under `LGPL-2.1-or-later`. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Contributions are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) before sending pull requests.
+
+All core crates (`bangla-core`, `bangla-dict-builder`, `bangla-ffi`), the offline voice engine (`bangla-voice`), Linux pure-Rust adapters (`bangla-ibus`, `bangla-wayland`), `windows-tsf`, `macos-imk`, `bangla-gui-support`, and `bangla-gui` are dual-licensed under **`MIT OR Apache-2.0`** ([LICENSE-MIT](LICENSE-MIT) / [LICENSE-APACHE](LICENSE-APACHE)).
+
+The optional C++ Fcitx5 adapter in `platforms/linux-fcitx5` is strictly isolated under **`LGPL-2.1-or-later`**. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for all audited third-party dependencies, corpora, and user-downloaded speech model notices.

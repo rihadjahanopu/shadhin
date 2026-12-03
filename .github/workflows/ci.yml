@@ -26,6 +26,11 @@ jobs:
       - name: Run Rust workspace unit, property & adapter tests
         run: cargo test --workspace --all-targets
 
+      - name: Verify safety invariants & 99% Voice anti-hallucination benchmark
+        run: |
+          make safety-audit
+          cargo run -p bangla-voice --bin bangla_voice_cli -- eval
+
       - name: Build FST dictionary & verify bangla-ffi C ABI smoke test
         run: |
           cargo run -p bangla-dict-builder -- --input data/bn_words.tsv --output target/bn_seed.fst
@@ -61,7 +66,7 @@ jobs:
           targets: x86_64-pc-windows-msvc
 
       - name: Run Windows unit & GUI tests
-        run: cargo test -p bangla-core -p bangla-ffi -p bangla-windows-tsf -p bangla-gui-support -p bangla-gui --lib
+        run: cargo test -p bangla-core -p bangla-ffi -p bangla-voice -p bangla-windows-tsf -p bangla-gui-support -p bangla-gui --lib
 
       - name: Build Windows TSF COM DLL (MSVC release + PE icon resource ID 1)
         run: cargo build --release -p bangla-windows-tsf --target x86_64-pc-windows-msvc
@@ -87,9 +92,9 @@ jobs:
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
 
-      - name: Build & test macOS GUI binary (`bangla-gui`)
+      - name: Build & test macOS Voice, IMK & GUI (`bangla-gui`)
         run: |
-          cargo test -p bangla-gui-support -p bangla-gui --lib
+          cargo test -p bangla-core -p bangla-ffi -p bangla-voice -p bangla-gui-support -p bangla-gui --lib
           cargo check -p bangla-gui
 
       - name: Build Universal Binary BanglaIME.app and verify entitlements
