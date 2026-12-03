@@ -273,6 +273,36 @@ pub unsafe extern "C" fn bangla_engine_select_candidate(
     .unwrap_or_else(|_| error_output(BANGLA_ERR_PANIC))
 }
 
+/// Registers a runtime user-defined Bengali word in the session overlay dictionary.
+///
+/// # Safety
+/// `engine` must be a valid non-null pointer to `BanglaEngine`, and `word_utf8`
+/// must be a valid NUL-terminated UTF-8 C string.
+#[no_mangle]
+pub unsafe extern "C" fn bangla_engine_add_user_word(
+    engine: *mut BanglaEngine,
+    word_utf8: *const c_char,
+    freq: u64,
+) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if engine.is_null() || word_utf8.is_null() {
+            return BANGLA_ERR_NULL;
+        }
+        // SAFETY: Caller guarantees non-null valid C string.
+        let Ok(word) = unsafe { CStr::from_ptr(word_utf8) }.to_str() else {
+            return BANGLA_ERR_INVALID_ARG;
+        };
+        // SAFETY: Caller guarantees unique mutable access to non-null `engine`.
+        let handle = unsafe { &mut *engine };
+        if handle.inner.add_user_word(word, freq) {
+            BANGLA_OK
+        } else {
+            BANGLA_ERR_INVALID_ARG
+        }
+    }))
+    .unwrap_or(BANGLA_ERR_PANIC)
+}
+
 /// Returns a pointer and byte length to candidate `index` UTF-8 bytes from the last output.
 ///
 /// # Safety
@@ -347,5 +377,40 @@ mod tests {
         };
         assert_eq!(out.status, BANGLA_ERR_NULL);
         assert_eq!(unsafe { bangla_engine_set_layout(ptr::null_mut(), 0) }, BANGLA_ERR_NULL);
+        assert_eq!(
+            unsafe { bangla_engine_add_user_word(ptr::null_mut(), ptr::null(), 1) },
+            BANGLA_ERR_NULL
+        );
+    }
+
+    #[test]
+    fn user_word_ffi_promotes_custom_vocabulary() {
+        let engine = bangla_engine_new();
+        assert!(!engine.is_null());
+        let word = std::ffi::CString::new("রাস্ট").expect("cstr");
+        assert_eq!(
+            unsafe { bangla_engine_add_user_word(engine, word.as_ptr(), 9_000_000) },
+            BANGLA_OK
+        );
+
+        for &b in b"rasT" {
+            let out = unsafe {
+                bangla_engine_process_key(
+                    engine,
+                    BanglaKeyEvent {
+                        keyval: 0,
+                        ascii: b,
+                        modifiers: 0,
+                        is_press: 1,
+                    },
+                )
+            };
+            assert_eq!(out.status, BANGLA_OK);
+        }
+
+        let commit = unsafe { bangla_engine_commit_preedit(engine) };
+        let text = unsafe { std::slice::from_raw_parts(commit.commit_utf8, commit.commit_len) };
+        assert_eq!(std::str::from_utf8(text).expect("utf8"), "রাস্ট");
+        unsafe { bangla_engine_free(engine) };
     }
 }

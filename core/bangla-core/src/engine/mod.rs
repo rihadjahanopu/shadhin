@@ -1,10 +1,10 @@
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 use std::sync::Arc;
 
 use bitflags::bitflags;
 
-use crate::dict::Dict;
+use crate::dict::{fold_bengali_key, Dict};
 use crate::error::BanglaError;
 use crate::layout::{map_fixed_ascii, LayoutKind};
 use crate::phonetic::PhoneticTransliterator;
@@ -17,6 +17,12 @@ pub const MAX_CANDIDATES: usize = 9;
 
 /// Bounded per-session count of explicitly preferred candidate overrides.
 pub const MAX_RECENT_PICKS: usize = 64;
+
+/// Bounded per-session count of user-added custom vocabulary words.
+pub const MAX_USER_WORDS: usize = 512;
+
+/// Bounded per-session count of tracked word-to-word context bigrams.
+pub const MAX_SESSION_BIGRAMS: usize = 256;
 
 bitflags! {
     /// Keyboard modifier flags normalized across X11, Wayland, Windows, and macOS.
@@ -115,6 +121,9 @@ pub struct Engine {
     candidates: Vec<String>,
     selected_candidate: usize,
     recent_picks: VecDeque<String>,
+    user_dict: HashMap<String, u64>,
+    prev_committed_word: String,
+    session_bigrams: HashMap<(String, String), u64>,
 }
 
 impl Default for Engine {
@@ -146,7 +155,32 @@ impl Engine {
             candidates: Vec::new(),
             selected_candidate: 0,
             recent_picks: VecDeque::with_capacity(MAX_RECENT_PICKS),
+            user_dict: HashMap::new(),
+            prev_committed_word: String::new(),
+            session_bigrams: HashMap::new(),
         }
+    }
+
+    /// Registers a runtime user-defined Bengali word in the bounded session overlay lexicon.
+    ///
+    /// Returns `false` if the word is empty or the bounded capacity (`MAX_USER_WORDS`)
+    /// is full for new keys.
+    pub fn add_user_word(&mut self, word: &str, freq: u64) -> bool {
+        let folded = fold_bengali_key(word.trim());
+        let key = folded.as_ref();
+        if key.is_empty() {
+            return false;
+        }
+        if !self.user_dict.contains_key(key) && self.user_dict.len() >= MAX_USER_WORDS {
+            return false;
+        }
+        self.user_dict
+            .insert(key.to_owned(), freq.max(1));
+        true
+    }
+
+    pub fn last_committed_word(&self) -> &str {
+        &self.prev_committed_word
     }
 
     pub fn layout(&self) -> LayoutKind {
@@ -198,6 +232,7 @@ impl Engine {
         if self.selected_candidate > 0 {
             self.record_recent_pick(&commit);
         }
+        self.record_committed_word(&commit, true);
         self.raw_buffer.clear();
         self.preedit.clear();
         self.candidates.clear();
@@ -215,6 +250,7 @@ impl Engine {
         if index > 0 {
             self.record_recent_pick(&chosen);
         }
+        self.record_committed_word(&chosen, false);
         self.raw_buffer.clear();
         self.preedit.clear();
         self.candidates.clear();
@@ -296,6 +332,7 @@ impl Engine {
                 if self.selected_candidate > 0 {
                     self.record_recent_pick(&chosen);
                 }
+                self.record_committed_word(&chosen, false);
                 let mut commit = chosen;
                 commit.push(' ');
                 self.reset();
@@ -383,13 +420,19 @@ impl Engine {
         // Period (`।` or `.`) and punctuation handling:
         if ch == '.' {
             if self.raw_buffer.is_empty() {
+                self.prev_committed_word.clear();
                 return EngineAction {
                     consume: true,
                     commit: "।".to_owned(),
                     ..EngineAction::default()
                 };
             }
-            let mut commit = self.selected_text().to_owned();
+            let word = self.selected_text().to_owned();
+            if self.selected_candidate > 0 {
+                self.record_recent_pick(&word);
+            }
+            self.record_committed_word(&word, true);
+            let mut commit = word;
             commit.push('।');
             self.reset();
             return EngineAction {
@@ -430,9 +473,17 @@ impl Engine {
 
         if ch.is_ascii_punctuation() || ch == ' ' {
             if self.raw_buffer.is_empty() {
+                if matches!(ch, '!' | '?') {
+                    self.prev_committed_word.clear();
+                }
                 return EngineAction::default();
             }
-            let mut commit = self.selected_text().to_owned();
+            let word = self.selected_text().to_owned();
+            if self.selected_candidate > 0 {
+                self.record_recent_pick(&word);
+            }
+            self.record_committed_word(&word, matches!(ch, '!' | '?'));
+            let mut commit = word;
             commit.push(ch);
             self.reset();
             return EngineAction {
@@ -453,27 +504,87 @@ impl Engine {
             return;
         }
         let max_cands = self.config.max_candidates.clamp(1, MAX_CANDIDATES);
-        self.candidates = self
+        let mut cands = self
             .transliterator
             .candidates(&self.raw_buffer, &self.dict, max_cands);
 
+        // Merge custom user overlay words matching any phonetic variant (or prefix).
+        if !self.user_dict.is_empty() {
+            let variants = self.transliterator.variants(&self.raw_buffer);
+            let mut user_hits: Vec<(String, u64)> = Vec::new();
+            for variant in &variants {
+                if let Some(&freq) = self.user_dict.get(variant) {
+                    user_hits.push((variant.clone(), freq));
+                }
+            }
+            user_hits.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+            for (word, _) in user_hits.into_iter().rev() {
+                if let Some(pos) = cands.iter().position(|c| c == &word) {
+                    cands.remove(pos);
+                }
+                cands.insert(0, word);
+            }
+            cands.truncate(max_cands);
+        }
+
+        // Context bigram boost: if `(prev_committed_word, cand)` was previously used in-session,
+        // promote the highest-count bigram follow-up cleanly.
+        if !self.prev_committed_word.is_empty() && cands.len() > 1 {
+            let mut best_pos: Option<(usize, u64)> = None;
+            for (idx, cand) in cands.iter().enumerate() {
+                if let Some(&count) = self
+                    .session_bigrams
+                    .get(&(self.prev_committed_word.clone(), cand.clone()))
+                {
+                    if count > 0 && best_pos.map_or(true, |(_, best)| count > best) {
+                        best_pos = Some((idx, count));
+                    }
+                }
+            }
+            if let Some((pos, _)) = best_pos {
+                if pos > 0 {
+                    let chosen = cands.remove(pos);
+                    cands.insert(0, chosen);
+                }
+            }
+        }
+
         // Promote the most recently chosen session override (if any) among candidates.
         for recent in &self.recent_picks {
-            if let Some(pos) = self.candidates.iter().position(|c| c == recent) {
+            if let Some(pos) = cands.iter().position(|c| c == recent) {
                 if pos > 0 {
-                    let chosen = self.candidates.remove(pos);
-                    self.candidates.insert(0, chosen);
+                    let chosen = cands.remove(pos);
+                    cands.insert(0, chosen);
                 }
                 break;
             }
         }
 
+        self.candidates = cands;
         self.selected_candidate = 0;
         self.preedit = self
             .candidates
             .first()
             .cloned()
             .unwrap_or_else(|| self.transliterator.transliterate(&self.raw_buffer));
+    }
+
+    fn record_committed_word(&mut self, word: &str, ends_sentence: bool) {
+        let word = word.trim();
+        if !word.is_empty() && !self.prev_committed_word.is_empty() {
+            let key = (self.prev_committed_word.clone(), word.to_owned());
+            if self.session_bigrams.contains_key(&key)
+                || self.session_bigrams.len() < MAX_SESSION_BIGRAMS
+            {
+                let entry = self.session_bigrams.entry(key).or_insert(0);
+                *entry = entry.saturating_add(1);
+            }
+        }
+        if ends_sentence || word.is_empty() {
+            self.prev_committed_word.clear();
+        } else {
+            self.prev_committed_word = word.to_owned();
+        }
     }
 
     fn record_recent_pick(&mut self, word: &str) {

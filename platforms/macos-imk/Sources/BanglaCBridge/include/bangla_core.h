@@ -71,6 +71,11 @@ BanglaEngine *bangla_engine_new_with_dict_path(const char *dict_path_utf8);
 void bangla_engine_free(BanglaEngine *engine);
 
 int32_t bangla_engine_set_layout(BanglaEngine *engine, uint8_t layout);
+int32_t bangla_engine_add_user_word(
+    BanglaEngine *engine,
+    const char *word_utf8,
+    uint64_t freq
+);
 BanglaOutput bangla_engine_process_key(BanglaEngine *engine, BanglaKeyEvent event);
 BanglaOutput bangla_engine_reset(BanglaEngine *engine);
 BanglaOutput bangla_engine_commit_preedit(BanglaEngine *engine);

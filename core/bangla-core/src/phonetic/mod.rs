@@ -1,3 +1,6 @@
+mod shortcuts;
+mod suffix;
+
 use std::collections::HashSet;
 
 use unicode_normalization::UnicodeNormalization;
@@ -6,6 +9,14 @@ use crate::dict::Dict;
 
 const HASANTA: char = '\u{09CD}';
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PrevState {
+    WordStart,
+    AfterConsonant(char),
+    AfterVowel,
+    Other,
+}
+
 #[derive(Debug, Clone, Copy)]
 enum Action {
     Vowel { independent: char, kar: char },
@@ -13,6 +24,9 @@ enum Action {
     Consonant(char),
     Cluster(&'static str),
     Sign(&'static str),
+    ContextualNg,
+    ContextualY,
+    ContextualW,
     Break,
     Punct(&'static str),
 }
@@ -46,7 +60,9 @@ static PHONETIC_RULES: &[Rule] = &[
     Rule { pattern: "..", action: Action::Punct(".") },
     Rule { pattern: "t'", action: Action::Sign("ৎ") },
     Rule { pattern: "OU", action: Action::Vowel { independent: 'ঔ', kar: 'ৌ' } },
+    Rule { pattern: "ou", action: Action::Vowel { independent: 'ঔ', kar: 'ৌ' } },
     Rule { pattern: "OI", action: Action::Vowel { independent: 'ঐ', kar: 'ৈ' } },
+    Rule { pattern: "oi", action: Action::Vowel { independent: 'ঐ', kar: 'ৈ' } },
     Rule { pattern: "ee", action: Action::Vowel { independent: 'ঈ', kar: 'ী' } },
     Rule { pattern: "oo", action: Action::Vowel { independent: 'উ', kar: 'ু' } },
     Rule { pattern: "kh", action: Action::Consonant('খ') },
@@ -64,7 +80,7 @@ static PHONETIC_RULES: &[Rule] = &[
     Rule { pattern: "sh", action: Action::Consonant('শ') },
     Rule { pattern: "Sh", action: Action::Consonant('ষ') },
     Rule { pattern: "Rh", action: Action::Consonant('\u{09DD}') },
-    Rule { pattern: "ng", action: Action::Sign("ং") },
+    Rule { pattern: "ng", action: Action::ContextualNg },
     Rule { pattern: "kx", action: Action::Cluster("ক্ষ") },
     // 1-char vowels & controls
     Rule { pattern: "`", action: Action::Break },
@@ -96,7 +112,7 @@ static PHONETIC_RULES: &[Rule] = &[
     Rule { pattern: "b", action: Action::Consonant('ব') },
     Rule { pattern: "v", action: Action::Consonant('ভ') },
     Rule { pattern: "m", action: Action::Consonant('ম') },
-    Rule { pattern: "y", action: Action::Consonant('য') },
+    Rule { pattern: "y", action: Action::ContextualY },
     Rule { pattern: "J", action: Action::Consonant('য') },
     Rule { pattern: "r", action: Action::Consonant('র') },
     Rule { pattern: "l", action: Action::Consonant('ল') },
@@ -105,7 +121,7 @@ static PHONETIC_RULES: &[Rule] = &[
     Rule { pattern: "h", action: Action::Consonant('হ') },
     Rule { pattern: "R", action: Action::Consonant('\u{09DC}') },
     Rule { pattern: "Y", action: Action::Consonant('\u{09DF}') },
-    Rule { pattern: "w", action: Action::Consonant('ব') },
+    Rule { pattern: "w", action: Action::ContextualW },
     Rule { pattern: "x", action: Action::Cluster("ক্স") },
     // Bengali digits
     Rule { pattern: "0", action: Action::Punct("০") },
@@ -125,59 +141,124 @@ static PHONETIC_RULES: &[Rule] = &[
 pub struct PhoneticTransliterator;
 
 impl PhoneticTransliterator {
-    /// Converts a Romanized ASCII buffer into NFC-normalized Bengali text.
+    /// Converts a Romanized ASCII buffer into NFC-normalized Bengali text using
+    /// context-sensitive finite state transitions.
     pub fn transliterate(&self, input: &str) -> String {
         let mut out = String::with_capacity(input.len() * 3);
         let mut idx = 0;
-        let mut trailing_consonant: Option<char> = None;
+        let mut state = PrevState::WordStart;
 
         while idx < input.len() {
             let rest = &input[idx..];
             if let Some((rule, matched_len)) = match_longest_rule(rest) {
                 match rule.action {
                     Action::Vowel { independent, kar } => {
-                        if trailing_consonant.take().is_some() {
+                        if matches!(state, PrevState::AfterConsonant(_)) {
                             out.push(kar);
                         } else {
                             out.push(independent);
                         }
+                        state = PrevState::AfterVowel;
                     }
-                    Action::InherentO => {
-                        if trailing_consonant.take().is_some() {
-                            // Inherent vowel consumed after a consonant; no extra char emitted.
-                        } else {
+                    Action::InherentO => match state {
+                        PrevState::AfterConsonant(_) => {
+                            // Inherent vowel consumed after a consonant.
+                            state = PrevState::AfterVowel;
+                        }
+                        PrevState::AfterVowel => {
+                            // After another vowel, lowercase `o` represents `ও` (`খাও`, `দিও`).
+                            out.push('ও');
+                            state = PrevState::AfterVowel;
+                        }
+                        PrevState::WordStart | PrevState::Other => {
                             out.push('অ');
+                            state = PrevState::AfterVowel;
+                        }
+                    },
+                    Action::Consonant(ch) => {
+                        push_consonant(&mut out, &mut state, ch);
+                    }
+                    Action::ContextualNg => {
+                        let next_is_vowel = rest
+                            .as_bytes()
+                            .get(matched_len)
+                            .is_some_and(|&b| is_ascii_vowel(b));
+                        if next_is_vowel {
+                            // Intervocalic `ng` (`রঙিন`, `বাঙালি`) maps to `ঙ`.
+                            out.push('ঙ');
+                            state = PrevState::AfterConsonant('ঙ');
+                        } else {
+                            out.push('ং');
+                            state = PrevState::Other;
                         }
                     }
-                    Action::Consonant(ch) => {
-                        if let Some(prev) = trailing_consonant {
-                            if should_auto_conjunct(prev, ch) {
-                                out.push(HASANTA);
-                            }
+                    Action::ContextualY => {
+                        if matches!(state, PrevState::AfterVowel) {
+                            // Post-vocalic `y` (`হয়`, `সময়`, `প্রিয়`) maps to `য়`.
+                            out.push('\u{09DF}');
+                            state = PrevState::AfterConsonant('\u{09DF}');
+                        } else {
+                            push_consonant(&mut out, &mut state, 'য');
                         }
-                        out.push(ch);
-                        trailing_consonant = Some(ch);
+                    }
+                    Action::ContextualW => {
+                        if matches!(state, PrevState::AfterVowel) {
+                            let next_is_vowel = rest
+                                .as_bytes()
+                                .get(matched_len)
+                                .is_some_and(|&b| is_ascii_vowel(b));
+                            if next_is_vowel {
+                                // Intervocalic glide (`খাওয়া`, `হওয়া`, `দেওয়া`) -> `ওয়`.
+                                out.push('ও');
+                                out.push('\u{09DF}');
+                                state = PrevState::AfterConsonant('\u{09DF}');
+                            } else {
+                                out.push('ও');
+                                state = PrevState::AfterVowel;
+                            }
+                        } else {
+                            push_consonant(&mut out, &mut state, 'ব');
+                        }
                     }
                     Action::Cluster(cluster) => {
-                        out.push_str(cluster);
-                        trailing_consonant = cluster.chars().last();
+                        if let Some(last_ch) = cluster.chars().last() {
+                            if let Some(first_ch) = cluster.chars().next() {
+                                if let PrevState::AfterConsonant(prev) = state {
+                                    if should_auto_conjunct(prev, first_ch) {
+                                        out.push(HASANTA);
+                                    }
+                                }
+                            }
+                            out.push_str(cluster);
+                            state = PrevState::AfterConsonant(last_ch);
+                        } else {
+                            state = PrevState::Other;
+                        }
                     }
                     Action::Sign(sign) => {
                         out.push_str(sign);
-                        trailing_consonant = None;
+                        state = PrevState::Other;
                     }
                     Action::Break => {
-                        trailing_consonant = None;
+                        state = PrevState::Other;
                     }
                     Action::Punct(p) => {
                         out.push_str(p);
-                        trailing_consonant = None;
+                        state = if p == "।" || p == "." {
+                            PrevState::WordStart
+                        } else {
+                            PrevState::Other
+                        };
                     }
                 }
                 idx += matched_len;
             } else if let Some(ch) = rest.chars().next() {
                 out.push(ch);
-                trailing_consonant = None;
+                state = if ch.is_whitespace() {
+                    PrevState::WordStart
+                } else {
+                    PrevState::Other
+                };
                 idx += ch.len_utf8();
             } else {
                 break;
@@ -187,8 +268,38 @@ impl PhoneticTransliterator {
         out.nfc().collect()
     }
 
-    /// Generates ranked Bengali candidates for `input` using phonetic variants
-    /// and bounded dictionary lookup.
+    pub(crate) fn variants(&self, input: &str) -> Vec<String> {
+        let primary = self.transliterate(input);
+        generate_phonetic_variants(self, input, &primary)
+    }
+
+    pub(crate) fn direct_dict_stem_candidates(
+        &self,
+        raw_ascii: &str,
+        dict: &Dict,
+        limit: usize,
+    ) -> Vec<(String, u64)> {
+        let primary = self.transliterate(raw_ascii);
+        let variants = generate_phonetic_variants(self, raw_ascii, &primary);
+
+        let mut ranked_dict: Vec<(String, u64)> = Vec::new();
+        let mut seen = HashSet::new();
+
+        for (v_idx, variant) in variants.iter().enumerate() {
+            if let Some(freq) = dict.exact_freq(variant) {
+                if seen.insert(variant.clone()) {
+                    let bonus = if v_idx == 0 { 100 } else { 0 };
+                    ranked_dict.push((variant.clone(), freq.saturating_add(bonus)));
+                }
+            }
+        }
+        ranked_dict.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        ranked_dict.truncate(limit);
+        ranked_dict
+    }
+
+    /// Generates ranked Bengali candidates for `input` using contextual shortcuts,
+    /// phonetic variants, productive suffix synthesis, and bounded FST lookup.
     pub fn candidates(&self, input: &str, dict: &Dict, limit: usize) -> Vec<String> {
         if input.is_empty() || limit == 0 {
             return Vec::new();
@@ -199,10 +310,18 @@ impl PhoneticTransliterator {
         let mut ranked_dict: Vec<(String, u64)> = Vec::new();
         let mut seen = HashSet::new();
 
+        for (s_idx, shortcut) in shortcuts::shortcut_candidates(input).into_iter().enumerate() {
+            let freq = dict.exact_freq(&shortcut).unwrap_or(5_000);
+            if seen.insert(shortcut.clone()) {
+                // Elevate idiomatic shortcuts slightly only when matching dictionary frequency cleanly.
+                let bonus = if s_idx == 0 { 5_000 } else { 0 };
+                ranked_dict.push((shortcut, freq.saturating_add(bonus)));
+            }
+        }
+
         for (v_idx, variant) in variants.iter().enumerate() {
             if let Some(freq) = dict.exact_freq(variant) {
                 if seen.insert(variant.clone()) {
-                    // Slight preference for primary if frequencies tie closely.
                     let bonus = if v_idx == 0 { 100 } else { 0 };
                     ranked_dict.push((variant.clone(), freq.saturating_add(bonus)));
                 }
@@ -222,8 +341,20 @@ impl PhoneticTransliterator {
             }
         }
 
-        // Always keep the direct phonetic rendering easily selectable (top slot if no dict hit,
-        // or right after dictionary exact phonetic-equivalent hits).
+        // If whole word missed exact dict hits, synthesize stem + productive inflectional suffix
+        // (e.g., `somossagulo` -> `সমস্যা` + `গুলো` = `সমস্যাগুলো`).
+        if final_list.is_empty() {
+            for inflected in suffix::synthesize_inflected_candidates(input, dict, self, limit) {
+                if emitted.insert(inflected.clone()) {
+                    final_list.push(inflected);
+                }
+                if final_list.len() >= limit {
+                    return final_list;
+                }
+            }
+        }
+
+        // Keep direct phonetic rendering cleanly selectable.
         if emitted.insert(primary.clone()) {
             final_list.push(primary.clone());
         }
@@ -233,7 +364,7 @@ impl PhoneticTransliterator {
         }
 
         // Fill remaining slots from prefix searches across primary and top variants,
-        // then bounded Levenshtein fuzzy matches.
+        // suffix synthesis, and bounded Levenshtein fuzzy matches.
         let mut prefix_hits = dict.prefix_matches(&primary, limit);
         for alt in variants.iter().skip(1).take(3) {
             for hit in dict.prefix_matches(alt, limit) {
@@ -257,6 +388,15 @@ impl PhoneticTransliterator {
             }
         }
 
+        for inflected in suffix::synthesize_inflected_candidates(input, dict, self, limit) {
+            if emitted.insert(inflected.clone()) {
+                final_list.push(inflected);
+            }
+            if final_list.len() >= limit {
+                return final_list;
+            }
+        }
+
         for cand in dict.fuzzy_matches(&primary, 1, limit) {
             if emitted.insert(cand.word.clone()) {
                 final_list.push(cand.word);
@@ -268,6 +408,20 @@ impl PhoneticTransliterator {
 
         final_list
     }
+}
+
+fn push_consonant(out: &mut String, state: &mut PrevState, ch: char) {
+    if let PrevState::AfterConsonant(prev) = *state {
+        if should_auto_conjunct(prev, ch) {
+            out.push(HASANTA);
+        }
+    }
+    out.push(ch);
+    *state = PrevState::AfterConsonant(ch);
+}
+
+const fn is_ascii_vowel(b: u8) -> bool {
+    matches!(b, b'a' | b'e' | b'i' | b'o' | b'u' | b'A' | b'E' | b'I' | b'O' | b'U')
 }
 
 fn match_longest_rule(slice: &str) -> Option<(&'static Rule, usize)> {
@@ -416,6 +570,10 @@ fn generate_phonetic_variants(
         ("উ", "ঊ"),
         ("এ", "অ্যা"),
         ("ে", "্যা"),
+        ("্স", "্য"),
+        ("্শ", "্য"),
+        ("ৈ", "ই"),
+        ("ৌ", "উ"),
     ];
 
     let snapshot = out.clone();
@@ -467,21 +625,43 @@ fn generate_phonetic_variants(
         }
     }
 
-    // Reph (`র` + consonant -> `র্` + consonant).
+    // Reph (`র` + consonant -> `র্` + consonant) across all candidate sites + combined all-reph.
     if primary.contains('র') {
         let chars: Vec<char> = primary.chars().collect();
+        let mut reph_indices = Vec::new();
         for i in 0..chars.len().saturating_sub(1) {
             if chars[i] == 'র' && is_consonant(chars[i + 1]) {
-                let mut reph = String::new();
-                for (j, ch) in chars.iter().enumerate() {
-                    reph.push(*ch);
-                    if j == i {
-                        reph.push(HASANTA);
-                    }
-                }
-                push_variant(&mut out, &mut seen, reph);
+                reph_indices.push(i);
+            }
+        }
+        for &site in &reph_indices {
+            if out.len() >= MAX_VARIANTS {
                 break;
             }
+            let mut reph = String::with_capacity(primary.len() + 3);
+            for (j, ch) in chars.iter().enumerate() {
+                reph.push(*ch);
+                if j == site {
+                    reph.push(HASANTA);
+                }
+            }
+            push_variant(&mut out, &mut seen, reph.clone());
+            // Refine vowel length (`ি` <-> `ী`) on reph candidate (e.g., `দুর্নীতি`, `আশীর্বাদ`).
+            for (from, to) in [("ি", "ী"), ("ী", "ি")] {
+                if reph.contains(from) {
+                    push_variant(&mut out, &mut seen, reph.replacen(from, to, 1));
+                }
+            }
+        }
+        if reph_indices.len() >= 2 && out.len() < MAX_VARIANTS {
+            let mut all_reph = String::with_capacity(primary.len() + reph_indices.len() * 3);
+            for (j, ch) in chars.iter().enumerate() {
+                all_reph.push(*ch);
+                if reph_indices.contains(&j) {
+                    all_reph.push(HASANTA);
+                }
+            }
+            push_variant(&mut out, &mut seen, all_reph);
         }
     }
 
@@ -548,5 +728,34 @@ mod tests {
             tr.candidates("baRi", &dict, 5).first().map(String::as_str),
             Some("বাড\u{09BC}ি")
         );
+    }
+
+    #[test]
+    fn contextual_vowels_glides_diphthongs_and_rephs_work() {
+        let tr = PhoneticTransliterator;
+        let dict = Dict::embedded();
+
+        // Contextual `y`, `o` after vowel, `w` glide, intervocalic `ng`, lowercase `oi`/`ou`
+        assert_eq!(tr.transliterate("hoy"), "হয়");
+        assert_eq!(tr.transliterate("somoy"), "সময়");
+        assert_eq!(tr.transliterate("priyo"), "প্রিয়");
+        assert_eq!(tr.transliterate("khao"), "খাও");
+        assert_eq!(tr.transliterate("khawa"), "খাওয়া");
+        assert_eq!(tr.transliterate("howa"), "হওয়া");
+        assert_eq!(tr.transliterate("rongin"), "রঙিন");
+        assert_eq!(tr.transliterate("bangali"), "বাঙালি");
+        assert_eq!(tr.transliterate("boishakh"), "বৈশাখ");
+        assert_eq!(tr.transliterate("nouka"), "নৌকা");
+
+        // `boi`/`bou` stay authentic alongside `boishakh`/`nouka`
+        assert_eq!(tr.candidates("boi", &dict, 5).first().map(String::as_str), Some("বই"));
+        assert_eq!(tr.candidates("bou", &dict, 5).first().map(String::as_str), Some("বউ"));
+
+        // Multi-site Reph + shortcuts + productive suffix synthesis
+        assert_eq!(tr.candidates("kormokorta", &dict, 5).first().map(String::as_str), Some("কর্মকর্তা"));
+        assert_eq!(tr.candidates("durniti", &dict, 5).first().map(String::as_str), Some("দুর্নীতি"));
+        assert_eq!(tr.candidates("gyan", &dict, 5).first().map(String::as_str), Some("জ্ঞান"));
+        assert_eq!(tr.candidates("byakoron", &dict, 5).first().map(String::as_str), Some("ব্যাকরণ"));
+        assert!(tr.candidates("somossagulo", &dict, 5).contains(&"সমস্যাগুলো".to_owned()));
     }
 }

@@ -12,7 +12,7 @@ pub use dict::{
 };
 pub use engine::{
     Engine, EngineAction, EngineConfig, KeyCode, KeyEvent, Modifiers, MAX_CANDIDATES,
-    MAX_RAW_BUFFER_LEN,
+    MAX_RAW_BUFFER_LEN, MAX_RECENT_PICKS, MAX_SESSION_BIGRAMS, MAX_USER_WORDS,
 };
 pub use error::BanglaError;
 pub use layout::LayoutKind;

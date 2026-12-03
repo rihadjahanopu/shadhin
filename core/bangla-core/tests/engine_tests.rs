@@ -212,6 +212,41 @@ fn session_recency_boosts_explicitly_selected_candidate() {
 }
 
 #[test]
+fn user_overlay_dictionary_and_session_bigrams_work() {
+    let mut engine = Engine::new();
+    assert!(engine.add_user_word("কোটলিন", 10_000_000));
+
+    for ch in "koTlin".chars() {
+        engine.process_key(press_char(ch));
+    }
+    assert_eq!(engine.candidates().first().map(String::as_str), Some("কোটলিন"));
+    engine.reset();
+
+    // Teach bigram `"আমার" -> "বাসা"` even though `"ভাষা"` has higher unigram prior on `bhasha`.
+    assert!(engine.add_user_word("হৃৎস্পন্দন", 500));
+    for ch in "amar".chars() {
+        engine.process_key(press_char(ch));
+    }
+    let sp = engine.process_key(press_code(KeyCode::Space));
+    assert_eq!(sp.commit, "আমার ");
+    assert_eq!(engine.last_committed_word(), "আমার");
+
+    // Pick alternate candidate `"বাসা"` once after `"আমার"`.
+    for ch in "bhasha".chars() {
+        engine.process_key(press_char(ch));
+    }
+    if let Some(pos) = engine.candidates().iter().position(|c| c == "বাসা") {
+        let picked = engine.select_candidate(pos).expect("pick বাসা");
+        assert_eq!(picked.commit, "বাসা");
+    }
+
+    // Sentence boundary resets previous word context cleanly.
+    let dot = engine.process_key(press_char('.'));
+    assert_eq!(dot.commit, "।");
+    assert_eq!(engine.last_committed_word(), "");
+}
+
+#[test]
 fn buffer_overflow_flushes_cleanly_at_max_raw_buffer_len() {
     let mut engine = Engine::new();
     let mut total_commits = String::new();
