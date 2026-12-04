@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
 
-use bangla_core::{AppConfig, Dict};
+use bangla_core::{current_unix_secs, default_config_dir, AppConfig, Dict, SmartCache};
 
 use crate::asr_ctc::{AsrDecoderBackend, ZipformerCtcEngine};
 use crate::asr_whisper::WhisperBnVerifier;
@@ -71,6 +71,8 @@ pub struct VoicePipeline {
     user_words: Vec<(String, u64)>,
     autocorrect_rules: Vec<(String, String)>,
     bigrams: HashMap<(String, String), u64>,
+    smart_cache: Option<SmartCache>,
+    smart_cache_enabled: bool,
     denoiser: SpeechDenoiser,
     resampler: VoiceResampler,
     vad: VoiceActivityDetector,
@@ -131,6 +133,13 @@ impl VoicePipeline {
 
         let denoiser = SpeechDenoiser::new(cfg.noise_suppression, cfg.capture_sample_rate);
         let vad = VoiceActivityDetector::new(&cfg, silero);
+        let smart_cache_enabled =
+            app_cfg.phonetic.smart_cache_enabled && app_cfg.phonetic.enable_bigrams;
+        let smart_cache = if !cfg!(test) && smart_cache_enabled {
+            default_config_dir().map(|dir| SmartCache::open_in_dir(&dir))
+        } else {
+            None
+        };
 
         Ok(Self {
             cfg,
@@ -138,6 +147,8 @@ impl VoicePipeline {
             user_words: app_cfg.user_words.clone(),
             autocorrect_rules: app_cfg.autocorrect_rules.clone(),
             bigrams: HashMap::new(),
+            smart_cache,
+            smart_cache_enabled,
             denoiser,
             resampler,
             vad,
@@ -169,6 +180,8 @@ impl VoicePipeline {
             user_words: Vec::new(),
             autocorrect_rules: Vec::new(),
             bigrams: HashMap::new(),
+            smart_cache: None,
+            smart_cache_enabled: false,
             denoiser,
             resampler,
             vad,
@@ -191,6 +204,8 @@ impl VoicePipeline {
         self.cfg = updated;
         self.user_words = app_cfg.user_words.clone();
         self.autocorrect_rules = app_cfg.autocorrect_rules.clone();
+        self.smart_cache_enabled =
+            app_cfg.phonetic.smart_cache_enabled && app_cfg.phonetic.enable_bigrams;
     }
 
     pub fn model_statuses(&self) -> Vec<ModelPackStatus> {
@@ -435,6 +450,29 @@ impl VoicePipeline {
                     .or_insert(0);
                 *count = count.saturating_add(1);
             }
+        }
+        if self.smart_cache_enabled
+            && let Some(cache) = self.smart_cache.as_mut()
+        {
+            let now = current_unix_secs();
+            let mut prev2 = None;
+            let mut prev1 = None;
+            for &word in &words {
+                cache.record_word(prev2, prev1, word, 1.0, now);
+                prev2 = prev1;
+                prev1 = Some(word);
+            }
+            cache.maybe_flush(now);
+        }
+    }
+}
+
+impl Drop for VoicePipeline {
+    fn drop(&mut self) {
+        if self.smart_cache_enabled
+            && let Some(cache) = self.smart_cache.as_mut()
+        {
+            let _ = cache.flush();
         }
     }
 }

@@ -10,6 +10,7 @@ pub const XKB_MOD_SHIFT: u32 = 1 << 0;
 pub const XKB_MOD_CAPS: u32 = 1 << 1;
 pub const XKB_MOD_CTRL: u32 = 1 << 2;
 pub const XKB_MOD_ALT: u32 = 1 << 3;
+pub const XKB_MOD_NUM: u32 = 1 << 4;
 pub const XKB_MOD_SUPER: u32 = 1 << 6;
 
 /// Maps `(mods_depressed, mods_latched, mods_locked)` to normalized `Modifiers`.
@@ -46,6 +47,7 @@ pub fn evdev_to_key_event(
     let modifiers = xkb_mods_to_modifiers(mods_depressed, mods_latched, mods_locked);
     let shift = modifiers.contains(Modifiers::SHIFT);
     let caps = (mods_locked & XKB_MOD_CAPS) != 0;
+    let num_lock = (mods_locked & XKB_MOD_NUM) != 0;
     let alpha_upper = shift ^ caps;
 
     let (code, ascii) = match evdev_key {
@@ -60,6 +62,9 @@ pub fn evdev_to_key_event(
         106 => (KeyCode::Right, 0),
         108 => (KeyCode::Down, 0),
         109 => (KeyCode::PageDown, 0),
+        59..=68 => (KeyCode::Function, (evdev_key - 58) as u8), // KEY_F1..KEY_F10
+        87 => (KeyCode::Function, 11),                          // KEY_F11
+        88 => (KeyCode::Function, 12),                          // KEY_F12
 
         // Top number / symbol row
         2 => (KeyCode::Char, if shift { b'!' } else { b'1' }),
@@ -116,6 +121,61 @@ pub fn evdev_to_key_event(
         52 => (KeyCode::Char, if shift { b'>' } else { b'.' }),
         53 => (KeyCode::Char, if shift { b'?' } else { b'/' }),
 
+        // Numpad operators & NumLock-gated digits/decimal
+        55 => {
+            return Some(KeyEvent {
+                code: KeyCode::Char,
+                ascii: b'*',
+                modifiers: modifiers | Modifiers::KEYPAD,
+                is_press,
+            });
+        }
+        74 => {
+            return Some(KeyEvent {
+                code: KeyCode::Char,
+                ascii: b'-',
+                modifiers: modifiers | Modifiers::KEYPAD,
+                is_press,
+            });
+        }
+        78 => {
+            return Some(KeyEvent {
+                code: KeyCode::Char,
+                ascii: b'+',
+                modifiers: modifiers | Modifiers::KEYPAD,
+                is_press,
+            });
+        }
+        98 => {
+            return Some(KeyEvent {
+                code: KeyCode::Char,
+                ascii: b'/',
+                modifiers: modifiers | Modifiers::KEYPAD,
+                is_press,
+            });
+        }
+        71..=73 | 75..=77 | 79..=83 if num_lock => {
+            let ascii = match evdev_key {
+                71 => b'7',
+                72 => b'8',
+                73 => b'9',
+                75 => b'4',
+                76 => b'5',
+                77 => b'6',
+                79 => b'1',
+                80 => b'2',
+                81 => b'3',
+                82 => b'0',
+                _ => b'.',
+            };
+            return Some(KeyEvent {
+                code: KeyCode::Char,
+                ascii,
+                modifiers: modifiers | Modifiers::KEYPAD,
+                is_press,
+            });
+        }
+
         _ => return None,
     };
 
@@ -154,5 +214,13 @@ mod tests {
     fn unmapped_modifier_key_returns_none() {
         assert!(evdev_to_key_event(42, 0, 0, 0, true).is_none()); // KEY_LEFTSHIFT
         assert!(evdev_to_key_event(29, 0, 0, 0, true).is_none()); // KEY_LEFTCTRL
+        let f12 = evdev_to_key_event(88, 0, 0, 0, true).unwrap();
+        assert_eq!(f12.code, KeyCode::Function);
+        assert_eq!(f12.ascii, 12);
+
+        assert!(evdev_to_key_event(83, 0, 0, 0, true).is_none()); // KEY_KPDOT without NumLock
+        let kp_dot = evdev_to_key_event(83, 0, 0, XKB_MOD_NUM, true).unwrap();
+        assert_eq!(kp_dot.ascii, b'.');
+        assert!(kp_dot.modifiers.contains(Modifiers::KEYPAD));
     }
 }

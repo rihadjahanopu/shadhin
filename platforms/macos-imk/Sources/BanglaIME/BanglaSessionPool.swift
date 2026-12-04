@@ -23,6 +23,7 @@ final class BanglaSessionPool {
 
     private var sessions: [UInt: BanglaSession] = [:]
     private var currentLayout: BanglaLayout = BANGLA_LAYOUT_PHONETIC
+    private var hasUserLayoutOverride = false
     private var lastAppliedSuiteIni: String = ""
     private let voiceBridge = VoiceBridge()
     private weak var activeController: BanglaInputController?
@@ -49,7 +50,11 @@ final class BanglaSessionPool {
             session = existing
         } else {
             let fresh = BanglaSession()
-            fresh.bridge.setLayout(currentLayout)
+            if hasUserLayoutOverride {
+                fresh.bridge.setLayout(currentLayout)
+            } else {
+                currentLayout = fresh.bridge.layout()
+            }
             sessions[key] = fresh
             session = fresh
         }
@@ -91,9 +96,29 @@ final class BanglaSessionPool {
     }
 
     func setLayout(_ layout: BanglaLayout) {
+        hasUserLayoutOverride = true
         currentLayout = layout
         for session in sessions.values {
             session.bridge.setLayout(layout)
+            session.activePreedit = ""
+        }
+        CandidatePanel.shared.hide()
+    }
+
+    func syncLayoutFromBridge(_ bridge: EngineBridge) {
+        currentLayout = bridge.layout()
+    }
+
+    func activeBanglaMode() -> Bool {
+        if let controller = activeController, let s = sessions[controllerKey(controller)] {
+            return s.bridge.banglaMode()
+        }
+        return sessions.values.first?.bridge.banglaMode() ?? false
+    }
+
+    func setBanglaMode(_ active: Bool) {
+        for session in sessions.values {
+            session.bridge.setBanglaMode(active)
             session.activePreedit = ""
         }
         CandidatePanel.shared.hide()

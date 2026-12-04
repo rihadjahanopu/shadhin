@@ -21,6 +21,8 @@ use std::os::unix::fs::PermissionsExt;
 #[cfg(unix)]
 use std::os::unix::net::{UnixListener, UnixStream};
 
+use crate::config::{layout_to_str, str_to_layout};
+use crate::layout::LayoutKind;
 use unicode_normalization::UnicodeNormalization;
 
 pub const MAX_VOICE_IPC_LINE_BYTES: usize = 16 * 1024;
@@ -478,18 +480,18 @@ impl VoiceIpcSubscriber {
     }
 }
 
-fn write_inbox_atomic(path: &Path, frames: &VecDeque<VoiceIpcFrame>) -> std::io::Result<()> {
-    let mut raw = String::new();
-    for frame in frames {
-        raw.push_str(&frame.to_wire_line());
-    }
-    let tmp = path.with_file_name(format!(".voice_inbox.tmp.{}", std::process::id()));
+fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let fname = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("ipc.tmp");
+    let tmp = path.with_file_name(format!(".{fname}.tmp.{}", std::process::id()));
     let mut f = OpenOptions::new()
         .create(true)
         .write(true)
         .truncate(true)
         .open(&tmp)?;
-    f.write_all(raw.as_bytes())?;
+    f.write_all(bytes)?;
     drop(f);
     fs::rename(&tmp, path)?;
     #[cfg(unix)]
@@ -497,6 +499,50 @@ fn write_inbox_atomic(path: &Path, frames: &VecDeque<VoiceIpcFrame>) -> std::io:
         let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
     }
     Ok(())
+}
+
+fn write_inbox_atomic(path: &Path, frames: &VecDeque<VoiceIpcFrame>) -> std::io::Result<()> {
+    let mut raw = String::new();
+    for frame in frames {
+        raw.push_str(&frame.to_wire_line());
+    }
+    write_bytes_atomic(path, raw.as_bytes())
+}
+
+/// Publishes the active Bangla/English mode & layout atomically in `<voice_ipc_dir>/ime_mode_state.tsv`
+/// so the tray badge and active IME adapters stay synchronized when `F12` or `Ctrl+Shift+L` is pressed.
+pub fn publish_live_ime_status(bangla_mode: bool, layout: LayoutKind) -> u64 {
+    let Some(dir) = default_voice_ipc_dir() else {
+        return 0;
+    };
+    publish_live_ime_status_to_dir(&dir, bangla_mode, layout)
+}
+
+pub fn publish_live_ime_status_to_dir(dir: &Path, bangla_mode: bool, layout: LayoutKind) -> u64 {
+    let _ = ensure_private_dir(dir);
+    let path = dir.join("ime_mode_state.tsv");
+    let prev_seq = read_live_ime_status_from_dir(dir).map_or(0, |(s, _, _)| s);
+    let seq = prev_seq.saturating_add(1);
+    let line = format!("{seq}\t{}\t{}\n", u8::from(bangla_mode), layout_to_str(layout));
+    let _ = write_bytes_atomic(&path, line.as_bytes());
+    seq
+}
+
+/// Reads `(seq, bangla_mode, layout)` from `<voice_ipc_dir>/ime_mode_state.tsv`.
+pub fn read_live_ime_status() -> Option<(u64, bool, LayoutKind)> {
+    let dir = default_voice_ipc_dir()?;
+    read_live_ime_status_from_dir(&dir)
+}
+
+pub fn read_live_ime_status_from_dir(dir: &Path) -> Option<(u64, bool, LayoutKind)> {
+    let path = dir.join("ime_mode_state.tsv");
+    let raw = fs::read_to_string(path).ok()?;
+    let line = raw.lines().next()?;
+    let mut parts = line.split('\t');
+    let seq = parts.next()?.trim().parse::<u64>().ok()?;
+    let mode = parts.next()?.trim() == "1";
+    let layout = str_to_layout(parts.next()?);
+    Some((seq, mode, layout))
 }
 
 fn read_inbox_frames(path: &Path) -> Vec<VoiceIpcFrame> {

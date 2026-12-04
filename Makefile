@@ -45,7 +45,7 @@ GIT_REV := $(shell git rev-parse --short HEAD 2>/dev/null || echo dev)
 # ------------------------------------------------------------------------------
 RELEASE ?= 0
 ifeq ($(origin PROFILE), undefined)
-ifneq ($(filter build-release install install-user dist build-fcitx5,$(MAKECMDGOALS)),)
+ifneq ($(filter build-release install install-user dist deb build-fcitx5,$(MAKECMDGOALS)),)
 PROFILE := release
 else
 PROFILE := debug
@@ -101,6 +101,7 @@ FFI_SHARED_LIB := $(TARGET_DIR)/libbangla_ffi.$(SHLIB_EXT)
 SMOKE_SRC := tests/ffi_smoke.c
 SMOKE_BIN := target/ffi_smoke
 FCITX5_BUILD_DIR ?= target/fcitx5-build
+FCITX5_SYSROOT ?= target/fcitx5-sysroot
 DIST_DIR ?= target/dist
 
 # Packaging / Installation Paths
@@ -140,20 +141,30 @@ endef
 
 define probe_gui_link
 if [ "$(HOST_OS)" = "Linux" ]; then \
-	echo 'int main(void){return 0;}' | $(CC) -x c - -lxcb -lxkbcommon -lxkbcommon-x11 -o /dev/null 2>/dev/null; \
+	(echo 'int main(void){return 0;}' | $(CC) -x c - -lxcb -lxkbcommon -lxkbcommon-x11 -o /dev/null 2>/dev/null) || \
+	($(PYTHON) -c 'import pathlib; dirs=[pathlib.Path(p) for p in ["/usr/lib/x86_64-linux-gnu","/lib/x86_64-linux-gnu","/usr/lib/aarch64-linux-gnu","/lib/aarch64-linux-gnu","/usr/lib64","/lib64","/usr/lib","/lib"]]; has=lambda *ns: any((d/n).exists() for d in dirs for n in ns); raise SystemExit(0 if (has("libxcb.so.1","libxcb.so") and has("libxkbcommon.so.0","libxkbcommon.so") and has("libxkbcommon-x11.so.0","libxkbcommon-x11.so")) else 1)'); \
 else \
 	true; \
 fi
 endef
 
 define probe_fcitx5
-command -v $(CMAKE) >/dev/null 2>&1 && ( \
-	$(PKG_CONFIG) --exists Fcitx5Core 2>/dev/null || \
-	[ -d /usr/lib/x86_64-linux-gnu/cmake/Fcitx5Core ] || \
-	[ -d /usr/lib/aarch64-linux-gnu/cmake/Fcitx5Core ] || \
-	[ -d /usr/lib/cmake/Fcitx5Core ] || \
-	[ -d /usr/local/lib/cmake/Fcitx5Core ] \
-)
+{ \
+	( \
+		command -v $(CMAKE) >/dev/null 2>&1 && ( \
+			$(PKG_CONFIG) --exists Fcitx5Core 2>/dev/null || \
+			[ -d /usr/lib/x86_64-linux-gnu/cmake/Fcitx5Core ] || \
+			[ -d /usr/lib/aarch64-linux-gnu/cmake/Fcitx5Core ] || \
+			[ -d /usr/lib/cmake/Fcitx5Core ] || \
+			[ -d /usr/local/lib/cmake/Fcitx5Core ] \
+		) \
+	) || ( \
+		command -v g++ >/dev/null 2>&1 && ( \
+			[ -d "$(FCITX5_SYSROOT)/usr/include/Fcitx5/Core" ] || \
+			[ -d /usr/include/Fcitx5/Core ] \
+		) \
+	); \
+}
 endef
 
 # ==============================================================================
@@ -529,15 +540,45 @@ cross-check: ## Cross-check Windows TSF GNU target & macOS FFI Universal targets
 	fi
 
 .PHONY: build-fcitx5
-build-fcitx5: ## Build isolated LGPL-2.1 C++20 Fcitx5 addon via CMake
+build-fcitx5: ## Build isolated LGPL-2.1 C++20 Fcitx5 addon (via CMake or g++ against distro Fcitx5 headers)
 	$(Q)if ! $(probe_fcitx5); then \
-		$(call log_warn,Fcitx5Core dev headers or cmake missing -> install cmake libfcitx5core-dev libfcitx5utils-dev); \
+		$(call log_warn,Fcitx5Core headers/cmake missing -> install libfcitx5core-dev or populate $(FCITX5_SYSROOT)); \
 		exit 1; \
 	fi
 	$(Q)$(call log_step,Building release libbangla_ffi.a + Fcitx5 C++20 addon...)
 	$(Q)$(CARGO) build --release $(CARGO_V) -p bangla-ffi
-	$(Q)$(CMAKE) -S platforms/linux-fcitx5 -B "$(FCITX5_BUILD_DIR)"
-	$(Q)$(CMAKE) --build "$(FCITX5_BUILD_DIR)" --parallel
+	$(Q)if command -v $(CMAKE) >/dev/null 2>&1 && ( \
+			$(PKG_CONFIG) --exists Fcitx5Core 2>/dev/null || \
+			[ -d /usr/lib/x86_64-linux-gnu/cmake/Fcitx5Core ] || \
+			[ -d /usr/lib/aarch64-linux-gnu/cmake/Fcitx5Core ] ); then \
+		$(CMAKE) -S platforms/linux-fcitx5 -B "$(FCITX5_BUILD_DIR)"; \
+		$(CMAKE) --build "$(FCITX5_BUILD_DIR)" --parallel; \
+	else \
+		inc_root="$(FCITX5_SYSROOT)/usr/include/Fcitx5"; \
+		if [ -d /usr/include/Fcitx5/Core ]; then inc_root="/usr/include/Fcitx5"; fi; \
+		multiarch="x86_64-linux-gnu"; \
+		if [ "$(HOST_ARCH)" = "aarch64" ] || [ "$(HOST_ARCH)" = "arm64" ]; then multiarch="aarch64-linux-gnu"; fi; \
+		core_so=""; \
+		for f in /usr/lib/$$multiarch/libFcitx5Core.so.* /usr/lib/libFcitx5Core.so.*; do \
+			if [ -e "$$f" ]; then core_so="$$f"; break; fi; \
+		done; \
+		utils_so=""; \
+		for f in /usr/lib/$$multiarch/libFcitx5Utils.so.* /usr/lib/libFcitx5Utils.so.*; do \
+			if [ -e "$$f" ]; then utils_so="$$f"; break; fi; \
+		done; \
+		if [ -z "$$core_so" ] || [ -z "$$utils_so" ]; then \
+			$(call log_warn,Missing runtime libFcitx5Core.so / libFcitx5Utils.so); \
+			exit 1; \
+		fi; \
+		mkdir -p "$(FCITX5_BUILD_DIR)"; \
+		sed "s|@PROJECT_VERSION@|$(PROJECT_VERSION)|g" platforms/linux-fcitx5/data/bangla-addon.conf.in > "$(FCITX5_BUILD_DIR)/bangla-addon.conf"; \
+		g++ -std=c++20 -O2 -Wall -Wextra -Werror -fPIC -shared \
+			-Icore/bangla-ffi/include \
+			-I"$$inc_root/Core" -I"$$inc_root/Utils" -I"$$inc_root/Config" \
+			platforms/linux-fcitx5/src/bangla_fcitx5.cpp \
+			target/release/libbangla_ffi.a "$$core_so" "$$utils_so" \
+			-lpthread -ldl -lm -o "$(FCITX5_BUILD_DIR)/libbangla.so"; \
+	fi
 	$(Q)$(call log_ok,Fcitx5 addon built in $(FCITX5_BUILD_DIR))
 
 .PHONY: build-windows
@@ -612,20 +653,22 @@ install-user: build dict ## Install binaries, IBus component XML & desktop entry
 		exit 1; \
 	fi
 	$(Q)$(call log_step,Installing user artifacts into $(XDG_BIN_HOME) & $(XDG_DATA_HOME)...)
-	$(Q)$(INSTALL) -d "$(XDG_BIN_HOME)" "$(XDG_DATA_HOME)/ibus/component" "$(XDG_DATA_HOME)/applications" "$(XDG_DATA_HOME)/bangla-ime"
+	$(Q)$(INSTALL) -d "$(XDG_BIN_HOME)" "$(XDG_DATA_HOME)/ibus/component" "$(XDG_DATA_HOME)/applications" "$(XDG_DATA_HOME)/bangla-ime" "$(XDG_DATA_HOME)/icons/hicolor/scalable/apps"
 	$(Q)$(INSTALL) -m 755 "$(TARGET_DIR)/bangla-ibus" "$(XDG_BIN_HOME)/bangla-ibus"
 	$(Q)$(INSTALL) -m 755 "$(TARGET_DIR)/bangla-wayland" "$(XDG_BIN_HOME)/bangla-wayland"
 	$(Q)$(INSTALL) -m 755 "$(TARGET_DIR)/bangla_voice_cli" "$(XDG_BIN_HOME)/bangla-voice-cli"
-	$(Q)if [ -x "$(TARGET_DIR)/bangla-gui" ]; then \
-		$(INSTALL) -m 755 "$(TARGET_DIR)/bangla-gui" "$(XDG_BIN_HOME)/bangla-gui"; \
-	else \
-		$(call log_warn,Skipping bangla-gui binary copy (not built; install -dev libs for full link)); \
-	fi
+	$(Q)$(INSTALL) -m 644 data/icons/bangla-ime.svg "$(XDG_DATA_HOME)/icons/hicolor/scalable/apps/bangla-ime.svg"
 	$(Q)$(INSTALL) -m 644 "$(DICT_OUT)" "$(XDG_DATA_HOME)/bangla-ime/bn_seed.fst"
 	$(Q)sed "s|/usr/lib/bangla-ime/bangla-ibus|$(XDG_BIN_HOME)/bangla-ibus|g" \
 		platforms/linux-ibus/data/bangla.xml > "$(XDG_DATA_HOME)/ibus/component/bangla.xml"
-	$(Q)printf '[Desktop Entry]\nType=Application\nName=Bangla IME Settings & Tray\nComment=Offline-first Bengali Input Method Control Center\nExec="%s/bangla-gui"\nIcon=input-keyboard\nTerminal=false\nCategories=Utility;Settings;\n' \
-		"$(XDG_BIN_HOME)" > "$(XDG_DATA_HOME)/applications/bangla-ime.desktop"
+	$(Q)if [ -x "$(TARGET_DIR)/bangla-gui" ]; then \
+		$(INSTALL) -m 755 "$(TARGET_DIR)/bangla-gui" "$(XDG_BIN_HOME)/bangla-gui"; \
+		printf '[Desktop Entry]\nType=Application\nName=Bangla IME Settings & Tray\nComment=Offline-first Bengali Input Method Control Center\nExec=%s/bangla-gui\nIcon=bangla-ime\nTerminal=false\nCategories=Utility;Settings;\nStartupWMClass=bangla-gui\n' \
+			"$(XDG_BIN_HOME)" > "$(XDG_DATA_HOME)/applications/bangla-ime.desktop"; \
+		chmod 644 "$(XDG_DATA_HOME)/applications/bangla-ime.desktop"; \
+	else \
+		$(call log_warn,Skipping bangla-gui binary & launcher entry (not built)); \
+	fi
 	$(Q)$(call log_ok,User installation complete (run `ibus restart` on GNOME/X11 if using IBus))
 
 .PHONY: uninstall-user
@@ -639,6 +682,7 @@ uninstall-user: ## Remove ~/.local binaries, IBus XML, FST dict & desktop entry
 		"$(XDG_DATA_HOME)/ibus/component/bangla.xml" \
 		"$(XDG_DATA_HOME)/applications/bangla-ime.desktop" \
 		"$(XDG_DATA_HOME)/applications/bangla-voice-dictation.desktop" \
+		"$(XDG_DATA_HOME)/icons/hicolor/scalable/apps/bangla-ime.svg" \
 		"$(XDG_DATA_HOME)/bangla-ime/bn_seed.fst"
 	$(Q)rmdir "$(XDG_DATA_HOME)/bangla-ime" 2>/dev/null || true
 	$(Q)$(call log_ok,User uninstall complete)
@@ -652,23 +696,39 @@ install: build dict ## Install/stage binaries, C FFI lib/header & IBus XML (supp
 		"$(DESTDIR)$(INCLUDEDIR)" \
 		"$(DESTDIR)$(DATADIR)/bangla-ime" \
 		"$(DESTDIR)$(DATADIR)/ibus/component" \
-		"$(DESTDIR)$(DATADIR)/applications"
+		"$(DESTDIR)$(DATADIR)/applications" \
+		"$(DESTDIR)$(DATADIR)/icons/hicolor/scalable/apps" \
+		"$(DESTDIR)$(DATADIR)/pixmaps"
 	$(Q)$(INSTALL) -m 755 "$(TARGET_DIR)/bangla-ibus$(EXE_EXT)" "$(DESTDIR)$(LIBDIR)/bangla-ime/bangla-ibus$(EXE_EXT)"
 	$(Q)$(INSTALL) -m 755 "$(TARGET_DIR)/bangla-wayland$(EXE_EXT)" "$(DESTDIR)$(BINDIR)/bangla-wayland$(EXE_EXT)"
 	$(Q)$(INSTALL) -m 755 "$(TARGET_DIR)/bangla_voice_cli$(EXE_EXT)" "$(DESTDIR)$(BINDIR)/bangla-voice-cli$(EXE_EXT)"
-	$(Q)if [ -x "$(TARGET_DIR)/bangla-gui$(EXE_EXT)" ]; then \
-		$(INSTALL) -m 755 "$(TARGET_DIR)/bangla-gui$(EXE_EXT)" "$(DESTDIR)$(BINDIR)/bangla-gui$(EXE_EXT)"; \
-	fi
 	$(Q)if [ -f "$(FFI_STATIC_LIB)" ]; then $(INSTALL) -m 644 "$(FFI_STATIC_LIB)" "$(DESTDIR)$(LIBDIR)/libbangla_ffi.a"; fi
 	$(Q)if [ -f "$(FFI_SHARED_LIB)" ]; then $(INSTALL) -m 755 "$(FFI_SHARED_LIB)" "$(DESTDIR)$(LIBDIR)/libbangla_ffi.$(SHLIB_EXT)"; fi
 	$(Q)$(INSTALL) -m 644 "$(FFI_HEADER_CORE)" "$(DESTDIR)$(INCLUDEDIR)/bangla_core.h"
 	$(Q)$(INSTALL) -m 644 "$(DICT_OUT)" "$(DESTDIR)$(DATADIR)/bangla-ime/bn_seed.fst"
+	$(Q)$(INSTALL) -m 644 data/icons/bangla-ime.svg "$(DESTDIR)$(DATADIR)/icons/hicolor/scalable/apps/bangla-ime.svg"
+	$(Q)$(INSTALL) -m 644 data/icons/bangla-ime.svg "$(DESTDIR)$(DATADIR)/pixmaps/bangla-ime.svg"
 	$(Q)sed "s|/usr/lib/bangla-ime/bangla-ibus|$(LIBDIR)/bangla-ime/bangla-ibus|g" \
 		platforms/linux-ibus/data/bangla.xml > "$(DESTDIR)$(DATADIR)/ibus/component/bangla.xml"
-	$(Q)printf '[Desktop Entry]\nType=Application\nName=Bangla IME Settings & Tray\nComment=Offline-first Bengali Input Method Control Center\nExec="%s/bangla-gui"\nIcon=input-keyboard\nTerminal=false\nCategories=Utility;Settings;\n' \
-		"$(BINDIR)" > "$(DESTDIR)$(DATADIR)/applications/bangla-ime.desktop"
+	$(Q)chmod 644 "$(DESTDIR)$(DATADIR)/ibus/component/bangla.xml"
+	$(Q)if [ -x "$(TARGET_DIR)/bangla-gui$(EXE_EXT)" ]; then \
+		$(INSTALL) -m 755 "$(TARGET_DIR)/bangla-gui$(EXE_EXT)" "$(DESTDIR)$(BINDIR)/bangla-gui$(EXE_EXT)"; \
+		printf '[Desktop Entry]\nType=Application\nName=Bangla IME Settings & Tray\nComment=Offline-first Bengali Input Method Control Center\nExec=%s/bangla-gui\nIcon=bangla-ime\nTerminal=false\nCategories=Utility;Settings;\nStartupWMClass=bangla-gui\n' \
+			"$(BINDIR)" > "$(DESTDIR)$(DATADIR)/applications/bangla-ime.desktop"; \
+		chmod 644 "$(DESTDIR)$(DATADIR)/applications/bangla-ime.desktop"; \
+	fi
 	$(Q)if [ -d "$(FCITX5_BUILD_DIR)" ]; then \
-		DESTDIR="$(DESTDIR)" $(CMAKE) --install "$(FCITX5_BUILD_DIR)" --prefix "$(PREFIX)"; \
+		if [ -f "$(FCITX5_BUILD_DIR)/cmake_install.cmake" ]; then \
+			DESTDIR="$(DESTDIR)" $(CMAKE) --install "$(FCITX5_BUILD_DIR)" --prefix "$(PREFIX)"; \
+		elif [ -f "$(FCITX5_BUILD_DIR)/libbangla.so" ]; then \
+			multiarch=$$(dpkg-architecture -qDEB_HOST_MULTIARCH 2>/dev/null || case "$(HOST_ARCH)" in aarch64|arm64) echo aarch64-linux-gnu ;; *) echo x86_64-linux-gnu ;; esac); \
+			fcitx_addon_dir="$(PREFIX)/lib/$$multiarch/fcitx5"; \
+			if [ ! -d "/usr/lib/$$multiarch/fcitx5" ] && [ -d /usr/lib/fcitx5 ]; then fcitx_addon_dir="$(LIBDIR)/fcitx5"; fi; \
+			$(INSTALL) -d "$(DESTDIR)$$fcitx_addon_dir" "$(DESTDIR)$(DATADIR)/fcitx5/addon" "$(DESTDIR)$(DATADIR)/fcitx5/inputmethod"; \
+			$(INSTALL) -m 755 "$(FCITX5_BUILD_DIR)/libbangla.so" "$(DESTDIR)$$fcitx_addon_dir/libbangla.so"; \
+			$(INSTALL) -m 644 "$(FCITX5_BUILD_DIR)/bangla-addon.conf" "$(DESTDIR)$(DATADIR)/fcitx5/addon/bangla.conf"; \
+			$(INSTALL) -m 644 platforms/linux-fcitx5/data/bangla.conf "$(DESTDIR)$(DATADIR)/fcitx5/inputmethod/bangla.conf"; \
+		fi; \
 	fi
 	$(Q)$(call log_ok,Installation staged under $(DESTDIR)$(PREFIX))
 
@@ -685,6 +745,8 @@ uninstall: ## Remove installed artifacts under $(DESTDIR)$(PREFIX)
 		"$(DESTDIR)$(INCLUDEDIR)/bangla_core.h" \
 		"$(DESTDIR)$(DATADIR)/bangla-ime/bn_seed.fst" \
 		"$(DESTDIR)$(DATADIR)/ibus/component/bangla.xml" \
+		"$(DESTDIR)$(DATADIR)/icons/hicolor/scalable/apps/bangla-ime.svg" \
+		"$(DESTDIR)$(DATADIR)/pixmaps/bangla-ime.svg" \
 		"$(DESTDIR)$(DATADIR)/applications/bangla-ime.desktop"
 	$(Q)rmdir "$(DESTDIR)$(LIBDIR)/bangla-ime" "$(DESTDIR)$(DATADIR)/bangla-ime" 2>/dev/null || true
 	$(Q)$(call log_ok,Uninstall complete)
@@ -716,11 +778,50 @@ dist: build dict ffi-header-check ## Stage release bundle tarball & SHA-256 chec
 	rm -rf "$$stage"; \
 	$(call log_ok,Created $$tarball)
 
+.PHONY: deb
+deb: build dict ffi-header-check ## Build zero-setup Debian/Ubuntu .deb package under $(DIST_DIR)
+	$(Q)if ! command -v dpkg-deb >/dev/null 2>&1; then \
+		$(call log_warn,dpkg-deb not installed (Debian/Ubuntu packaging requires dpkg)); \
+		exit 1; \
+	fi
+	$(Q)if [ "$(HOST_OS)" = "Linux" ] && $(probe_fcitx5); then \
+		$(MAKE) build-fcitx5 V=$(V); \
+	fi
+	$(Q)deb_arch=$$(dpkg --print-architecture 2>/dev/null || case "$(HOST_ARCH)" in x86_64) echo amd64 ;; aarch64|arm64) echo arm64 ;; *) echo amd64 ;; esac); \
+	pkg_ver="$(PROJECT_VERSION)"; \
+	stage="$(DIST_DIR)/deb-stage-$$deb_arch"; \
+	deb_out="$(DIST_DIR)/bangla-ime_$${pkg_ver}_$${deb_arch}.deb"; \
+	$(call log_step,Building Debian package -> $$deb_out...); \
+	rm -rf "$$stage"; \
+	mkdir -p "$$stage/DEBIAN" "$$stage/etc/xdg/autostart" "$(DIST_DIR)"; \
+	$(MAKE) install DESTDIR="$$stage" PREFIX=/usr PROFILE=$(PROFILE) V=$(V); \
+	$(INSTALL) -m 755 scripts/bangla-enable-input.sh "$$stage/usr/bin/bangla-enable-input"; \
+	printf '[Desktop Entry]\nType=Application\nName=Bangla IME First-Run Setup\nComment=Enables Bangla IME input source for zero-setup F12 typing\nExec=/usr/bin/bangla-enable-input\nTerminal=false\nNoDisplay=true\nX-GNOME-Autostart-enabled=true\n' \
+		> "$$stage/etc/xdg/autostart/bangla-ime-setup.desktop"; \
+	chmod 644 "$$stage/etc/xdg/autostart/bangla-ime-setup.desktop"; \
+	if [ -x "$$stage/usr/bin/bangla-gui" ]; then \
+		printf '[Desktop Entry]\nType=Application\nName=Bangla IME Tray\nComment=Offline-first Bengali Input Method Tray & Settings\nExec=/usr/bin/bangla-gui --tray\nIcon=bangla-ime\nTerminal=false\nCategories=Utility;Settings;\nX-GNOME-Autostart-enabled=true\n' \
+			> "$$stage/etc/xdg/autostart/bangla-ime.desktop"; \
+		chmod 644 "$$stage/etc/xdg/autostart/bangla-ime.desktop"; \
+	fi; \
+	printf 'Package: bangla-ime\nVersion: %s\nSection: utils\nPriority: optional\nArchitecture: %s\nMaintainer: Bangla IME Contributors <dev@bangla.local>\nDepends: libxcb1, libxkbcommon0, libxkbcommon-x11-0\nRecommends: fcitx5 | ibus\nDescription: Offline-first Bengali IME and Voice engine\n Press F12 in any application to toggle English pass-through and Bangla.\n Supports Phonetic, Probhat, Jatiya, Smart Word-Guess Cache, and Voice.\n' \
+		"$$pkg_ver" "$$deb_arch" > "$$stage/DEBIAN/control"; \
+	printf '#!/bin/sh\nset -e\nif command -v update-desktop-database >/dev/null 2>&1; then\n  update-desktop-database -q /usr/share/applications || true\nfi\nif command -v gtk-update-icon-cache >/dev/null 2>&1; then\n  gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true\nfi\nfor bus in /run/user/*/bus; do\n  [ -S "$$bus" ] || continue\n  uid=$$(basename "$$(dirname "$$bus")")\n  case "$$uid" in ""|*[!0-9]*) continue ;; esac\n  [ "$$uid" -ge 1000 ] || continue\n  usr=$$(id -nu "$$uid" 2>/dev/null || true)\n  [ -n "$$usr" ] && [ "$$usr" != "root" ] || continue\n  homedir=$$(getent passwd "$$usr" 2>/dev/null | cut -d: -f6 || true)\n  [ -n "$$homedir" ] || continue\n  disp="$${DISPLAY:-}"\n  if [ -z "$$disp" ]; then\n    for xs in /tmp/.X11-unix/X*; do\n      [ -S "$$xs" ] || continue\n      xnum="$${xs##*/X}"\n      case "$$xnum" in *[!0-9]*|"") continue ;; esac\n      disp=":$$xnum"\n      break\n    done\n  fi\n  disp="$${disp:-:0}"\n  su -s /bin/sh "$$usr" -c '\''HOME="$$1" XDG_RUNTIME_DIR="/run/user/$$2" DBUS_SESSION_BUS_ADDRESS="unix:path=$$3" DISPLAY="$$4" /usr/bin/bangla-enable-input --force --no-gui'\'' sh "$$homedir" "$$uid" "$$bus" "$$disp" </dev/null >/dev/null 2>&1 || true\ndone\nexit 0\n' \
+		> "$$stage/DEBIAN/postinst"; \
+	chmod 755 "$$stage/DEBIAN/postinst"; \
+	dpkg-deb --build --root-owner-group "$$stage" "$$deb_out"; \
+	rm -rf "$$stage"; \
+	if command -v sha256sum >/dev/null 2>&1; then \
+		(cd "$(DIST_DIR)" && sha256sum "bangla-ime_$${pkg_ver}_$${deb_arch}.deb" > "bangla-ime_$${pkg_ver}_$${deb_arch}.deb.sha256"); \
+	fi; \
+	$(call log_ok,Created $$deb_out)
+
 .PHONY: clean-local
 clean-local: ## Clean staged binaries/dicts/dist/CMake builds while keeping Cargo cache
 	$(Q)$(call log_step,Cleaning staged artifacts inside target/...)
 	$(Q)rm -rf "$(SMOKE_BIN)" "$(DICT_OUT)" "$(FCITX5_BUILD_DIR)" "$(DIST_DIR)" \
-		target/macos-imk-build target/universal-apple-darwin target/BanglaIME.app
+		target/macos-imk-build target/universal-apple-darwin target/BanglaIME.app \
+		target/macos-pkg-stage target/macos-pkg-scripts
 
 .PHONY: clean
 clean: clean-local ## Full clean (Cargo target directory + staged artifacts)

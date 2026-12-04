@@ -194,6 +194,79 @@ pub unsafe extern "C" fn bangla_engine_set_layout(
     .unwrap_or(BANGLA_ERR_PANIC)
 }
 
+/// Returns active layout (`0 = Phonetic`, `1 = Probhat`, `2 = Jatiya`) or negative error code.
+///
+/// # Safety
+/// `engine` must be a valid non-null pointer to `BanglaEngine`.
+#[no_mangle]
+pub unsafe extern "C" fn bangla_engine_get_layout(engine: *const BanglaEngine) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if engine.is_null() {
+            return BANGLA_ERR_NULL;
+        }
+        // SAFETY: Caller guarantees valid immutable reference to non-null `engine`.
+        let handle = unsafe { &*engine };
+        i32::from(handle.inner.layout() as u8)
+    }))
+    .unwrap_or(BANGLA_ERR_PANIC)
+}
+
+/// Applies OS-adapter startup defaults (`start_bangla_mode` & live IPC sync) to `engine`.
+///
+/// # Safety
+/// `engine` must be a valid non-null pointer to `BanglaEngine`.
+#[no_mangle]
+pub unsafe extern "C" fn bangla_engine_sync_startup_mode(engine: *mut BanglaEngine) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if engine.is_null() {
+            return BANGLA_ERR_NULL;
+        }
+        // SAFETY: Caller guarantees unique mutable access to non-null `engine`.
+        let handle = unsafe { &mut *engine };
+        handle.inner.sync_startup_mode();
+        BANGLA_OK
+    }))
+    .unwrap_or(BANGLA_ERR_PANIC)
+}
+
+/// Explicitly toggles Bangla input (`active != 0`) vs English pass-through (`active == 0`).
+///
+/// # Safety
+/// `engine` must be a valid non-null pointer to `BanglaEngine`.
+#[no_mangle]
+pub unsafe extern "C" fn bangla_engine_set_bangla_mode(
+    engine: *mut BanglaEngine,
+    active: u8,
+) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if engine.is_null() {
+            return BANGLA_ERR_NULL;
+        }
+        // SAFETY: Caller guarantees unique mutable access to non-null `engine`.
+        let handle = unsafe { &mut *engine };
+        let _ = handle.inner.set_bangla_mode(active != 0);
+        BANGLA_OK
+    }))
+    .unwrap_or(BANGLA_ERR_PANIC)
+}
+
+/// Returns `1` when Bangla input mode is active, `0` in English pass-through, or `< 0` on error.
+///
+/// # Safety
+/// `engine` must be a valid non-null pointer to `BanglaEngine`.
+#[no_mangle]
+pub unsafe extern "C" fn bangla_engine_get_bangla_mode(engine: *const BanglaEngine) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if engine.is_null() {
+            return BANGLA_ERR_NULL;
+        }
+        // SAFETY: Caller guarantees valid immutable reference to non-null `engine`.
+        let handle = unsafe { &*engine };
+        i32::from(handle.inner.bangla_mode())
+    }))
+    .unwrap_or(BANGLA_ERR_PANIC)
+}
+
 /// Processes a single normalized key event.
 ///
 /// # Safety
@@ -376,7 +449,7 @@ pub unsafe extern "C" fn bangla_engine_add_autocorrect_rule(
     .unwrap_or(BANGLA_ERR_PANIC)
 }
 
-/// Clears session learned words, bigrams, custom words, and AutoCorrect rules.
+/// Clears in-memory session learned words, bigrams, custom words, and AutoCorrect rules.
 ///
 /// # Safety
 /// `engine` must be a valid non-null pointer to `BanglaEngine`.
@@ -389,6 +462,104 @@ pub unsafe extern "C" fn bangla_engine_clear_user_data(engine: *mut BanglaEngine
         // SAFETY: Caller guarantees unique mutable access to non-null `engine`.
         let handle = unsafe { &mut *engine };
         handle.inner.clear_user_data();
+        BANGLA_OK
+    }))
+    .unwrap_or(BANGLA_ERR_PANIC)
+}
+
+/// Binds an explicit cache directory for persistent `learned_cache.bin` storage.
+///
+/// # Safety
+/// `engine` and `dir_utf8` must be valid pointers (`dir_utf8` NUL-terminated UTF-8).
+#[no_mangle]
+pub unsafe extern "C" fn bangla_engine_set_cache_dir(
+    engine: *mut BanglaEngine,
+    dir_utf8: *const c_char,
+) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if engine.is_null() || dir_utf8.is_null() {
+            return BANGLA_ERR_NULL;
+        }
+        // SAFETY: Caller guarantees unique mutable access and valid NUL-terminated UTF-8 path.
+        let handle = unsafe { &mut *engine };
+        let Ok(dir_str) = unsafe { CStr::from_ptr(dir_utf8) }.to_str() else {
+            return BANGLA_ERR_INVALID_ARG;
+        };
+        handle.inner.attach_cache_dir(Path::new(dir_str));
+        BANGLA_OK
+    }))
+    .unwrap_or(BANGLA_ERR_PANIC)
+}
+
+/// Flushes dirty persistent smart word cache entries cleanly to disk.
+///
+/// # Safety
+/// `engine` must be a valid non-null pointer to `BanglaEngine`.
+#[no_mangle]
+pub unsafe extern "C" fn bangla_engine_flush_cache(engine: *mut BanglaEngine) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if engine.is_null() {
+            return BANGLA_ERR_NULL;
+        }
+        // SAFETY: Caller guarantees unique mutable access to non-null `engine`.
+        let handle = unsafe { &mut *engine };
+        match handle.inner.flush_cache() {
+            Ok(()) => BANGLA_OK,
+            Err(_) => BANGLA_ERR_IO,
+        }
+    }))
+    .unwrap_or(BANGLA_ERR_PANIC)
+}
+
+/// Clears learned smart word frequencies/contexts in memory and removes disk `learned_cache.bin`.
+///
+/// # Safety
+/// `engine` must be a valid non-null pointer to `BanglaEngine`.
+#[no_mangle]
+pub unsafe extern "C" fn bangla_engine_clear_learned_cache(engine: *mut BanglaEngine) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if engine.is_null() {
+            return BANGLA_ERR_NULL;
+        }
+        // SAFETY: Caller guarantees unique mutable access to non-null `engine`.
+        let handle = unsafe { &mut *engine };
+        handle.inner.clear_learned_cache();
+        BANGLA_OK
+    }))
+    .unwrap_or(BANGLA_ERR_PANIC)
+}
+
+/// Writes learned cache statistics into optional non-null output pointers.
+///
+/// # Safety
+/// `engine` must be valid; any non-null output pointer must be aligned and writable.
+#[no_mangle]
+pub unsafe extern "C" fn bangla_engine_cache_stats(
+    engine: *const BanglaEngine,
+    out_unigrams: *mut u64,
+    out_bigrams: *mut u64,
+    out_trigrams: *mut u64,
+    out_bytes: *mut u64,
+) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if engine.is_null() {
+            return BANGLA_ERR_NULL;
+        }
+        // SAFETY: Caller guarantees valid pointer to `engine` and valid output pointers when non-null.
+        let handle = unsafe { &*engine };
+        let stats = handle.inner.cache_stats();
+        if !out_unigrams.is_null() {
+            unsafe { *out_unigrams = stats.unigrams as u64 };
+        }
+        if !out_bigrams.is_null() {
+            unsafe { *out_bigrams = stats.bigrams as u64 };
+        }
+        if !out_trigrams.is_null() {
+            unsafe { *out_trigrams = stats.trigrams as u64 };
+        }
+        if !out_bytes.is_null() {
+            unsafe { *out_bytes = stats.file_bytes };
+        }
         BANGLA_OK
     }))
     .unwrap_or(BANGLA_ERR_PANIC)
@@ -713,6 +884,68 @@ mod tests {
             unsafe { bangla_engine_reload_default_config(engine) },
             BANGLA_OK
         );
+
+        let cache_dir = std::env::temp_dir().join(format!("bangla_ffi_cache_{}", std::process::id()));
+        let cache_cstr = std::ffi::CString::new(cache_dir.to_string_lossy().as_ref()).expect("cstr");
+        assert_eq!(
+            unsafe { bangla_engine_set_cache_dir(engine, cache_cstr.as_ptr()) },
+            BANGLA_OK
+        );
+        for &b in b"amar " {
+            let kev = BanglaKeyEvent {
+                keyval: if b == b' ' { 3 } else { 0 },
+                ascii: b,
+                modifiers: 0,
+                is_press: 1,
+            };
+            assert_eq!(unsafe { bangla_engine_process_key(engine, kev) }.status, BANGLA_OK);
+        }
+        assert_eq!(unsafe { bangla_engine_flush_cache(engine) }, BANGLA_OK);
+        let (mut u, mut bi, mut tri, mut bytes) = (0u64, 0u64, 0u64, 0u64);
+        assert_eq!(
+            unsafe { bangla_engine_cache_stats(engine, &mut u, &mut bi, &mut tri, &mut bytes) },
+            BANGLA_OK
+        );
+        assert!(u >= 1 && bytes > 20);
+        assert_eq!(unsafe { bangla_engine_clear_learned_cache(engine) }, BANGLA_OK);
+        assert_eq!(
+            unsafe { bangla_engine_cache_stats(engine, &mut u, &mut bi, &mut tri, &mut bytes) },
+            BANGLA_OK
+        );
+        assert_eq!(u, 0);
+        let _ = std::fs::remove_dir_all(&cache_dir);
+
+        // Verify F12 mode toggle & mode getters/setters over C ABI.
+        assert_eq!(unsafe { bangla_engine_get_bangla_mode(engine) }, 1);
+        assert_eq!(unsafe { bangla_engine_set_bangla_mode(engine, 0) }, BANGLA_OK);
+        assert_eq!(unsafe { bangla_engine_get_bangla_mode(engine) }, 0);
+        let en_out = unsafe {
+            bangla_engine_process_key(
+                engine,
+                BanglaKeyEvent {
+                    keyval: 0,
+                    ascii: b'k',
+                    modifiers: 0,
+                    is_press: 1,
+                },
+            )
+        };
+        assert_eq!(en_out.consume, 0);
+        let f12_out = unsafe {
+            bangla_engine_process_key(
+                engine,
+                BanglaKeyEvent {
+                    keyval: 12,
+                    ascii: 12,
+                    modifiers: 0,
+                    is_press: 1,
+                },
+            )
+        };
+        assert_eq!(f12_out.consume, 1);
+        assert_eq!(unsafe { bangla_engine_get_bangla_mode(engine) }, 1);
+        assert!(unsafe { bangla_engine_get_layout(engine) } >= 0);
+
         unsafe { bangla_engine_free(engine) };
     }
 }

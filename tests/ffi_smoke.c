@@ -7,6 +7,7 @@
 int main(void) {
     BanglaEngine *engine = bangla_engine_new();
     assert(engine != NULL);
+    assert(bangla_engine_set_cache_dir(engine, "/tmp/bangla_ffi_smoke_cache") == BANGLA_OK);
 
     const char *word = "suru";
     BanglaOutput out = {0};
@@ -39,6 +40,57 @@ int main(void) {
     assert(bangla_engine_add_autocorrect_rule(engine, "tyvm", "\xe0\xa6\xa7\xe0\xa6\xa8\xe0\xa7\x8d\xe0\xa6\xaf\xe0\xa6\xac\xe0\xa6\xbe\xe0\xa6\xa6") == BANGLA_OK);
     assert(bangla_engine_reload_default_config(engine) == BANGLA_OK);
     assert(bangla_engine_clear_user_data(engine) == BANGLA_OK);
+
+    const char *phrase = "amar ";
+    for (size_t i = 0; phrase[i] != '\0'; ++i) {
+        BanglaKeyEvent kev = {
+            .keyval = (phrase[i] == ' ') ? BANGLA_KEY_SPACE : BANGLA_KEY_CHAR,
+            .ascii = (uint8_t)phrase[i],
+            .modifiers = 0,
+            .is_press = 1,
+        };
+        assert(bangla_engine_process_key(engine, kev).status == BANGLA_OK);
+    }
+    assert(bangla_engine_flush_cache(engine) == BANGLA_OK);
+    uint64_t u_cnt = 0, b_cnt = 0, t_cnt = 0, bytes = 0;
+    assert(bangla_engine_cache_stats(engine, &u_cnt, &b_cnt, &t_cnt, &bytes) == BANGLA_OK);
+    assert(u_cnt >= 1);
+    assert(bytes > 20);
+    assert(bangla_engine_clear_learned_cache(engine) == BANGLA_OK);
+    assert(bangla_engine_cache_stats(engine, &u_cnt, &b_cnt, &t_cnt, &bytes) == BANGLA_OK);
+    assert(u_cnt == 0);
+
+    assert(bangla_engine_get_bangla_mode(engine) == 1);
+    assert(bangla_engine_set_bangla_mode(engine, 0) == BANGLA_OK);
+    assert(bangla_engine_get_bangla_mode(engine) == 0);
+    BanglaKeyEvent en_ev = {
+        .keyval = BANGLA_KEY_CHAR,
+        .ascii = (uint8_t)'a',
+        .modifiers = 0,
+        .is_press = 1,
+    };
+    assert(bangla_engine_process_key(engine, en_ev).consume == 0);
+    BanglaKeyEvent f12_ev = {
+        .keyval = BANGLA_KEY_FUNCTION,
+        .ascii = 12,
+        .modifiers = 0,
+        .is_press = 1,
+    };
+    assert(bangla_engine_process_key(engine, f12_ev).consume == 1);
+    assert(bangla_engine_get_bangla_mode(engine) == 1);
+    assert(bangla_engine_get_layout(engine) >= 0);
+
+    // Verify Numpad Decimal (`BANGLA_MOD_KEYPAD`) emits ASCII '.' even while composing.
+    BanglaKeyEvent kp_dot = {
+        .keyval = BANGLA_KEY_CHAR,
+        .ascii = (uint8_t)'.',
+        .modifiers = BANGLA_MOD_KEYPAD,
+        .is_press = 1,
+    };
+    BanglaOutput kp_out = bangla_engine_process_key(engine, kp_dot);
+    assert(kp_out.status == BANGLA_OK);
+    assert(kp_out.consume == 1);
+    assert(kp_out.commit_len == 1 && kp_out.commit_utf8[0] == '.');
 
     bangla_engine_free(engine);
 

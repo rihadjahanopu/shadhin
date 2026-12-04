@@ -54,14 +54,16 @@ enum BanglaKeyCode {
     BANGLA_KEY_RIGHT = 9,
     BANGLA_KEY_PAGE_UP = 10,
     BANGLA_KEY_PAGE_DOWN = 11,
+    BANGLA_KEY_FUNCTION = 12,
     BANGLA_KEY_UNKNOWN = 255
 };
 
 enum BanglaModifiers {
-    BANGLA_MOD_SHIFT = 1u << 0,
-    BANGLA_MOD_CTRL  = 1u << 1,
-    BANGLA_MOD_ALT   = 1u << 2,
-    BANGLA_MOD_SUPER = 1u << 3
+    BANGLA_MOD_SHIFT  = 1u << 0,
+    BANGLA_MOD_CTRL   = 1u << 1,
+    BANGLA_MOD_ALT    = 1u << 2,
+    BANGLA_MOD_SUPER  = 1u << 3,
+    BANGLA_MOD_KEYPAD = 1u << 4
 };
 
 typedef struct BanglaKeyEvent {
@@ -88,6 +90,10 @@ BanglaEngine *bangla_engine_new_with_dict_path(const char *dict_path_utf8);
 void bangla_engine_free(BanglaEngine *engine);
 
 int32_t bangla_engine_set_layout(BanglaEngine *engine, uint8_t layout);
+int32_t bangla_engine_get_layout(const BanglaEngine *engine);
+int32_t bangla_engine_sync_startup_mode(BanglaEngine *engine);
+int32_t bangla_engine_set_bangla_mode(BanglaEngine *engine, uint8_t active);
+int32_t bangla_engine_get_bangla_mode(const BanglaEngine *engine);
 int32_t bangla_engine_add_user_word(
     BanglaEngine *engine,
     const char *word_utf8,
@@ -104,6 +110,19 @@ int32_t bangla_engine_add_autocorrect_rule(
     const char *bangla_utf8
 );
 int32_t bangla_engine_clear_user_data(BanglaEngine *engine);
+int32_t bangla_engine_set_cache_dir(
+    BanglaEngine *engine,
+    const char *dir_utf8
+);
+int32_t bangla_engine_flush_cache(BanglaEngine *engine);
+int32_t bangla_engine_clear_learned_cache(BanglaEngine *engine);
+int32_t bangla_engine_cache_stats(
+    const BanglaEngine *engine,
+    uint64_t *out_unigrams,
+    uint64_t *out_bigrams,
+    uint64_t *out_trigrams,
+    uint64_t *out_bytes
+);
 int32_t bangla_engine_reload_default_config(BanglaEngine *engine);
 BanglaOutput bangla_engine_process_key(BanglaEngine *engine, BanglaKeyEvent event);
 BanglaOutput bangla_engine_reset(BanglaEngine *engine);

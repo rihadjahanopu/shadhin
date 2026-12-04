@@ -25,9 +25,27 @@ public:
     BanglaSession& operator=(const BanglaSession&) = delete;
 
     BanglaEngine* handle() const noexcept { return engine_; }
+    bool updateEntryLayout(uint8_t entryLayout) noexcept {
+        if (!has_entry_layout_) {
+            has_entry_layout_ = true;
+            last_entry_layout_ = entryLayout;
+            return entryLayout != BANGLA_LAYOUT_PHONETIC;
+        }
+        if (last_entry_layout_ != entryLayout) {
+            last_entry_layout_ = entryLayout;
+            return true;
+        }
+        return false;
+    }
+
+    bool candidatesVisible() const noexcept { return candidates_visible_; }
+    void setCandidatesVisible(bool visible) noexcept { candidates_visible_ = visible; }
 
 private:
     BanglaEngine* engine_ = nullptr;
+    bool has_entry_layout_ = false;
+    uint8_t last_entry_layout_ = BANGLA_LAYOUT_PHONETIC;
+    bool candidates_visible_ = false;
 };
 
 class BanglaEnginePlugin final : public fcitx::InputMethodEngineV2 {
@@ -39,6 +57,8 @@ public:
     void keyEvent(const fcitx::InputMethodEntry& entry, fcitx::KeyEvent& event) override;
     void reset(const fcitx::InputMethodEntry& entry, fcitx::InputContextEvent& event) override;
     void deactivate(const fcitx::InputMethodEntry& entry, fcitx::InputContextEvent& event) override;
+    std::string subMode(const fcitx::InputMethodEntry& entry, fcitx::InputContext& inputContext) override;
+    std::string subModeLabelImpl(const fcitx::InputMethodEntry& entry, fcitx::InputContext& inputContext) override;
 
 private:
     fcitx::Instance* instance_;

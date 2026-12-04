@@ -57,6 +57,15 @@ jobs:
       - name: Run dependency license hygiene audit
         run: cargo metadata --format-version=1 | python3 scripts/audit_licenses.py
 
+      - name: Build zero-setup Linux Debian package (.deb)
+        run: make deb REQUIRE_GUI_LINK=1
+
+      - name: Upload Linux .deb Package Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: bangla-ime-linux-amd64-deb
+          path: target/dist/*.deb
+
   windows-tsf:
     runs-on: windows-latest
     steps:
@@ -68,8 +77,10 @@ jobs:
       - name: Run Windows unit & GUI tests
         run: cargo test -p bangla-core -p bangla-ffi -p bangla-voice -p bangla-windows-tsf -p bangla-gui-support -p bangla-gui --lib
 
-      - name: Build Windows TSF COM DLL (MSVC release + PE icon resource ID 1)
-        run: cargo build --release -p bangla-windows-tsf --target x86_64-pc-windows-msvc
+      - name: Build Windows TSF COM DLL & desktop binaries (MSVC release)
+        run: |
+          cargo build --release -p bangla-windows-tsf -p bangla-gui -p bangla-voice --target x86_64-pc-windows-msvc
+          cargo run -p bangla-dict-builder -- --input data/bn_words.tsv --output target/bn_seed.fst
 
       - name: Verify TSF COM exports
         shell: pwsh
@@ -84,6 +95,24 @@ jobs:
             }
           }
 
+      - name: Build Windows Zero-Setup Installer (.exe)
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress | Out-Host
+          }
+          & $iscc platforms\windows-tsf\installer\BanglaIME.iss
+          if (-not (Test-Path "target\dist\BanglaIME-Setup-Windows-x64.exe")) {
+            throw "Missing BanglaIME-Setup-Windows-x64.exe"
+          }
+
+      - name: Upload Windows Installer Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: bangla-ime-windows-x64-installer
+          path: target/dist/BanglaIME-Setup-Windows-x64.exe
+
   macos-imk:
     runs-on: macos-latest
     steps:
@@ -97,9 +126,17 @@ jobs:
           cargo test -p bangla-core -p bangla-ffi -p bangla-voice -p bangla-gui-support -p bangla-gui --lib
           cargo check -p bangla-gui
 
-      - name: Build Universal Binary BanglaIME.app and verify entitlements
+      - name: Build Universal Binary BanglaIME.app, verify entitlements & package .pkg
         run: |
-          chmod +x platforms/macos-imk/scripts/build-macos-universal.sh
+          chmod +x platforms/macos-imk/scripts/build-macos-universal.sh platforms/macos-imk/scripts/package-macos-pkg.sh
           ./platforms/macos-imk/scripts/build-macos-universal.sh
           plutil -lint target/BanglaIME.app/Contents/Info.plist
           codesign --verify --deep --strict target/BanglaIME.app
+          ./platforms/macos-imk/scripts/package-macos-pkg.sh
+          pkgutil --check-signature target/dist/BanglaIME-macOS-Universal.pkg || test -f target/dist/BanglaIME-macOS-Universal.pkg
+
+      - name: Upload macOS Installer Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: bangla-ime-macos-universal-pkg
+          path: target/dist/BanglaIME-macOS-Universal.pkg

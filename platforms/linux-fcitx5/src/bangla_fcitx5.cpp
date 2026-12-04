@@ -5,6 +5,7 @@
 #include <fcitx-utils/key.h>
 #include <fcitx-utils/keysym.h>
 #include <fcitx-utils/textformatflags.h>
+#include <fcitx/addonmanager.h>
 #include <fcitx/candidatelist.h>
 #include <fcitx/inputpanel.h>
 #include <fcitx/text.h>
@@ -19,15 +20,9 @@ namespace {
 
 class BanglaCandidateWord final : public fcitx::CandidateWord {
 public:
-    BanglaCandidateWord(BanglaEngine* engine,
-                        size_t index,
-                        std::string label_text,
-                        std::string word_text)
+    BanglaCandidateWord(BanglaEngine* engine, size_t index, std::string word_text)
         : engine_(engine), index_(index) {
         setText(fcitx::Text(word_text));
-        if (!label_text.empty()) {
-            setComment(fcitx::Text(label_text));
-        }
     }
 
     void select(fcitx::InputContext* ic) const override {
@@ -114,7 +109,32 @@ bool translateFcitxKey(const fcitx::KeyEvent& event, BanglaKeyEvent* out) {
     case FcitxKey_Page_Down:
         out->keyval = BANGLA_KEY_PAGE_DOWN;
         return true;
+    case FcitxKey_KP_Multiply:
+    case FcitxKey_KP_Add:
+    case FcitxKey_KP_Separator:
+    case FcitxKey_KP_Subtract:
+    case FcitxKey_KP_Decimal:
+    case FcitxKey_KP_Divide: {
+        static_assert(FcitxKey_KP_Divide - FcitxKey_KP_Multiply == 5,
+                      "contiguous X11 keypad operator keysyms");
+        static constexpr uint8_t kKeypadOps[] = {'*', '+', ',', '-', '.', '/'};
+        out->keyval = BANGLA_KEY_CHAR;
+        out->ascii = kKeypadOps[sym - FcitxKey_KP_Multiply];
+        out->modifiers |= BANGLA_MOD_KEYPAD;
+        return true;
+    }
     default:
+        if (sym >= FcitxKey_KP_0 && sym <= FcitxKey_KP_9) {
+            out->keyval = BANGLA_KEY_CHAR;
+            out->ascii = static_cast<uint8_t>('0' + (sym - FcitxKey_KP_0));
+            out->modifiers |= BANGLA_MOD_KEYPAD;
+            return true;
+        }
+        if (sym >= FcitxKey_F1 && sym <= FcitxKey_F12) {
+            out->keyval = BANGLA_KEY_FUNCTION;
+            out->ascii = static_cast<uint8_t>(sym - FcitxKey_F1 + 1);
+            return true;
+        }
         if (sym >= 0x21 && sym <= 0x7E) {
             out->keyval = BANGLA_KEY_CHAR;
             out->ascii = static_cast<uint8_t>(sym);
@@ -135,11 +155,52 @@ uint8_t layoutFromEntry(const fcitx::InputMethodEntry& entry) {
     return BANGLA_LAYOUT_PHONETIC;
 }
 
+void applyCandidateList(fcitx::InputContext* ic, BanglaSession* session, const BanglaOutput& out) {
+    if (!ic || !session) {
+        return;
+    }
+    if (out.candidate_count == 0) {
+        if (session->candidatesVisible()) {
+            ic->inputPanel().setCandidateList(nullptr);
+            session->setCandidatesVisible(false);
+        }
+        return;
+    }
+    auto cands = std::make_unique<fcitx::CommonCandidateList>();
+    cands->setPageSize(9);
+    cands->setLayoutHint(fcitx::CandidateLayoutHint::Vertical);
+    std::vector<std::string> labels;
+    labels.reserve(out.candidate_count);
+    for (size_t i = 0; i < out.candidate_count; ++i) {
+        size_t len = 0;
+        const uint8_t* ptr = bangla_engine_get_candidate(session->handle(), i, &len);
+        if (ptr && len > 0) {
+            std::string word(reinterpret_cast<const char*>(ptr), len);
+            labels.push_back(std::to_string(i + 1) + ". ");
+            cands->append<BanglaCandidateWord>(session->handle(), i, std::move(word));
+        }
+    }
+    if (cands->empty()) {
+        ic->inputPanel().setCandidateList(nullptr);
+        session->setCandidatesVisible(false);
+        return;
+    }
+    cands->setLabels(labels);
+    if (out.selected_candidate < static_cast<size_t>(cands->size())) {
+        cands->setGlobalCursorIndex(static_cast<int>(out.selected_candidate));
+    }
+    ic->inputPanel().setCandidateList(std::move(cands));
+    session->setCandidatesVisible(true);
+}
+
 } // namespace
 
 BanglaSession::BanglaSession(uint8_t layout) : engine_(bangla_engine_new()) {
     if (engine_) {
-        bangla_engine_set_layout(engine_, layout);
+        bangla_engine_sync_startup_mode(engine_);
+        if (layout != BANGLA_LAYOUT_PHONETIC) {
+            bangla_engine_set_layout(engine_, layout);
+        }
     }
 }
 
@@ -169,7 +230,10 @@ void BanglaEnginePlugin::activate(const fcitx::InputMethodEntry& entry, fcitx::I
     auto* session = ic ? ic->propertyFor(&factory_) : nullptr;
     if (session && session->handle()) {
         bangla_engine_reload_default_config(session->handle());
-        bangla_engine_set_layout(session->handle(), layoutFromEntry(entry));
+        const uint8_t entryLayout = layoutFromEntry(entry);
+        if (session->updateEntryLayout(entryLayout)) {
+            bangla_engine_set_layout(session->handle(), entryLayout);
+        }
     }
     if (voice_client_) {
         bangla_voice_client_sync_baseline(voice_client_);
@@ -199,7 +263,10 @@ void BanglaEnginePlugin::keyEvent(const fcitx::InputMethodEntry& entry, fcitx::K
         return;
     }
 
-    bangla_engine_set_layout(session->handle(), layoutFromEntry(entry));
+    const uint8_t entryLayout = layoutFromEntry(entry);
+    if (session->updateEntryLayout(entryLayout)) {
+        bangla_engine_set_layout(session->handle(), entryLayout);
+    }
 
     BanglaKeyEvent kev{};
     if (!translateFcitxKey(event, &kev)) {
@@ -207,11 +274,24 @@ void BanglaEnginePlugin::keyEvent(const fcitx::InputMethodEntry& entry, fcitx::K
     }
 
     const BanglaOutput out = bangla_engine_process_key(session->handle(), kev);
-    if (out.status != BANGLA_OK || !out.consume) {
+    if (out.status != BANGLA_OK) {
+        return;
+    }
+    if (!out.consume) {
+        if (ic && (out.candidate_count > 0 || session->candidatesVisible())) {
+            applyCandidateList(ic, session, out);
+            ic->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
+        }
+        if (ic && kev.keyval == BANGLA_KEY_FUNCTION) {
+            ic->updateUserInterface(fcitx::UserInterfaceComponent::StatusArea);
+        }
         return;
     }
 
     applyOutput(ic, session, out);
+    if (ic && (kev.keyval == BANGLA_KEY_FUNCTION || (kev.modifiers & (BANGLA_MOD_CTRL | BANGLA_MOD_SHIFT)) != 0)) {
+        ic->updateUserInterface(fcitx::UserInterfaceComponent::StatusArea);
+    }
     event.filterAndAccept();
 }
 
@@ -220,6 +300,7 @@ void BanglaEnginePlugin::reset(const fcitx::InputMethodEntry&, fcitx::InputConte
     auto* session = ic ? ic->propertyFor(&factory_) : nullptr;
     if (session && session->handle()) {
         bangla_engine_reset(session->handle());
+        session->setCandidatesVisible(false);
     }
     if (ic) {
         ic->inputPanel().reset();
@@ -261,28 +342,35 @@ void BanglaEnginePlugin::applyOutput(fcitx::InputContext* ic, BanglaSession* ses
         } else {
             ic->inputPanel().setPreedit(preedit);
         }
-
-        if (out.candidate_count > 0) {
-            auto cands = std::make_unique<fcitx::CommonCandidateList>();
-            cands->setPageSize(9);
-            for (size_t i = 0; i < out.candidate_count; ++i) {
-                size_t len = 0;
-                const uint8_t* ptr = bangla_engine_get_candidate(session->handle(), i, &len);
-                if (ptr && len > 0) {
-                    std::string word(reinterpret_cast<const char*>(ptr), len);
-                    std::string label = std::to_string(i + 1) + ". ";
-                    cands->append<BanglaCandidateWord>(session->handle(), i, label, std::move(word));
-                }
-            }
-            if (out.selected_candidate < static_cast<size_t>(cands->size())) {
-                cands->setGlobalCursorIndex(static_cast<int>(out.selected_candidate));
-            }
-            ic->inputPanel().setCandidateList(std::move(cands));
-        }
     }
+
+    applyCandidateList(ic, session, out);
 
     ic->updatePreedit();
     ic->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
+}
+
+std::string BanglaEnginePlugin::subMode(const fcitx::InputMethodEntry&, fcitx::InputContext& ic) {
+    auto* session = ic.propertyFor(&factory_);
+    if (!session || !session->handle() || bangla_engine_get_bangla_mode(session->handle()) != 1) {
+        return "English (F12 -> বাংলা)";
+    }
+    switch (bangla_engine_get_layout(session->handle())) {
+    case BANGLA_LAYOUT_PROBHAT:
+        return "বাংলা Probhat";
+    case BANGLA_LAYOUT_JATIYA:
+        return "বাংলা Jatiya";
+    default:
+        return "বাংলা Phonetic";
+    }
+}
+
+std::string BanglaEnginePlugin::subModeLabelImpl(const fcitx::InputMethodEntry&, fcitx::InputContext& ic) {
+    auto* session = ic.propertyFor(&factory_);
+    if (session && session->handle() && bangla_engine_get_bangla_mode(session->handle()) == 1) {
+        return "বা";
+    }
+    return "EN";
 }
 
 void BanglaEnginePlugin::pollVoiceEvents(fcitx::InputContext* ic) {

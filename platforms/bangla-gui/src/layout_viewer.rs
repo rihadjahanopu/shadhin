@@ -45,6 +45,7 @@ pub struct LayoutViewerWindow {
 
 impl LayoutViewerWindow {
     pub fn new(state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
+        cx.observe(&state, |_, _, cx| cx.notify()).detach();
         let layout = state.read(cx).draft.layout;
         let search_field = cx.new(|cx| TextField::new("", "Filter Bengali glyph or key (e.g. ক, ক্ষ, া, k)...", cx));
         let composer_field = cx.new(|cx| TextField::new("", "Click keycaps or Avro Mouse palette to compose Bangla...", cx));

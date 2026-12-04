@@ -90,9 +90,11 @@ unsafe extern "system" fn voice_poll_timer_proc(_hwnd: HWND, _msg: u32, timer_id
 
 impl TextServiceState {
     fn new(hinstance: HINSTANCE) -> Self {
-        let mut engine = Engine::new();
-        let mut last_config_mtime = None;
-        engine.reload_default_config_if_changed(&mut last_config_mtime);
+        #[cfg(not(test))]
+        let engine = Engine::with_os_adapter_defaults();
+        #[cfg(test)]
+        let engine = Engine::new();
+        let last_config_mtime = None;
         Self {
             hinstance,
             engine,
@@ -374,9 +376,10 @@ impl ITfKeyEventSink_Impl for BanglaTextService_Impl {
         wparam: WPARAM,
         _lparam: LPARAM,
     ) -> Result<BOOL> {
-        let Ok(st) = self.inner.try_borrow() else {
+        let Ok(mut st) = self.inner.try_borrow_mut() else {
             return Ok(BOOL(0));
         };
+        st.engine.sync_live_mode_if_changed();
         let vk = wparam.0 as u32;
         let (shift, ctrl, alt, win, caps) = TextServiceState::key_modifiers_snapshot();
         let voice_hk = st.engine.config().voice_hotkey;
@@ -385,12 +388,24 @@ impl ITfKeyEventSink_Impl for BanglaTextService_Impl {
                 return Ok(BOOL(1));
             }
         }
-        if is_non_intercepted_modifier_combo(shift, ctrl, alt, win, st.engine.is_composing(), vk) {
-            if let Some(ev_hk) = vk_to_key_event(vk, shift, ctrl, alt, win, caps, true) {
-                if voice_hk.matches_combo(ev_hk.ascii, ctrl, alt, shift, win) {
-                    return Ok(BOOL(1));
-                }
+        if let Some(ev_hk) = vk_to_key_event(vk, shift, ctrl, alt, win, caps, true) {
+            let cfg = st.engine.config();
+            if voice_hk.matches_combo(ev_hk.ascii, ctrl, alt, shift, win)
+                || (cfg.enable_mode_hotkey
+                    && cfg
+                        .mode_hotkey
+                        .matches_key_event(ev_hk.code, ev_hk.ascii, ev_hk.modifiers))
+                || cfg
+                    .cycle_layout_hotkey
+                    .matches_key_event(ev_hk.code, ev_hk.ascii, ev_hk.modifiers)
+            {
+                return Ok(BOOL(1));
             }
+        }
+        if !st.engine.bangla_mode() {
+            return Ok(BOOL(0));
+        }
+        if is_non_intercepted_modifier_combo(shift, ctrl, alt, win, st.engine.is_composing(), vk) {
             return Ok(BOOL(0));
         }
         let Some(ev) = vk_to_key_event(vk, shift, ctrl, alt, win, caps, true) else {
@@ -408,14 +423,16 @@ impl ITfKeyEventSink_Impl for BanglaTextService_Impl {
                         || (ch == '|' && st.engine.config().phonetic.pipe_to_dot)
                 }
             }
-            bangla_core::KeyCode::Backspace
-            | bangla_core::KeyCode::Enter
-            | bangla_core::KeyCode::Space
-            | bangla_core::KeyCode::Escape
+            bangla_core::KeyCode::Enter => st.engine.is_composing(),
+            bangla_core::KeyCode::Backspace | bangla_core::KeyCode::Space => {
+                st.engine.is_composing() || st.engine.has_pending_fixed_word()
+            }
+            bangla_core::KeyCode::Escape
             | bangla_core::KeyCode::Up
-            | bangla_core::KeyCode::Down => st.engine.is_composing(),
+            | bangla_core::KeyCode::Down => st.engine.is_composing() || st.engine.has_candidates(),
             bangla_core::KeyCode::Tab => {
-                st.engine.is_composing() && st.engine.config().phonetic.tab_browses_candidates
+                (st.engine.is_composing() || st.engine.has_candidates())
+                    && st.engine.config().phonetic.tab_browses_candidates
             }
             _ => false,
         };
@@ -465,26 +482,39 @@ impl ITfKeyEventSink_Impl for BanglaTextService_Impl {
             }
         }
 
-        let (action, client_id, tracker) = {
+        let (action, client_id, tracker, needs_edit_session) = {
             let Ok(mut st) = self.inner.try_borrow_mut() else {
                 return Ok(BOOL(0));
             };
             let action = st.engine.process_key(ev);
             if !action.consume {
+                if let Some(popup) = &st.popup {
+                    if action.candidates.is_empty() {
+                        popup.hide();
+                    } else {
+                        let rect = st.tracker.try_borrow().map(|t| t.last_rect).unwrap_or_default();
+                        popup.update_and_position(&action.candidates, action.selected_candidate, rect);
+                    }
+                }
                 return Ok(BOOL(0));
             }
-            (action, st.client_id, Rc::clone(&st.tracker))
+            let has_active_comp = st.tracker.try_borrow().map(|t| t.active.is_some()).unwrap_or(false);
+            let needs_edit_session =
+                !action.commit.is_empty() || !action.preedit.is_empty() || has_active_comp;
+            (action, st.client_id, Rc::clone(&st.tracker), needs_edit_session)
         };
-        // RefMut<TextServiceState> is intentionally released before RequestEditSession
-        // so synchronous reentrant callbacks (e.g. OnCompositionTerminated) never fail to borrow.
-        let comp_sink = self.to_interface::<ITfCompositionSink>();
+        if needs_edit_session {
+            // RefMut<TextServiceState> is intentionally released before RequestEditSession
+            // so synchronous reentrant callbacks (e.g. OnCompositionTerminated) never fail to borrow.
+            let comp_sink = self.to_interface::<ITfCompositionSink>();
 
-        let session: ITfEditSession =
-            ApplyActionEditSession::new(context.clone(), comp_sink, action.clone(), Rc::clone(&tracker))
-                .into();
-        let _ = unsafe {
-            context.RequestEditSession(client_id, &session, TF_ES_SYNC | TF_ES_READWRITE)
-        };
+            let session: ITfEditSession =
+                ApplyActionEditSession::new(context.clone(), comp_sink, action.clone(), Rc::clone(&tracker))
+                    .into();
+            let _ = unsafe {
+                context.RequestEditSession(client_id, &session, TF_ES_SYNC | TF_ES_READWRITE)
+            };
+        }
 
         let rect = tracker
             .try_borrow()
@@ -492,7 +522,7 @@ impl ITfKeyEventSink_Impl for BanglaTextService_Impl {
             .unwrap_or_default();
         if let Ok(st) = self.inner.try_borrow() {
             if let Some(popup) = &st.popup {
-                if action.candidates.is_empty() || action.preedit.is_empty() {
+                if action.candidates.is_empty() {
                     popup.hide();
                 } else {
                     popup.update_and_position(&action.candidates, action.selected_candidate, rect);

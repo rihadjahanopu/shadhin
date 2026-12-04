@@ -1,9 +1,9 @@
 //! COM CLSID registry registration, TSF language profiles, and AppContainer category tags.
 
-use windows::core::{GUID, PCWSTR};
-use windows::Win32::Foundation::{E_FAIL, HMODULE, MAX_PATH};
+use windows::core::{BOOL, GUID, PCSTR, PCWSTR};
+use windows::Win32::Foundation::{FreeLibrary, E_FAIL, HMODULE, MAX_PATH};
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
-use windows::Win32::System::LibraryLoader::GetModuleFileNameW;
+use windows::Win32::System::LibraryLoader::{GetModuleFileNameW, GetProcAddress, LoadLibraryW};
 use windows::Win32::System::Registry::{
     RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegSetValueExW, HKEY, HKEY_CLASSES_ROOT,
     KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ,
@@ -18,8 +18,8 @@ use windows::Win32::UI::TextServices::{
 };
 
 use crate::keymap::{
-    clsid_registry_path, CLSID_BANGLA_TIP_BYTES, GUID_BANGLA_PROFILE_PHONETIC_BYTES, LANGID_BN_BD,
-    LANGID_BN_IN,
+    clsid_registry_path, format_guid, CLSID_BANGLA_TIP_BYTES, GUID_BANGLA_PROFILE_PHONETIC_BYTES,
+    LANGID_BN_BD, LANGID_BN_IN,
 };
 
 pub const CLSID_BANGLA_TIP: GUID = GUID::from_values(
@@ -145,10 +145,50 @@ pub fn register_server(hmodule: HMODULE) -> windows::core::Result<()> {
         }
     }
 
+    activate_tip_profile(true);
+
     Ok(())
 }
 
+/// Enables/selects (or removes) the `bn-BD` TSF keyboard profile via `input.dll` so users can
+/// press `F12` right away without visiting Windows Language Settings.
+fn activate_tip_profile(install: bool) {
+    type TipFn = unsafe extern "system" fn(PCWSTR, u32) -> BOOL;
+    let tip_desc = format!(
+        "{:04X}:{}{}",
+        LANGID_BN_BD,
+        format_guid(CLSID_BANGLA_TIP_BYTES),
+        format_guid(GUID_BANGLA_PROFILE_PHONETIC_BYTES)
+    );
+    let tip_w = to_wide_nul(&tip_desc);
+    let input_dll_w = to_wide_nul("input.dll");
+
+    unsafe {
+        let Ok(hmod) = LoadLibraryW(PCWSTR(input_dll_w.as_ptr())) else {
+            return;
+        };
+        if let Some(proc_addr) =
+            GetProcAddress(hmod, PCSTR(c"InstallLayoutOrTip".as_ptr() as *const u8))
+        {
+            let install_fn: TipFn = core::mem::transmute(proc_addr);
+            let flags = if install { 0 } else { 1 }; // ILOT_DEFAULT = 0, ILOT_UNINSTALL = 1
+            let _ = install_fn(PCWSTR(tip_w.as_ptr()), flags);
+        }
+        if install {
+            if let Some(proc_addr) = GetProcAddress(
+                hmod,
+                PCSTR(c"SetDefaultLayoutOrTip".as_ptr() as *const u8),
+            ) {
+                let default_fn: TipFn = core::mem::transmute(proc_addr);
+                let _ = default_fn(PCWSTR(tip_w.as_ptr()), 0);
+            }
+        }
+        let _ = FreeLibrary(hmod);
+    }
+}
+
 pub fn unregister_server() -> windows::core::Result<()> {
+    activate_tip_profile(false);
     unsafe {
         if let Ok(cat_mgr) =
             CoCreateInstance::<_, ITfCategoryMgr>(&CLSID_TF_CategoryMgr, None, CLSCTX_INPROC_SERVER)

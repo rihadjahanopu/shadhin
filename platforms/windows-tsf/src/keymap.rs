@@ -116,6 +116,31 @@ pub fn vk_to_key_event(
         VK_UP => (KeyCode::Up, 0),
         VK_RIGHT => (KeyCode::Right, 0),
         VK_DOWN => (KeyCode::Down, 0),
+        0x70..=0x7B => (KeyCode::Function, (vk - 0x70 + 1) as u8), // VK_F1..VK_F12
+        0x60..=0x69 => {
+            return Some(KeyEvent {
+                code: KeyCode::Char,
+                ascii: b'0' + (vk - 0x60) as u8,
+                modifiers: modifiers | Modifiers::KEYPAD,
+                is_press,
+            });
+        }
+        0x6A..=0x6F => {
+            let ch = match vk {
+                0x6A => b'*',
+                0x6B => b'+',
+                0x6C => b',',
+                0x6D => b'-',
+                0x6E => b'.',
+                _ => b'/',
+            };
+            return Some(KeyEvent {
+                code: KeyCode::Char,
+                ascii: ch,
+                modifiers: modifiers | Modifiers::KEYPAD,
+                is_press,
+            });
+        }
         0x30..=0x39 => {
             let shifted = match vk {
                 0x31 => b'!',
@@ -202,6 +227,18 @@ mod tests {
 
         let colon = vk_to_key_event(VK_OEM_1, true, false, false, false, false, true).unwrap();
         assert_eq!(colon.ascii, b':');
+
+        let f12 = vk_to_key_event(0x7B, false, false, false, false, false, true).unwrap();
+        assert_eq!(f12.code, KeyCode::Function);
+        assert_eq!(f12.ascii, 12);
+
+        let kp_dot = vk_to_key_event(0x6E, false, false, false, false, false, true).unwrap();
+        assert_eq!(kp_dot.ascii, b'.');
+        assert!(kp_dot.modifiers.contains(Modifiers::KEYPAD));
+
+        let kp_7 = vk_to_key_event(0x67, false, false, false, false, false, true).unwrap();
+        assert_eq!(kp_7.ascii, b'7');
+        assert!(kp_7.modifiers.contains(Modifiers::KEYPAD));
 
         assert!(vk_to_key_event(VK_SHIFT, true, false, false, false, false, true).is_none());
     }

@@ -242,10 +242,37 @@ fn user_overlay_dictionary_and_session_bigrams_work() {
         assert_eq!(picked.commit, "বাসা");
     }
 
-    // Sentence boundary resets previous word context cleanly.
+    // Sentence boundary resets previous word context cleanly ('.' shows live '।' preview so '.`' -> '.').
     let dot = engine.process_key(press_char('.'));
-    assert_eq!(dot.commit, "।");
+    assert!(dot.consume);
+    assert_eq!(dot.preedit, "।");
+    let flushed_dot = engine.commit_preedit();
+    assert_eq!(flushed_dot.commit, "।");
     assert_eq!(engine.last_committed_word(), "");
+
+    // Live `.` + `` ` `` produces literal `.`, decimals `১.৫`, Numpad `.` -> `.`, `$` -> `৳`, `:` vs `:`+`` ` ``.
+    assert_eq!(type_str(&mut engine, "D.` "), "ড. ");
+    assert_eq!(type_str(&mut engine, "Dr.` "), "ড্র. ");
+    assert_eq!(type_str(&mut engine, "1.`5 "), "১.৫ ");
+    assert_eq!(type_str(&mut engine, ": :` $100"), "ঃ : ৳১০০");
+    for ch in "ami".chars() {
+        engine.process_key(press_char(ch));
+    }
+    let kp_dot = engine.process_key(KeyEvent {
+        code: KeyCode::Char,
+        ascii: b'.',
+        modifiers: Modifiers::KEYPAD,
+        is_press: true,
+    });
+    assert!(kp_dot.consume);
+    assert_eq!(kp_dot.commit, "আমি.");
+
+    // Unindexed custom word stays #1 over longer dictionary prefix matches on Space.
+    for ch in "riha".chars() {
+        engine.process_key(press_char(ch));
+    }
+    let custom_sp = engine.process_key(press_code(KeyCode::Space));
+    assert_eq!(custom_sp.commit, "রিহা ");
 }
 
 #[test]
@@ -394,4 +421,221 @@ proptest! {
         }
         let _ = HashMap::<String, usize>::new();
     }
+}
+
+#[test]
+fn smart_cache_persists_frecency_prefix_and_clears_disk_file() {
+    let dir = std::env::temp_dir().join(format!(
+        "bangla_smart_cache_test_{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("time")
+            .as_nanos()
+    ));
+    fs::create_dir_all(&dir).expect("mkdir");
+
+    {
+        let mut engine = Engine::new();
+        engine.attach_cache_dir(&dir);
+        assert!(engine.add_user_word("কোটলিন", 900_000));
+        for _ in 0..4 {
+            for ch in "koTlin".chars() {
+                engine.process_key(press_char(ch));
+            }
+            let sp = engine.process_key(press_code(KeyCode::Space));
+            assert!(sp.commit.contains("কোটলিন"), "got {}", sp.commit);
+            engine.process_key(press_char('.'));
+        }
+        engine.flush_cache().expect("flush learned_cache.bin");
+        assert!(dir.join(bangla_core::SMART_CACHE_FILENAME).is_file());
+    }
+
+    // Fresh Engine in a new session reloads persisted cache and autocompletes `koTl`.
+    let mut reloaded = Engine::new();
+    reloaded.attach_cache_dir(&dir);
+    assert!(reloaded.cache_stats().unigrams >= 1);
+    for ch in "koTl".chars() {
+        reloaded.process_key(press_char(ch));
+    }
+    assert!(
+        reloaded.candidates().iter().any(|c| c == "কোটলিন"),
+        "expected persisted completion in {:?}",
+        reloaded.candidates()
+    );
+
+    reloaded.clear_learned_cache();
+    assert_eq!(reloaded.cache_stats().unigrams, 0);
+    assert!(!dir.join(bangla_core::SMART_CACHE_FILENAME).exists());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn trigram_and_bigram_next_word_prediction_never_hijacks_enter_or_backspace() {
+    let mut engine = Engine::new();
+    // Teach repeated trigram: `"আমি বাংলা ভালোবাসি।"`
+    for _ in 0..3 {
+        assert_eq!(type_str(&mut engine, "ami bangla bhalobasi."), "আমি বাংলা ভালোবাসি।");
+    }
+
+    // Type `"ami bangla "` -> Space must commit word and float next-word standby (`"ভালোবাসি"`)
+    // without touching preedit.
+    for ch in "ami".chars() {
+        engine.process_key(press_char(ch));
+    }
+    engine.process_key(press_code(KeyCode::Space));
+    for ch in "bangla".chars() {
+        engine.process_key(press_char(ch));
+    }
+    let after_sp = engine.process_key(press_code(KeyCode::Space));
+    assert_eq!(after_sp.commit, "বাংলা ");
+    assert!(after_sp.preedit.is_empty());
+    assert!(
+        after_sp.candidates.iter().any(|c| c == "ভালোবাসি"),
+        "expected trigram next-word guess in {:?}",
+        after_sp.candidates
+    );
+
+    // Pressing Enter directly in standby MUST pass through (`consume = false`) for real newlines!
+    let enter_pass = engine.process_key(press_code(KeyCode::Enter));
+    assert!(!enter_pass.consume);
+    assert!(engine.candidates().is_empty());
+
+    // Now test accepting via Down -> Space cleanly commits predicted word!
+    for ch in "ami".chars() {
+        engine.process_key(press_char(ch));
+    }
+    engine.process_key(press_code(KeyCode::Space));
+    for ch in "bangla".chars() {
+        engine.process_key(press_char(ch));
+    }
+    engine.process_key(press_code(KeyCode::Space));
+    let picked = engine.process_key(press_code(KeyCode::Down));
+    assert!(picked.consume);
+    assert!(!picked.preedit.is_empty());
+    let expected = picked.preedit.clone();
+    let committed = engine.process_key(press_code(KeyCode::Space));
+    assert_eq!(committed.commit, format!("{expected} "));
+}
+
+#[test]
+fn fixed_layout_probhat_learns_words_completes_suffixes_and_predicts_next_word() {
+    let mut engine = Engine::new();
+    engine.set_layout(LayoutKind::Probhat);
+
+    // Train `"বাংলা"` -> `"দেশ"` via external/phonetic context, then verify Probhat next-word + prefix!
+    engine.record_external_sentence("আমি বাংলাদেশ ভালোবাসি।");
+
+    // Type Probhat prefix `"বাং"` (`b`=`ব`, `a`=`া`, `L`=`ং`) -> shadow word should offer `"বাংলাদেশ"`.
+    for ch in ['b', 'a', 'L'] {
+        let act = engine.process_key(press_char(ch));
+        assert!(act.consume);
+    }
+    assert!(
+        engine.candidates().iter().any(|c| c == "বাংলাদেশ"),
+        "expected Probhat prefix completion in {:?}",
+        engine.candidates()
+    );
+    let idx = engine
+        .candidates()
+        .iter()
+        .position(|c| c == "বাংলাদেশ")
+        .expect("বাংলাদেশ");
+    for _ in 0..=idx {
+        engine.process_key(press_code(KeyCode::Down));
+    }
+    // Preedit displays ONLY the un-typed suffix (`"লাদেশ"`), avoiding duplicate committed `"বাং"`.
+    assert_eq!(engine.preedit(), "লাদেশ");
+    let finished = engine.process_key(press_code(KeyCode::Space));
+    assert_eq!(finished.commit, "লাদেশ ");
+    assert!(
+        finished.candidates.iter().any(|c| c == "ভালোবাসি"),
+        "expected Probhat next-word prediction in {:?}",
+        finished.candidates
+    );
+}
+
+#[test]
+fn voice_external_sentence_trains_smart_word_cache() {
+    let mut engine = Engine::new();
+    engine.record_external_sentence("আমার প্রিয় শহর চট্টগ্রাম।");
+    for ch in "sohor".chars() {
+        engine.process_key(press_char(ch));
+    }
+    let sp = engine.process_key(press_code(KeyCode::Space));
+    assert!(
+        sp.candidates.iter().any(|c| c == "চট্টগ্রাম"),
+        "expected voice-trained bigram prediction after শহর, got {:?}",
+        sp.candidates
+    );
+}
+
+#[test]
+fn f12_toggles_english_passthrough_and_bangla_and_flushes_preedit() {
+    let mut engine = Engine::new();
+    engine.set_bangla_mode(false);
+    assert!(!engine.bangla_mode());
+
+    // Normal English keys must pass straight through untouched when Bangla mode is off.
+    let passthrough = engine.process_key(press_char('h'));
+    assert!(!passthrough.consume);
+    assert!(passthrough.preedit.is_empty());
+    assert!(passthrough.commit.is_empty());
+
+    // F12 switches into Bangla mode.
+    let f12 = KeyEvent {
+        code: KeyCode::Function,
+        ascii: 12,
+        modifiers: Modifiers::empty(),
+        is_press: true,
+    };
+    let on = engine.process_key(f12);
+    assert!(on.consume);
+    assert!(engine.bangla_mode());
+
+    // Now Roman typing composes Bangla cleanly.
+    let a = engine.process_key(press_char('a'));
+    assert!(a.consume);
+    let m = engine.process_key(press_char('m'));
+    assert!(m.consume);
+    let i = engine.process_key(press_char('i'));
+    assert!(i.consume);
+    assert_eq!(i.preedit, "আমি");
+
+    // Pressing F12 again flushes the active preedit cleanly and returns to English.
+    let off = engine.process_key(f12);
+    assert!(off.consume);
+    assert_eq!(off.commit, "আমি");
+    assert!(!engine.bangla_mode());
+    assert!(engine.preedit().is_empty());
+
+    let after = engine.process_key(press_char('x'));
+    assert!(!after.consume);
+}
+
+#[test]
+fn cycle_layout_hotkey_cycles_enabled_layouts() {
+    let mut engine = Engine::new();
+    let cfg = AppConfig {
+        enabled_phonetic: true,
+        enabled_probhat: true,
+        enabled_jatiya: false,
+        ..Default::default()
+    };
+    engine.apply_config(&cfg);
+    assert_eq!(engine.layout(), LayoutKind::Phonetic);
+
+    let ctrl_shift_l = KeyEvent {
+        code: KeyCode::Char,
+        ascii: b'l',
+        modifiers: Modifiers::CTRL | Modifiers::SHIFT,
+        is_press: true,
+    };
+    let a1 = engine.process_key(ctrl_shift_l);
+    assert!(a1.consume);
+    assert_eq!(engine.layout(), LayoutKind::Probhat);
+
+    // Since Jatiya is disabled, next press wraps straight back to Phonetic.
+    let a2 = engine.process_key(ctrl_shift_l);
+    assert!(a2.consume);
+    assert_eq!(engine.layout(), LayoutKind::Phonetic);
 }

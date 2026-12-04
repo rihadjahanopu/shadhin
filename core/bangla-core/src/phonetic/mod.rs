@@ -21,6 +21,7 @@ const HASANTA: char = '\u{09CD}';
 enum PrevState {
     WordStart,
     AfterConsonant(char),
+    AfterInherentO,
     AfterVowel,
     Other,
 }
@@ -28,13 +29,19 @@ enum PrevState {
 #[derive(Debug, Clone, Copy)]
 enum Action {
     Vowel { independent: char, kar: char },
+    ForcedKar(char),
+    ForcedEmpty,
     InherentO,
     Consonant(char),
+    UnjoinedConsonant(char),
     Cluster(&'static str),
     Sign(&'static str),
     ContextualNg,
     ContextualY,
     ContextualW,
+    ContextualAZ,
+    ForcedJophola,
+    Reph,
     Break,
     Punct(&'static str),
 }
@@ -45,12 +52,21 @@ struct Rule {
 }
 
 // Ordered strictly from longest `pattern` to shortest so longest-prefix match is O(rules) deterministic.
+// Follows the official `Bangla Typing with Avro Phonetic` (OmicronLab) specification.
 static PHONETIC_RULES: &[Rule] = &[
     // 5-char
     Rule { pattern: "chchh", action: Action::Cluster("চ্ছ") },
+    Rule { pattern: "shchh", action: Action::Cluster("শ্ছ") },
     // 4-char
-    Rule { pattern: "shch", action: Action::Cluster("শ্চ") },
+    Rule { pattern: "rri`", action: Action::ForcedKar('ৃ') },
+    Rule { pattern: "shch", action: Action::Cluster("শ্ছ") },
+    Rule { pattern: "nchh", action: Action::Cluster("ঞ্ছ") },
     // 3-char
+    Rule { pattern: "OI`", action: Action::ForcedKar('ৈ') },
+    Rule { pattern: "OU`", action: Action::ForcedKar('ৌ') },
+    Rule { pattern: "ee`", action: Action::ForcedKar('ী') },
+    Rule { pattern: "oo`", action: Action::ForcedKar('ু') },
+    Rule { pattern: "t``", action: Action::Sign("ৎ") },
     Rule { pattern: "cch", action: Action::Cluster("চ্ছ") },
     Rule { pattern: "chh", action: Action::Consonant('ছ') },
     Rule { pattern: "jjh", action: Action::Cluster("জ্ঝ") },
@@ -62,22 +78,36 @@ static PHONETIC_RULES: &[Rule] = &[
     Rule { pattern: "nng", action: Action::Cluster("ঙ্গ") },
     Rule { pattern: "ngg", action: Action::Cluster("ঙ্গ") },
     Rule { pattern: "ngk", action: Action::Cluster("ঙ্ক") },
+    Rule { pattern: "nch", action: Action::Cluster("ঞ্ছ") },
+    Rule { pattern: "njh", action: Action::Cluster("ঞ্ঝ") },
+    Rule { pattern: "shc", action: Action::Cluster("শ্চ") },
     Rule { pattern: "...", action: Action::Punct("…") },
-    // 2-char
+    // 2-char forced kars & escaped punctuation
+    Rule { pattern: "o`", action: Action::ForcedEmpty },
+    Rule { pattern: "a`", action: Action::ForcedKar('া') },
+    Rule { pattern: "i`", action: Action::ForcedKar('ি') },
+    Rule { pattern: "I`", action: Action::ForcedKar('ী') },
+    Rule { pattern: "u`", action: Action::ForcedKar('ু') },
+    Rule { pattern: "U`", action: Action::ForcedKar('ূ') },
+    Rule { pattern: "e`", action: Action::ForcedKar('ে') },
+    Rule { pattern: "O`", action: Action::ForcedKar('ো') },
+    Rule { pattern: ".`", action: Action::Punct(".") },
+    Rule { pattern: ":`", action: Action::Punct(":") },
     Rule { pattern: ",,", action: Action::Sign("্") },
     Rule { pattern: "..", action: Action::Punct(".") },
     Rule { pattern: "t'", action: Action::Sign("ৎ") },
+    // 2-char vowels, glides & conjuncts
     Rule { pattern: "OU", action: Action::Vowel { independent: 'ঔ', kar: 'ৌ' } },
-    Rule { pattern: "ou", action: Action::Vowel { independent: 'ঔ', kar: 'ৌ' } },
     Rule { pattern: "OI", action: Action::Vowel { independent: 'ঐ', kar: 'ৈ' } },
-    Rule { pattern: "oi", action: Action::Vowel { independent: 'ঐ', kar: 'ৈ' } },
     Rule { pattern: "ee", action: Action::Vowel { independent: 'ঈ', kar: 'ী' } },
     Rule { pattern: "oo", action: Action::Vowel { independent: 'উ', kar: 'ু' } },
+    Rule { pattern: "aZ", action: Action::ContextualAZ },
+    Rule { pattern: "rr", action: Action::Reph },
     Rule { pattern: "kh", action: Action::Consonant('খ') },
     Rule { pattern: "gh", action: Action::Consonant('ঘ') },
     Rule { pattern: "Ng", action: Action::Consonant('ঙ') },
     Rule { pattern: "NG", action: Action::Consonant('ঞ') },
-    Rule { pattern: "ch", action: Action::Consonant('চ') },
+    Rule { pattern: "ch", action: Action::Consonant('ছ') },
     Rule { pattern: "jh", action: Action::Consonant('ঝ') },
     Rule { pattern: "Th", action: Action::Consonant('ঠ') },
     Rule { pattern: "Dh", action: Action::Consonant('ঢ') },
@@ -90,11 +120,17 @@ static PHONETIC_RULES: &[Rule] = &[
     Rule { pattern: "Rh", action: Action::Consonant('\u{09DD}') },
     Rule { pattern: "ng", action: Action::ContextualNg },
     Rule { pattern: "kx", action: Action::Cluster("ক্ষ") },
+    Rule { pattern: "gg", action: Action::Cluster("জ্ঞ") },
+    Rule { pattern: "nk", action: Action::Cluster("ঙ্ক") },
+    Rule { pattern: "nc", action: Action::Cluster("ঞ্চ") },
+    Rule { pattern: "nj", action: Action::Cluster("ঞ্জ") },
+    Rule { pattern: "Nn", action: Action::Cluster("ণ্ণ") },
     // 1-char vowels & controls
     Rule { pattern: "`", action: Action::Break },
     Rule { pattern: "^", action: Action::Sign("ঁ") },
     Rule { pattern: ":", action: Action::Sign("ঃ") },
     Rule { pattern: ".", action: Action::Punct("।") },
+    Rule { pattern: "$", action: Action::Punct("৳") },
     Rule { pattern: "o", action: Action::InherentO },
     Rule { pattern: "O", action: Action::Vowel { independent: 'ও', kar: 'ো' } },
     Rule { pattern: "a", action: Action::Vowel { independent: 'আ', kar: 'া' } },
@@ -105,10 +141,11 @@ static PHONETIC_RULES: &[Rule] = &[
     Rule { pattern: "e", action: Action::Vowel { independent: 'এ', kar: 'ে' } },
     // 1-char consonants
     Rule { pattern: "k", action: Action::Consonant('ক') },
+    Rule { pattern: "q", action: Action::Consonant('ক') },
     Rule { pattern: "g", action: Action::Consonant('গ') },
     Rule { pattern: "c", action: Action::Consonant('চ') },
     Rule { pattern: "j", action: Action::Consonant('জ') },
-    Rule { pattern: "z", action: Action::Consonant('জ') },
+    Rule { pattern: "z", action: Action::Consonant('য') },
     Rule { pattern: "T", action: Action::Consonant('ট') },
     Rule { pattern: "D", action: Action::Consonant('ড') },
     Rule { pattern: "N", action: Action::Consonant('ণ') },
@@ -121,14 +158,15 @@ static PHONETIC_RULES: &[Rule] = &[
     Rule { pattern: "v", action: Action::Consonant('ভ') },
     Rule { pattern: "m", action: Action::Consonant('ম') },
     Rule { pattern: "y", action: Action::ContextualY },
-    Rule { pattern: "J", action: Action::Consonant('য') },
+    Rule { pattern: "J", action: Action::Cluster("\u{099C}\u{09BC}") },
+    Rule { pattern: "Z", action: Action::ForcedJophola },
     Rule { pattern: "r", action: Action::Consonant('র') },
     Rule { pattern: "l", action: Action::Consonant('ল') },
     Rule { pattern: "S", action: Action::Consonant('শ') },
     Rule { pattern: "s", action: Action::Consonant('স') },
     Rule { pattern: "h", action: Action::Consonant('হ') },
     Rule { pattern: "R", action: Action::Consonant('\u{09DC}') },
-    Rule { pattern: "Y", action: Action::Consonant('\u{09DF}') },
+    Rule { pattern: "Y", action: Action::UnjoinedConsonant('\u{09DF}') },
     Rule { pattern: "w", action: Action::ContextualW },
     Rule { pattern: "x", action: Action::Cluster("ক্স") },
     // Bengali digits
@@ -158,39 +196,53 @@ impl PhoneticTransliterator {
     /// Converts a Romanized ASCII buffer into NFC-normalized Bengali text using
     /// explicit `PhoneticOptions`.
     pub fn transliterate_with_options(&self, input: &str, opts: PhoneticOptions) -> String {
-        let mut out = String::with_capacity(input.len() * 3);
+        let normalized = normalize_avro_phonetic_case(input);
+        let mut out = String::with_capacity(normalized.len() * 3);
         let mut idx = 0;
         let mut state = PrevState::WordStart;
 
-        while idx < input.len() {
-            let rest = &input[idx..];
+        while idx < normalized.len() {
+            let rest = &normalized[idx..];
             if opts.pipe_to_dot && rest.starts_with('|') {
                 out.push('.');
                 state = PrevState::Other;
                 idx += 1;
                 continue;
             }
-            if let Some((rule, matched_len)) = match_longest_rule(rest) {
+            if let Some((rule, matched_len)) = match_longest_rule(rest, state) {
                 match rule.action {
                     Action::Vowel { independent, kar } => {
                         if matches!(state, PrevState::AfterConsonant(_)) {
                             out.push(kar);
+                        } else if independent == 'আ'
+                            && matches!(state, PrevState::AfterVowel | PrevState::AfterInherentO)
+                        {
+                            // Avro Rule 2: vowel/kar followed by `a` emits `য়া` (`samia` -> `সামিয়া`).
+                            out.push('\u{09DF}');
+                            out.push('া');
                         } else {
                             out.push(independent);
                         }
                         state = PrevState::AfterVowel;
                     }
+                    Action::ForcedKar(kar) => {
+                        out.push(kar);
+                        state = PrevState::AfterVowel;
+                    }
+                    Action::ForcedEmpty => {
+                        state = PrevState::Other;
+                    }
                     Action::InherentO => match state {
                         PrevState::AfterConsonant(_) if opts.auto_vowel_forming => {
                             // Inherent vowel consumed after a consonant.
-                            state = PrevState::AfterVowel;
+                            state = PrevState::AfterInherentO;
                         }
                         PrevState::AfterConsonant(_) => {
                             out.push('অ');
                             state = PrevState::AfterVowel;
                         }
-                        PrevState::AfterVowel => {
-                            // After another vowel, lowercase `o` represents `ও` (`খাও`, `দিও`).
+                        PrevState::AfterVowel | PrevState::AfterInherentO => {
+                            // After another vowel, lowercase `o` represents `ও` (`খাও`, `দিও`, `কও`).
                             out.push('ও');
                             state = PrevState::AfterVowel;
                         }
@@ -201,6 +253,10 @@ impl PhoneticTransliterator {
                     },
                     Action::Consonant(ch) => {
                         push_consonant(&mut out, &mut state, ch);
+                    }
+                    Action::UnjoinedConsonant(ch) => {
+                        out.push(ch);
+                        state = PrevState::AfterConsonant(ch);
                     }
                     Action::ContextualNg => {
                         let next_is_vowel = rest
@@ -216,17 +272,24 @@ impl PhoneticTransliterator {
                             state = PrevState::Other;
                         }
                     }
-                    Action::ContextualY => {
-                        if matches!(state, PrevState::AfterVowel) {
-                            // Post-vocalic `y` (`হয়`, `সময়`, `প্রিয়`) maps to `য়`.
+                    Action::ContextualY => match state {
+                        PrevState::AfterVowel | PrevState::AfterInherentO => {
+                            // Post-vocalic `y` (`হয়`, `সময়`, `প্রিয়`, `কয়`) maps to `য়`.
                             out.push('\u{09DF}');
                             state = PrevState::AfterConsonant('\u{09DF}');
-                        } else {
+                        }
+                        PrevState::AfterConsonant(_) => {
                             push_consonant(&mut out, &mut state, 'য');
                         }
-                    }
-                    Action::ContextualW => {
-                        if matches!(state, PrevState::AfterVowel) {
+                        PrevState::WordStart | PrevState::Other => {
+                            // Word-initial `y` (`yahoo` -> `ইয়াহু`) maps to `ইয়`.
+                            out.push('ই');
+                            out.push('\u{09DF}');
+                            state = PrevState::AfterConsonant('\u{09DF}');
+                        }
+                    },
+                    Action::ContextualW => match state {
+                        PrevState::AfterVowel | PrevState::AfterInherentO => {
                             let next_is_vowel = rest
                                 .as_bytes()
                                 .get(matched_len)
@@ -240,9 +303,31 @@ impl PhoneticTransliterator {
                                 out.push('ও');
                                 state = PrevState::AfterVowel;
                             }
-                        } else {
+                        }
+                        PrevState::AfterConsonant(_) => {
                             push_consonant(&mut out, &mut state, 'ব');
                         }
+                        PrevState::WordStart | PrevState::Other => {
+                            // Word-initial `w` (`wajib` -> `ওয়াজিব`, `wakto` -> `ওয়াক্ত`).
+                            out.push('ও');
+                            state = PrevState::AfterVowel;
+                        }
+                    },
+                    Action::ContextualAZ => {
+                        // Word-start / post-break `aZ` (`aZDmin` -> `অ্যাডমিন`, `aZromeTik` -> `অ্যারোমেটিক`).
+                        out.push_str("অ\u{09CD}য\u{09BE}");
+                        state = PrevState::AfterVowel;
+                    }
+                    Action::ForcedJophola => {
+                        out.push(HASANTA);
+                        out.push('য');
+                        state = PrevState::AfterConsonant('য');
+                    }
+                    Action::Reph => {
+                        // Official Avro `rr` -> Reph (`র্`) before consonant or end-of-word (`orrko` -> `অর্ক`).
+                        out.push('র');
+                        out.push(HASANTA);
+                        state = PrevState::Other;
                     }
                     Action::Cluster(cluster) => {
                         if let Some(last_ch) = cluster.chars().last() {
@@ -476,9 +561,43 @@ const fn is_ascii_vowel(b: u8) -> bool {
     matches!(b, b'a' | b'e' | b'i' | b'o' | b'u' | b'A' | b'E' | b'I' | b'O' | b'U')
 }
 
-fn match_longest_rule(slice: &str) -> Option<(&'static Rule, usize)> {
+/// Normalizes non-case-sensitive uppercase ASCII letters to lowercase while preserving
+/// Avro Phonetic's case-sensitive uppercase characters (`D, I, J, N, O, R, S, T, U, Y, Z`
+/// and `G` inside `NG`).
+fn normalize_avro_phonetic_case(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let bytes = input.as_bytes();
+    for (i, &b) in bytes.iter().enumerate() {
+        let lower = match b {
+            b'A' | b'B' | b'C' | b'E' | b'F' | b'H' | b'K' | b'L' | b'M' | b'P' | b'Q' | b'V'
+            | b'W' | b'X' => b + 32,
+            b'G' => {
+                if i > 0 && bytes[i - 1] == b'N' {
+                    b'G'
+                } else {
+                    b'g'
+                }
+            }
+            _ => b,
+        };
+        out.push(lower as char);
+    }
+    out
+}
+
+fn match_longest_rule(slice: &str, state: PrevState) -> Option<(&'static Rule, usize)> {
     for rule in PHONETIC_RULES {
         if slice.starts_with(rule.pattern) {
+            if matches!(rule.action, Action::ContextualAZ)
+                && !matches!(state, PrevState::WordStart | PrevState::Other)
+            {
+                continue;
+            }
+            if matches!(rule.action, Action::Reph)
+                && slice.as_bytes().get(2).is_some_and(|&b| is_ascii_vowel(b))
+            {
+                continue;
+            }
             return Some((rule, rule.pattern.len()));
         }
     }
@@ -486,51 +605,57 @@ fn match_longest_rule(slice: &str) -> Option<(&'static Rule, usize)> {
 }
 
 fn should_auto_conjunct(prev: char, next: char) -> bool {
-    // Common productive Bengali conjuncts formed without typing explicit `,,`.
-    // `র` + consonant is intentionally NOT auto-joined so `korte` -> `করতে` naturally,
-    // while `reph` variants (`কর্তে`, `কর্ম`, `বর্তমান`) are handled via phonetic variants/dict.
+    // Common productive Bengali conjuncts formed without typing explicit `,,`, aligned with
+    // `Bangla Typing with Avro Phonetic.pdf` pages 14-17.
     if prev == next
         && matches!(
             prev,
-            'ক' | 'গ' | 'চ' | 'জ' | 'ট' | 'ড' | 'ত' | 'দ' | 'ন' | 'প' | 'ব' | 'ম' | 'ল' | 'স'
+            'ক' | 'চ' | 'জ' | 'ট' | 'ড' | 'ত' | 'দ' | 'ন' | 'প' | 'ব' | 'ম' | 'য' | 'ল' | 'স'
         )
     {
         return true;
     }
 
     match (prev, next) {
-        // Phalas (post-consonant র, ল, য, ব, ন, ম)
+        // Phalas (post-consonant র, য, ল, ব, ন, ম), matched strictly against PDF pages 14-17.
         (
-            'ক' | 'খ' | 'গ' | 'ঘ' | 'চ' | 'জ' | 'ট' | 'ড' | 'ত' | 'থ' | 'দ' | 'ধ' | 'প' | 'ফ'
-            | 'ব' | 'ভ' | 'ম' | 'শ' | 'ষ' | 'স' | 'হ',
+            'ক' | 'খ' | 'গ' | 'ঘ' | 'চ' | 'জ' | 'ট' | 'ড' | 'ঢ' | 'ত' | 'থ' | 'দ' | 'ধ'
+            | 'প' | 'ফ' | 'ব' | 'ভ' | 'ম' | 'শ' | 'ষ' | 'স' | 'হ',
             'র' | 'য',
         ) => true,
+        ('ঠ' | 'ণ' | 'ন' | 'য' | 'ল', 'য') => true,
         ('ক' | 'গ' | 'প' | 'ফ' | 'ব' | 'ভ' | 'ম' | 'শ' | 'স' | 'হ', 'ল') => true,
-        ('ক' | 'গ' | 'চ' | 'ত' | 'দ' | 'ধ' | 'ন' | 'প' | 'ব' | 'ম' | 'ল' | 'শ' | 'স' | 'হ', 'ব') => {
-            true
-        }
-        ('ক' | 'গ' | 'ত' | 'দ' | 'ন' | 'প' | 'ব' | 'ম' | 'ল' | 'শ' | 'ষ' | 'স' | 'হ', 'ম') => {
-            true
-        }
-        ('গ' | 'ত' | 'দ' | 'প' | 'ম' | 'শ' | 'স' | 'হ', 'ন') => true,
+        (
+            'ক' | 'গ' | 'চ' | 'ছ' | 'জ' | 'ট' | 'ণ' | 'ত' | 'দ' | 'ধ' | 'ন' | 'প' | 'ব'
+            | 'ম' | 'ল' | 'শ' | 'ষ' | 'স' | 'হ',
+            'ব',
+        ) => true,
+        (
+            'ক' | 'গ' | 'ঙ' | 'ট' | 'ণ' | 'ত' | 'দ' | 'ন' | 'প' | 'ব' | 'ম' | 'ল' | 'শ'
+            | 'ষ' | 'স' | 'হ',
+            'ম',
+        ) => true,
+        ('গ' | 'ত' | 'দ' | 'ন' | 'প' | 'ম' | 'শ' | 'স' | 'হ', 'ন') => true,
+        ('গ' | 'হ', 'ণ') => true,
         // Nasal + homorganic stops
         ('ঙ', 'ক' | 'খ' | 'গ' | 'ঘ') => true,
         ('ঞ', 'চ' | 'ছ' | 'জ' | 'ঝ') => true,
         ('ণ', 'ট' | 'ঠ' | 'ড' | 'ঢ' | 'ণ') => true,
-        ('ন', 'ত' | 'থ' | 'দ' | 'ধ' | 'ট' | 'ড' | 'স') => true,
-        ('ম', 'প' | 'ফ' | 'ভ') => true,
+        ('ন', 'ত' | 'থ' | 'দ' | 'ধ' | 'ট' | 'ঠ' | 'ড' | 'স') => true,
+        ('ম', 'প' | 'ফ' | 'থ' | 'ভ') => true,
         // Sibilant + stop clusters
-        ('শ', 'চ' | 'ছ') => true,
+        ('শ', 'চ' | 'ছ' | 'ত') => true,
         ('ষ', 'ক' | 'ট' | 'ঠ' | 'ণ' | 'প' | 'ফ') => true,
         ('স', 'ক' | 'খ' | 'ত' | 'থ' | 'ট' | 'প' | 'ফ') => true,
-        // Common stop clusters
+        // Common stop & liquid clusters
         ('ক', 'ত' | 'ট' | 'ষ' | 'স') => true,
         ('গ', 'ধ') => true,
+        ('চ', 'ছ' | 'ঞ') => true,
         ('ত', 'থ') => true,
         ('দ', 'গ' | 'ঘ' | 'ধ' | 'ভ') => true,
         ('প', 'ত' | 'ট' | 'স') => true,
         ('ব', 'জ' | 'দ' | 'ধ') => true,
-        ('ল', 'ক' | 'গ' | 'ট' | 'ড' | 'প') => true,
+        ('ল', 'ক' | 'গ' | 'ট' | 'ড' | 'ধ' | 'প' | 'ভ') => true,
         _ => false,
     }
 }
@@ -626,6 +751,10 @@ fn generate_phonetic_variants(
         ("্শ", "্য"),
         ("ৈ", "ই"),
         ("ৌ", "উ"),
+        ("ই", "ৈ"),
+        ("উ", "ৌ"),
+        ("অই", "ঐ"),
+        ("অউ", "ঔ"),
     ];
 
     let snapshot = out.clone();
@@ -663,6 +792,30 @@ fn generate_phonetic_variants(
             if base.contains(from) {
                 push_variant(&mut out, &mut seen, base.replacen(from, to, 1));
             }
+        }
+    }
+
+    // Unjoin auto-conjuncts (`্` -> split) when a word has separate consonants in Dict
+    // (e.g. `kinte` -> `কিনতে`, `ekTa` -> `একটা`, `Kolkata` -> `কলকাতা`, `amra` -> `আমরা`).
+    if primary.contains(HASANTA) {
+        let mut rest_idx = 0usize;
+        while let Some(pos) = primary[rest_idx..].find(HASANTA) {
+            if out.len() >= MAX_VARIANTS {
+                break;
+            }
+            let abs = rest_idx + pos;
+            let mut unjoined = String::with_capacity(primary.len());
+            unjoined.push_str(&primary[..abs]);
+            unjoined.push_str(&primary[abs + HASANTA.len_utf8()..]);
+            push_variant(&mut out, &mut seen, unjoined.clone());
+            // Also handle `ট`/`ত` equivalence after unjoining (e.g., `ekTa` -> `একটা`, `Kolkata` -> `কলকাতা`).
+            if unjoined.contains('ত') {
+                push_variant(&mut out, &mut seen, unjoined.replacen('ত', "ট", 1));
+            }
+            rest_idx = abs + HASANTA.len_utf8();
+        }
+        if primary.matches(HASANTA).count() >= 2 && out.len() < MAX_VARIANTS {
+            push_variant(&mut out, &mut seen, primary.replace(HASANTA, ""));
         }
     }
 
@@ -787,7 +940,7 @@ mod tests {
         let tr = PhoneticTransliterator;
         let dict = Dict::embedded();
 
-        // Contextual `y`, `o` after vowel, `w` glide, intervocalic `ng`, lowercase `oi`/`ou`
+        // Contextual `y`, `o` after vowel, `w` glide, intervocalic `ng`, official Avro `OI`/`OU`
         assert_eq!(tr.transliterate("hoy"), "হয়");
         assert_eq!(tr.transliterate("somoy"), "সময়");
         assert_eq!(tr.transliterate("priyo"), "প্রিয়");
@@ -796,10 +949,14 @@ mod tests {
         assert_eq!(tr.transliterate("howa"), "হওয়া");
         assert_eq!(tr.transliterate("rongin"), "রঙিন");
         assert_eq!(tr.transliterate("bangali"), "বাঙালি");
-        assert_eq!(tr.transliterate("boishakh"), "বৈশাখ");
-        assert_eq!(tr.transliterate("nouka"), "নৌকা");
+        assert_eq!(tr.transliterate("bOIshakh"), "বৈশাখ");
+        assert_eq!(tr.transliterate("nOUka"), "নৌকা");
+        assert_eq!(tr.transliterate("boi"), "বই");
+        assert_eq!(tr.transliterate("bou"), "বউ");
 
-        // `boi`/`bou` stay authentic alongside `boishakh`/`nouka`
+        // Casual lowercase `boishakh`/`nouka` still lift `বৈশাখ`/`নৌকা` via dictionary variants
+        assert_eq!(tr.candidates("boishakh", &dict, 5).first().map(String::as_str), Some("বৈশাখ"));
+        assert_eq!(tr.candidates("nouka", &dict, 5).first().map(String::as_str), Some("নৌকা"));
         assert_eq!(tr.candidates("boi", &dict, 5).first().map(String::as_str), Some("বই"));
         assert_eq!(tr.candidates("bou", &dict, 5).first().map(String::as_str), Some("বউ"));
 
@@ -809,5 +966,102 @@ mod tests {
         assert_eq!(tr.candidates("gyan", &dict, 5).first().map(String::as_str), Some("জ্ঞান"));
         assert_eq!(tr.candidates("byakoron", &dict, 5).first().map(String::as_str), Some("ব্যাকরণ"));
         assert!(tr.candidates("somossagulo", &dict, 5).contains(&"সমস্যাগুলো".to_owned()));
+    }
+
+    #[test]
+    fn official_avro_pdf_parity_rules_and_conjuncts() {
+        let tr = PhoneticTransliterator;
+
+        // Rule 1 & Special vowel rules (PDF pp. 3-5)
+        assert_eq!(tr.transliterate("onek"), "অনেক");
+        assert_eq!(tr.transliterate("omor"), "অমর");
+        assert_eq!(tr.transliterate("amar"), "আমার");
+        assert_eq!(tr.transliterate("iti"), "ইতি");
+        assert_eq!(tr.transliterate("Igol"), "ঈগল");
+        assert_eq!(tr.transliterate("eegol"), "ঈগল");
+        assert_eq!(tr.transliterate("ujan"), "উজান");
+        assert_eq!(tr.transliterate("oojan"), "উজান");
+        assert_eq!(tr.transliterate("Unocollish"), "ঊনচল্লিশ");
+        assert_eq!(tr.transliterate("rriju"), "ঋজু");
+        assert_eq!(tr.transliterate("grriho"), "গৃহ");
+        assert_eq!(tr.transliterate("OIrabot"), "ঐরাবত");
+        assert_eq!(tr.transliterate("kOI"), "কৈ");
+        assert_eq!(tr.transliterate("OtoprOto"), "ওতপ্রোত");
+        assert_eq!(tr.transliterate("OUpodeshik"), "ঔপদেশিক");
+        assert_eq!(tr.transliterate("bOU"), "বৌ");
+        assert_eq!(tr.transliterate("ek`i"), "একই");
+        assert_eq!(tr.transliterate("`o `a `i `I"), "অ আ ই ঈ");
+        assert_eq!(tr.transliterate("o` a` i` I` e` OI` O` OU` rri`"), " া ি ী ে ৈ ো ৌ ৃ");
+
+        // Case-insensitive non-special capitals & q->ক (PDF + Avro 5)
+        assert_eq!(tr.transliterate("Amar"), "আমার");
+        assert_eq!(tr.transliterate("Bangladesh"), "বাংলাদেশ");
+        assert_eq!(tr.transliterate("Khulna"), "খুলনা");
+        assert_eq!(tr.transliterate("Kolkata"), "কল\u{09CD}কাতা");
+        assert_eq!(tr.candidates("Kolkata", &Dict::embedded(), 5).first().map(String::as_str), Some("কলকাতা"));
+        assert_eq!(tr.transliterate("Feni Pabna GOpal"), "ফেনি পাবনা গোপাল");
+        assert_eq!(tr.candidates("Gopal", &Dict::embedded(), 5).first().map(String::as_str), Some("গোপাল"));
+        assert_eq!(tr.candidates("kinte", &Dict::embedded(), 5).first().map(String::as_str), Some("কিনতে"));
+        assert_eq!(tr.candidates("ekTa", &Dict::embedded(), 5).first().map(String::as_str), Some("একটা"));
+        assert_eq!(tr.transliterate("qurani Q"), "কুরানি ক");
+
+        // Rule 2 & 3 Consonants, z/Z/J/c/ch/y/Y/w/t`` (PDF pp. 6-8)
+        assert_eq!(tr.transliterate("caca"), "চাচা");
+        assert_eq!(tr.transliterate("chobi"), "ছবি");
+        assert_eq!(tr.transliterate("ache"), "আছে");
+        assert_eq!(tr.transliterate("mach"), "মাছ");
+        assert_eq!(tr.transliterate("zodi"), "যদি");
+        assert_eq!(tr.transliterate("J"), "\u{099C}\u{09BC}");
+        assert_eq!(tr.transliterate("yahoo"), "ইয\u{09BC}াহু");
+        assert_eq!(tr.transliterate("Ya"), "য\u{09BC}া");
+        assert_eq!(tr.transliterate("samia"), "সামিয\u{09BC}া");
+        assert_eq!(tr.transliterate("t``"), "ৎ");
+        assert_eq!(tr.transliterate("hoThat``"), "হঠাৎ");
+        assert_eq!(tr.transliterate("bishwo"), "বিশ্ব");
+        assert_eq!(tr.transliterate("udwayI"), "উদ্বায\u{09BC}ী");
+        assert_eq!(tr.transliterate("ambia"), "আম্বিয\u{09BC}া");
+        assert_eq!(tr.transliterate("balb"), "বাল্ব");
+        assert_eq!(tr.transliterate("wajib"), "ওয়াজিব");
+        assert_eq!(tr.transliterate("bybohar"), "ব্যবহার");
+        assert_eq!(tr.transliterate("aZDmin"), "অ্যাডমিন");
+        assert_eq!(tr.transliterate("aZromeTik"), "অ্যারমেটিক");
+        assert_eq!(tr.transliterate("aZrOmeTik"), "অ্যারোমেটিক");
+        assert_eq!(tr.transliterate("prosonno"), "প্রসন্ন");
+        assert_eq!(tr.transliterate("podma"), "পদ্মা");
+        assert_eq!(tr.transliterate("orrko"), "অর্ক");
+        assert_eq!(tr.transliterate("arrtonad"), "আর্তনাদ");
+        assert_eq!(tr.transliterate("orrthohIn"), "অর্থহীন");
+        assert_eq!(tr.transliterate("$ . .` : :`"), "৳ । . ঃ :");
+
+        // Rule 4 & Pages 14-17 Conjuncts
+        assert_eq!(tr.transliterate("okkhor"), "অক্ষর");
+        assert_eq!(tr.transliterate("brahmoN"), "ব্রাহ্মণ");
+        assert_eq!(tr.transliterate("onto"), "অন্ত");
+        assert_eq!(tr.transliterate("biggo"), "বিজ্ঞ");
+        assert_eq!(tr.transliterate("sombol"), "সম্বল");
+        assert_eq!(tr.transliterate("ag`lano"), "আগলান");
+        assert_eq!(tr.transliterate("ag`lanO"), "আগলানো");
+        assert!(tr.candidates("ag`lano", &Dict::embedded(), 5).contains(&"আগলানো".to_owned()));
+        assert_eq!(tr.transliterate("ek`Ta"), "একটা");
+        assert_eq!(tr.transliterate("am`ra"), "আমরা");
+        assert_eq!(tr.transliterate("glOb"), "গ্লোব");
+        assert_eq!(tr.transliterate("okTOpas"), "অক্টোপাস");
+
+        // Full PDF Table Sample across all cluster groups
+        for (roman, bn) in [
+            ("kT", "ক্ট"), ("kt", "ক্ত"), ("gg", "জ্ঞ"), ("gN", "গ্ণ"),
+            ("nk", "ঙ্ক"), ("Ngm", "ঙ্ম"), ("cc", "চ্চ"), ("cch", "চ্ছ"),
+            ("cchw", "চ্ছ্ব"), ("cNG", "চ্ঞ"), ("jjw", "জ্জ্ব"), ("jw", "জ্ব"),
+            ("nc", "ঞ্চ"), ("nch", "ঞ্ছ"), ("nj", "ঞ্জ"), ("njh", "ঞ্ঝ"),
+            ("Tm", "ট্ম"), ("Tw", "ট্ব"), ("Dhy", "ঢ্য"), ("Dhr", "ঢ্র"),
+            ("Nn", "ণ্ণ"), ("Nw", "ণ্ব"), ("Nm", "ণ্ম"), ("Ny", "ণ্য"),
+            ("nTh", "ন্ঠ"), ("ny", "ন্য"), ("mth", "ম্থ"), ("zy", "য্য"),
+            ("ldh", "ল্ধ"), ("lv", "ল্ভ"), ("ly", "ল্য"),
+            ("shc", "শ্চ"), ("Sc", "শ্চ"), ("shch", "শ্ছ"), ("Sch", "শ্ছ"),
+            ("sht", "শ্ত"), ("ShThy", "ষ্ঠ্য"), ("Shw", "ষ্ব"), ("skl", "স্ক্ল"),
+            ("hN", "হ্ণ"), ("hrri", "হৃ"), ("rrky", "র্ক্য"),
+        ] {
+            assert_eq!(tr.transliterate(roman), bn, "failed for cluster `{roman}`");
+        }
     }
 }

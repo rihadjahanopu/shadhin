@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use crate::dict::fold_bengali_key;
-use crate::engine::{MAX_CANDIDATES, MAX_USER_WORDS};
+use crate::engine::{KeyCode, Modifiers, MAX_CANDIDATES, MAX_USER_WORDS};
 use crate::layout::LayoutKind;
 
 /// Maximum serialized config/TSV payload accepted during parsing.
@@ -329,6 +329,20 @@ impl HotkeyBinding {
             _ => false,
         }
     }
+
+    /// Unified key matcher handling both single function keys (`F1..=F12`) and modifier combos.
+    pub fn matches_key_event(self, code: KeyCode, ascii: u8, mods: Modifiers) -> bool {
+        if let Some(fn_num) = self.fn_key_number() {
+            return code == KeyCode::Function && ascii == fn_num && mods.is_empty();
+        }
+        self.matches_combo(
+            ascii,
+            mods.contains(Modifiers::CTRL),
+            mods.contains(Modifiers::ALT),
+            mods.contains(Modifiers::SHIFT),
+            mods.contains(Modifiers::SUPER),
+        )
+    }
 }
 
 /// Anti-hallucination strictness policy for the Bengali Voice Typing engine.
@@ -413,6 +427,8 @@ pub struct PhoneticOptions {
     pub dictionary_prediction: bool,
     pub enable_suffix_synthesis: bool,
     pub enable_bigrams: bool,
+    pub smart_cache_enabled: bool,
+    pub next_word_prediction: bool,
     pub fuzzy_max_distance: u8,
     pub case_sensitive_shortcuts: bool,
 }
@@ -430,6 +446,8 @@ impl Default for PhoneticOptions {
             dictionary_prediction: true,
             enable_suffix_synthesis: true,
             enable_bigrams: true,
+            smart_cache_enabled: true,
+            next_word_prediction: true,
             fuzzy_max_distance: 1,
             case_sensitive_shortcuts: false,
         }
@@ -649,6 +667,14 @@ impl AppConfig {
             self.phonetic.enable_bigrams
         ));
         out.push_str(&format!(
+            "phonetic.smart_cache_enabled={}\n",
+            self.phonetic.smart_cache_enabled
+        ));
+        out.push_str(&format!(
+            "phonetic.next_word_prediction={}\n",
+            self.phonetic.next_word_prediction
+        ));
+        out.push_str(&format!(
             "phonetic.fuzzy_max_distance={}\n",
             self.phonetic.fuzzy_max_distance.min(2)
         ));
@@ -820,6 +846,14 @@ impl AppConfig {
                 }
                 "phonetic.enable_bigrams" => {
                     cfg.phonetic.enable_bigrams = parse_bool(val, cfg.phonetic.enable_bigrams)
+                }
+                "phonetic.smart_cache_enabled" => {
+                    cfg.phonetic.smart_cache_enabled =
+                        parse_bool(val, cfg.phonetic.smart_cache_enabled)
+                }
+                "phonetic.next_word_prediction" => {
+                    cfg.phonetic.next_word_prediction =
+                        parse_bool(val, cfg.phonetic.next_word_prediction)
                 }
                 "phonetic.fuzzy_max_distance" => {
                     if let Ok(d) = val.parse::<u8>() {

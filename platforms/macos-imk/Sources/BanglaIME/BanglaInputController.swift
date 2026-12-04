@@ -53,9 +53,15 @@ final class BanglaInputController: IMKInputController {
             }
 
             guard result.consume else {
+                if let textInput = resolvedClient as? IMKTextInput {
+                    self.updateCandidatePanel(result, textInput: textInput)
+                } else {
+                    CandidatePanel.shared.hide()
+                }
                 return false
             }
 
+            BanglaSessionPool.shared.syncLayoutFromBridge(session.bridge)
             self.applyEngineResult(result, session: session, client: resolvedClient)
             return true
         }
@@ -64,7 +70,18 @@ final class BanglaInputController: IMKInputController {
     override func menu() -> NSMenu! {
         MainActor.assumeIsolated {
             let menu = NSMenu(title: "Bangla IME")
+            let isBangla = BanglaSessionPool.shared.activeBanglaMode()
             let current = BanglaSessionPool.shared.activeLayout()
+
+            let modeToggle = NSMenuItem(
+                title: isBangla ? "Bangla Mode Active (F12 -> EN)" : "English Pass-Through (F12 -> বাংলা)",
+                action: #selector(toggleBanglaMode(_:)),
+                keyEquivalent: ""
+            )
+            modeToggle.target = self
+            modeToggle.state = isBangla ? .on : .off
+            menu.addItem(modeToggle)
+            menu.addItem(NSMenuItem.separator())
 
             let phonetic = NSMenuItem(
                 title: "Bangla Phonetic (Avro-compatible)",
@@ -94,6 +111,13 @@ final class BanglaInputController: IMKInputController {
             menu.addItem(probhat)
             menu.addItem(jatiya)
             return menu
+        }
+    }
+
+    @objc private func toggleBanglaMode(_ sender: Any?) {
+        MainActor.assumeIsolated {
+            let next = !BanglaSessionPool.shared.activeBanglaMode()
+            BanglaSessionPool.shared.setBanglaMode(next)
         }
     }
 
@@ -203,22 +227,31 @@ final class BanglaInputController: IMKInputController {
             )
         }
 
-        if result.preedit.isEmpty || result.candidates.isEmpty {
-            CandidatePanel.shared.hide()
+        if let textInput = rawClient as? IMKTextInput {
+            self.updateCandidatePanel(result, textInput: textInput)
         } else {
-            var lineRect = NSRect(x: 120, y: 400, width: 10, height: 22)
-            _ = textInput.attributes(forCharacterIndex: 0, lineHeightRectangle: &lineRect)
-            CandidatePanel.shared.update(
-                candidates: result.candidates,
-                selected: result.selectedCandidate,
-                anchorRect: lineRect
-            ) { [weak self] clickedIdx in
-                guard let self else { return }
-                let clientObj = self.client()
-                let s = BanglaSessionPool.shared.adopt(controller: self, client: clientObj)
-                if let pick = s.bridge.selectCandidate(at: clickedIdx) {
-                    self.applyEngineResult(pick, session: s, client: clientObj)
-                }
+            CandidatePanel.shared.hide()
+        }
+    }
+
+    @MainActor
+    private func updateCandidatePanel(_ result: EngineResult, textInput: IMKTextInput) {
+        if result.candidates.isEmpty {
+            CandidatePanel.shared.hide()
+            return
+        }
+        var lineRect = NSRect(x: 120, y: 400, width: 10, height: 22)
+        _ = textInput.attributes(forCharacterIndex: 0, lineHeightRectangle: &lineRect)
+        CandidatePanel.shared.update(
+            candidates: result.candidates,
+            selected: result.selectedCandidate,
+            anchorRect: lineRect
+        ) { [weak self] clickedIdx in
+            guard let self else { return }
+            let clientObj = self.client()
+            let s = BanglaSessionPool.shared.adopt(controller: self, client: clientObj)
+            if let pick = s.bridge.selectCandidate(at: clickedIdx) {
+                self.applyEngineResult(pick, session: s, client: clientObj)
             }
         }
     }

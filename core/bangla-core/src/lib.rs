@@ -6,6 +6,8 @@ pub mod engine;
 pub mod error;
 pub mod layout;
 pub mod phonetic;
+pub mod predict;
+pub mod smart_cache;
 pub mod voice_ipc;
 
 pub use config::{
@@ -29,7 +31,12 @@ pub use phonetic::{
     builtin_shortcuts, normalize_voice_orthography, rescore_asr_sentence, rescore_asr_word,
     AsrSentenceRescore, AsrWordCorrection, PhoneticTransliterator,
 };
+pub use smart_cache::{
+    current_unix_secs, decayed_score_at, is_learnable_token, LearnedEntry, SmartCache,
+    SmartCacheStats, DECAY_HALF_LIFE_SECS, MAX_CACHE_FILE_BYTES, MAX_LEARNED_BIGRAMS,
+    MAX_LEARNED_TRIGRAMS, MAX_LEARNED_UNIGRAMS, SMART_CACHE_FILENAME, SMART_CACHE_MAGIC,
+};
 pub use voice_ipc::{
-    default_voice_ipc_dir, VoiceInboundCommand, VoiceIpcFrame, VoiceIpcOp, VoiceIpcPublisher,
-    VoiceIpcSubscriber,
+    default_voice_ipc_dir, publish_live_ime_status, read_live_ime_status, VoiceInboundCommand,
+    VoiceIpcFrame, VoiceIpcOp, VoiceIpcPublisher, VoiceIpcSubscriber,
 };

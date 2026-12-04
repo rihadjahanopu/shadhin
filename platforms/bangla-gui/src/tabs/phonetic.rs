@@ -20,6 +20,14 @@ pub fn render_phonetic_tab(
     let ph = draft.phonetic;
     let ui_font: SharedString = draft.ui_font.clone().into();
 
+    let cache_stats = st_read.playground_engine.cache_stats();
+    let cache_summary = format!(
+        "Local Cache: {} words · {} pairs · {:.1} KB",
+        cache_stats.unigrams,
+        cache_stats.bigrams + cache_stats.trigrams,
+        (cache_stats.file_bytes as f64) / 1024.0
+    );
+
     // Live phonetic evaluation using current draft rules on `bangla-core::Engine`!
     let sample_roman = phonetic_test_input.read(cx).text().to_owned();
     let mut temp_engine = Engine::new();
@@ -207,13 +215,35 @@ pub fn render_phonetic_tab(
     ))
     .child(toggle_row(
         "ph-bigrams",
-        "Learn session context bigrams & recency picks (local memory only)",
-        "Improves repeat prediction during a typing session.",
+        "Learn session context bigrams & recency picks",
+        "Improves repeat context prediction during typing and voice dictation.",
         ph.enable_bigrams,
         palette,
         {
             let st = state.clone();
             move |_, _, cx| st.update(cx, |s, cx| { s.draft.phonetic.enable_bigrams = !s.draft.phonetic.enable_bigrams; cx.notify(); })
+        },
+    ))
+    .child(toggle_row(
+        "ph-smart-cache",
+        "Persist Smart Word Cache locally (learned_cache.bin)",
+        "Stores privacy-filtered word frecency & trigram patterns in atomic 0o600 local binary cache.",
+        ph.smart_cache_enabled,
+        palette,
+        {
+            let st = state.clone();
+            move |_, _, cx| st.update(cx, |s, cx| { s.draft.phonetic.smart_cache_enabled = !s.draft.phonetic.smart_cache_enabled; cx.notify(); })
+        },
+    ))
+    .child(toggle_row(
+        "ph-next-word",
+        "Show Next-Word predictions right after Space",
+        "Floats context guesses after Space without hijacking Enter or Backspace until Tab/Down.",
+        ph.next_word_prediction,
+        palette,
+        {
+            let st = state.clone();
+            move |_, _, cx| st.update(cx, |s, cx| { s.draft.phonetic.next_word_prediction = !s.draft.phonetic.next_word_prediction; cx.notify(); })
         },
     ))
     .child(
@@ -223,16 +253,23 @@ pub fn render_phonetic_tab(
             .justify_between()
             .pt_1()
             .child(fuzzy_chips)
-            .child(action_button(
-                "ph-clear-history",
-                "Clear Learned History",
-                false,
-                palette,
-                {
-                    let st = state.clone();
-                    move |_, _, cx| st.update(cx, |s, cx| s.clear_learned_history(cx))
-                },
-            )),
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().text_xs().text_color(palette.text_secondary).child(cache_summary))
+                    .child(action_button(
+                        "ph-clear-history",
+                        "Clear Learned History",
+                        false,
+                        palette,
+                        {
+                            let st = state.clone();
+                            move |_, _, cx| st.update(cx, |s, cx| s.clear_learned_history(cx))
+                        },
+                    )),
+            ),
     );
 
     let mut cand_badges = div().flex().flex_wrap().gap_1p5();

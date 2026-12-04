@@ -26,6 +26,7 @@ pub struct SettingsWindow {
 
 impl SettingsWindow {
     pub fn new(state: Entity<AppState>, _window: &mut Window, cx: &mut Context<Self>) -> Self {
+        cx.observe(&state, |_, _, cx| cx.notify()).detach();
         let initial_font = state.read(cx).draft.ui_font.clone();
         let ui_font_field = cx.new(|cx| TextField::new(initial_font, "Font family (e.g. Noto Sans Bengali)", cx));
         let phonetic_test_input = cx.new(|cx| TextField::new("amar sOnar bangla", "Type Roman Bangla to test...", cx));

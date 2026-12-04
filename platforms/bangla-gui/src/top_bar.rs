@@ -16,7 +16,8 @@ pub struct TopBarWindow {
 }
 
 impl TopBarWindow {
-    pub fn new(state: Entity<AppState>) -> Self {
+    pub fn new(state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
+        cx.observe(&state, |_, _, cx| cx.notify()).detach();
         Self {
             state,
             hovered: false,

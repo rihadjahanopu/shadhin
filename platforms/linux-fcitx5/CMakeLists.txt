@@ -26,8 +26,6 @@ target_link_libraries(bangla PRIVATE
     m
 )
 
-set_target_properties(bangla PROPERTIES PREFIX "")
-
 configure_file(data/bangla-addon.conf.in "${CMAKE_CURRENT_BINARY_DIR}/bangla-addon.conf" @ONLY)
 
 install(TARGETS bangla DESTINATION "${FCITX_INSTALL_ADDONDIR}")

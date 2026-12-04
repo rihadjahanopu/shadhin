@@ -28,6 +28,9 @@ final class EngineBridge {
         if self.handle == nil {
             self.handle = bangla_engine_new()
         }
+        if let engine = self.handle {
+            _ = bangla_engine_sync_startup_mode(engine)
+        }
     }
 
     deinit {
@@ -39,6 +42,22 @@ final class EngineBridge {
     func setLayout(_ layout: BanglaLayout) {
         guard let engine = handle else { return }
         _ = bangla_engine_set_layout(engine, UInt8(layout.rawValue))
+    }
+
+    func layout() -> BanglaLayout {
+        guard let engine = handle else { return BANGLA_LAYOUT_PHONETIC }
+        let raw = bangla_engine_get_layout(engine)
+        return raw >= 0 ? BanglaLayout(UInt32(raw)) : BANGLA_LAYOUT_PHONETIC
+    }
+
+    func banglaMode() -> Bool {
+        guard let engine = handle else { return false }
+        return bangla_engine_get_bangla_mode(engine) == 1
+    }
+
+    func setBanglaMode(_ active: Bool) {
+        guard let engine = handle else { return }
+        _ = bangla_engine_set_bangla_mode(engine, active ? 1 : 0)
     }
 
     func reloadDefaultConfig() {

@@ -58,6 +58,7 @@ pub struct WaylandImeState {
     mods_latched: u32,
     mods_locked: u32,
     preedit_visible: bool,
+    candidates_visible: bool,
     /// Evdev keys whose Press was consumed by the IME, so matching Release is swallowed.
     consumed_keys: HashSet<u32>,
     last_voice_bytes: u32,
@@ -72,9 +73,11 @@ impl Default for WaylandImeState {
 
 impl WaylandImeState {
     pub fn new() -> Self {
-        let mut engine = Engine::new();
-        let mut last_config_mtime = None;
-        engine.reload_default_config_if_changed(&mut last_config_mtime);
+        #[cfg(not(test))]
+        let engine = Engine::with_os_adapter_defaults();
+        #[cfg(test)]
+        let engine = Engine::new();
+        let last_config_mtime = None;
         Self {
             engine,
             last_config_mtime,
@@ -87,6 +90,7 @@ impl WaylandImeState {
             mods_latched: 0,
             mods_locked: 0,
             preedit_visible: false,
+            candidates_visible: false,
             consumed_keys: HashSet::new(),
             last_voice_bytes: 0,
             voice_sub: VoiceIpcSubscriber::new(),
@@ -159,6 +163,7 @@ impl WaylandImeState {
         self.engine.reset();
         self.consumed_keys.clear();
         self.preedit_visible = false;
+        self.candidates_visible = false;
         vec![WaylandCommand::UpdateCandidates {
             candidates: Vec::new(),
             selected: 0,
@@ -240,11 +245,20 @@ impl WaylandImeState {
 
         let action = self.engine.process_key(ev);
         if !action.consume {
-            return vec![WaylandCommand::ForwardVirtualKey {
+            let mut cmds = Vec::new();
+            if self.candidates_visible || !action.candidates.is_empty() {
+                self.candidates_visible = !action.candidates.is_empty();
+                cmds.push(WaylandCommand::UpdateCandidates {
+                    candidates: action.candidates,
+                    selected: action.selected_candidate,
+                });
+            }
+            cmds.push(WaylandCommand::ForwardVirtualKey {
                 time,
                 key,
                 pressed: true,
-            }];
+            });
+            return cmds;
         }
 
         self.consumed_keys.insert(key);
@@ -289,6 +303,7 @@ impl WaylandImeState {
         }
 
         cmds.push(WaylandCommand::CommitState(self.done_serial));
+        self.candidates_visible = !action.candidates.is_empty();
         cmds.push(WaylandCommand::UpdateCandidates {
             candidates: action.candidates.clone(),
             selected: action.selected_candidate,
@@ -520,5 +535,52 @@ mod tests {
         };
         let undo_cmds = ime.apply_voice_frame(&undo);
         assert!(undo_cmds.contains(&WaylandCommand::DeleteSurroundingBytes("বাংলা।".len() as u32)));
+    }
+
+    #[test]
+    fn next_word_standby_emits_candidates_and_clears_on_enter() {
+        let mut ime = WaylandImeState::new();
+        ime.on_activate();
+        ime.on_done();
+
+        ime.on_key(1, 30, true); // 'a'
+        ime.on_key(2, 50, true); // 'm'
+        ime.on_key(3, 23, true); // 'i'
+        let sp_cmds = ime.on_key(4, 57, true); // Space
+        assert!(sp_cmds.iter().any(|c| matches!(
+            c,
+            WaylandCommand::UpdateCandidates { candidates, .. } if !candidates.is_empty()
+        )));
+
+        let enter_cmds = ime.on_key(5, 28, true); // Enter in standby
+        assert!(enter_cmds.iter().any(|c| matches!(
+            c,
+            WaylandCommand::UpdateCandidates { candidates, .. } if candidates.is_empty()
+        )));
+        assert!(enter_cmds.iter().any(|c| matches!(
+            c,
+            WaylandCommand::ForwardVirtualKey { key: 28, pressed: true, .. }
+        )));
+    }
+
+    #[test]
+    fn f12_toggles_english_passthrough_to_bangla() {
+        let mut ime = WaylandImeState::new();
+        ime.on_activate();
+        ime.on_done();
+        ime.engine.set_bangla_mode(false);
+
+        let en = ime.on_key(1, 37, true); // 'k' in English pass-through
+        assert!(en.iter().any(|c| matches!(
+            c,
+            WaylandCommand::ForwardVirtualKey { key: 37, pressed: true, .. }
+        )));
+
+        let f12 = ime.on_key(2, 88, true); // KEY_F12
+        assert!(!f12.iter().any(|c| matches!(c, WaylandCommand::ForwardVirtualKey { .. })));
+        assert!(ime.engine.bangla_mode());
+
+        let bn = ime.on_key(3, 37, true); // 'k' in Bangla mode
+        assert!(bn.iter().any(|c| matches!(c, WaylandCommand::SetPreedit { text, .. } if text == "ক")));
     }
 }

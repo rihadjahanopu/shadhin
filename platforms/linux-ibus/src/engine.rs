@@ -61,9 +61,11 @@ impl Default for IbusSessionState {
 
 impl IbusSessionState {
     pub fn new() -> Self {
-        let mut engine = Engine::new();
-        let mut last_config_mtime = None;
-        engine.reload_default_config_if_changed(&mut last_config_mtime);
+        #[cfg(not(test))]
+        let engine = Engine::with_os_adapter_defaults();
+        #[cfg(test)]
+        let engine = Engine::new();
+        let last_config_mtime = None;
         Self {
             engine,
             last_config_mtime,
@@ -217,11 +219,7 @@ impl IbusSessionState {
         cmds
     }
 
-    fn clear_preedit_cmds(&mut self, cmds: &mut Vec<IbusCommand>) {
-        if self.lookup_visible {
-            self.lookup_visible = false;
-            cmds.push(IbusCommand::HideLookupTable);
-        }
+    fn hide_preedit_only_cmds(&mut self, cmds: &mut Vec<IbusCommand>) {
         if self.preedit_visible {
             self.preedit_visible = false;
             cmds.push(IbusCommand::UpdatePreedit {
@@ -232,9 +230,31 @@ impl IbusSessionState {
         }
     }
 
+    fn clear_preedit_cmds(&mut self, cmds: &mut Vec<IbusCommand>) {
+        if self.lookup_visible {
+            self.lookup_visible = false;
+            cmds.push(IbusCommand::HideLookupTable);
+        }
+        self.hide_preedit_only_cmds(cmds);
+    }
+
+    fn sync_lookup_cmds(&mut self, action: &EngineAction, cmds: &mut Vec<IbusCommand>) {
+        if !action.candidates.is_empty() {
+            self.lookup_visible = true;
+            cmds.push(IbusCommand::UpdateLookupTable {
+                candidates: action.candidates.clone(),
+                cursor: action.selected_candidate as u32,
+            });
+        } else if self.lookup_visible {
+            self.lookup_visible = false;
+            cmds.push(IbusCommand::HideLookupTable);
+        }
+    }
+
     fn translate_action(&mut self, action: &EngineAction) -> Vec<IbusCommand> {
         let mut cmds = Vec::new();
         if !action.consume {
+            self.sync_lookup_cmds(action, &mut cmds);
             return cmds;
         }
 
@@ -246,26 +266,15 @@ impl IbusSessionState {
         }
 
         if action.preedit.is_empty() {
-            self.clear_preedit_cmds(&mut cmds);
-        } else {
-            if (self.capabilities & IBUS_CAP_PREEDIT_TEXT) != 0 {
-                self.preedit_visible = true;
-                cmds.push(IbusCommand::UpdatePreedit {
-                    text: action.preedit.clone(),
-                    cursor: action.cursor_chars as u32,
-                });
-            }
-            if !action.candidates.is_empty() {
-                self.lookup_visible = true;
-                cmds.push(IbusCommand::UpdateLookupTable {
-                    candidates: action.candidates.clone(),
-                    cursor: action.selected_candidate as u32,
-                });
-            } else if self.lookup_visible {
-                self.lookup_visible = false;
-                cmds.push(IbusCommand::HideLookupTable);
-            }
+            self.hide_preedit_only_cmds(&mut cmds);
+        } else if (self.capabilities & IBUS_CAP_PREEDIT_TEXT) != 0 {
+            self.preedit_visible = true;
+            cmds.push(IbusCommand::UpdatePreedit {
+                text: action.preedit.clone(),
+                cursor: action.cursor_chars as u32,
+            });
         }
+        self.sync_lookup_cmds(action, &mut cmds);
         cmds
     }
 }
@@ -359,7 +368,14 @@ impl BanglaIbusEngine {
                     let ibus_text = encode_ibus_text(&text, !text.is_empty())
                         .map_err(|e| zbus::fdo::Error::Failed(e.to_string()))?;
                     let visible = !text.is_empty();
-                    Self::update_preedit_text(emitter, ibus_text, cursor, visible).await?;
+                    Self::update_preedit_text(
+                        emitter,
+                        ibus_text,
+                        cursor,
+                        visible,
+                        IBUS_ENGINE_PREEDIT_CLEAR,
+                    )
+                    .await?;
                 }
                 IbusCommand::CommitText(text) => {
                     let ibus_text = encode_ibus_text(&text, false)
@@ -415,7 +431,18 @@ impl BanglaIbusEngine {
         Ok(())
     }
 
+    async fn set_cursor_location(&self, _x: i32, _y: i32, _w: i32, _h: i32) -> zbus::fdo::Result<()> {
+        Ok(())
+    }
+
     async fn focus_in(&self) -> zbus::fdo::Result<()> {
+        if let Ok(mut guard) = self.state.lock() {
+            guard.sync_config();
+        }
+        Ok(())
+    }
+
+    async fn focus_in_id(&self, _object_path: &str, _client: &str) -> zbus::fdo::Result<()> {
         if let Ok(mut guard) = self.state.lock() {
             guard.sync_config();
         }
@@ -434,6 +461,25 @@ impl BanglaIbusEngine {
             guard.reset_or_focus_out()
         };
         Self::emit_commands(&emitter, cmds).await
+    }
+
+    async fn focus_out_id(
+        &self,
+        _object_path: &str,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> zbus::fdo::Result<()> {
+        let cmds = {
+            let mut guard = self
+                .state
+                .lock()
+                .map_err(|_| zbus::fdo::Error::Failed("engine lock poisoned".into()))?;
+            guard.reset_or_focus_out()
+        };
+        Self::emit_commands(&emitter, cmds).await
+    }
+
+    async fn destroy(&self) -> zbus::fdo::Result<()> {
+        Ok(())
     }
 
     async fn reset(
@@ -522,6 +568,7 @@ impl BanglaIbusEngine {
         text: OwnedValue,
         cursor_pos: u32,
         visible: bool,
+        mode: u32,
     ) -> zbus::Result<()>;
 
     #[zbus(signal)]
@@ -638,7 +685,7 @@ pub fn parse_ibus_bus_file(contents: &str) -> Option<String> {
         let trimmed = line.trim();
         if let Some(rest) = trimmed.strip_prefix("IBUS_ADDRESS=") {
             let val = rest.trim().trim_matches('\'').trim_matches('"');
-            if !val.is_empty() {
+            if !val.is_empty() && !val.contains("fcitx_random_string") {
                 return Some(val.to_string());
             }
         }
@@ -710,6 +757,8 @@ mod tests {
             parse_ibus_bus_file(sample).as_deref(),
             Some("unix:abstract=/tmp/ibus-1000/dbus-abc")
         );
+        let fcitx_hijacked = "IBUS_ADDRESS=unix:path=/run/user/1000/bus,fcitx_random_string=abc\n";
+        assert_eq!(parse_ibus_bus_file(fcitx_hijacked), None);
     }
 
     #[test]
@@ -761,5 +810,43 @@ mod tests {
                 n_chars: 6,
             }]
         );
+    }
+
+    #[test]
+    fn next_word_standby_shows_lookup_without_preedit_and_clears_on_enter() {
+        let mut session = IbusSessionState::new();
+        for b in b"ami" {
+            let (consumed, _) = session.process_key(*b as u32, 0, 0);
+            assert!(consumed);
+        }
+        let (consumed_sp, sp_cmds) = session.process_key(XK_SPACE, 0, 0);
+        assert!(consumed_sp);
+        assert!(
+            sp_cmds
+                .iter()
+                .any(|c| matches!(c, IbusCommand::UpdateLookupTable { candidates, .. } if !candidates.is_empty())),
+            "IBus must keep next-word lookup visible after Space: {sp_cmds:?}"
+        );
+
+        let (enter_consumed, enter_cmds) = session.process_key(0xFF0D, 0, 0);
+        assert!(!enter_consumed, "Enter in standby must pass through to editor");
+        assert!(enter_cmds.contains(&IbusCommand::HideLookupTable));
+    }
+
+    #[test]
+    fn f12_toggles_english_passthrough_and_bangla_cleanly() {
+        let mut session = IbusSessionState::new();
+        session.engine.set_bangla_mode(false);
+        let (en_consumed, en_cmds) = session.process_key(b'k' as u32, 0, 0);
+        assert!(!en_consumed);
+        assert!(en_cmds.is_empty());
+
+        let (f12_on, _) = session.process_key(0xFFC9, 0, 0); // XK_F12
+        assert!(f12_on);
+        assert!(session.engine.bangla_mode());
+
+        let (bn_consumed, bn_cmds) = session.process_key(b'k' as u32, 0, 0);
+        assert!(bn_consumed);
+        assert!(!bn_cmds.is_empty());
     }
 }

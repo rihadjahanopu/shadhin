@@ -46,6 +46,31 @@ pub fn translate_ibus_key(keyval: u32, state: u32) -> Option<KeyEvent> {
         XK_RIGHT => (KeyCode::Right, 0),
         XK_PAGE_UP => (KeyCode::PageUp, 0),
         XK_PAGE_DOWN => (KeyCode::PageDown, 0),
+        0xFFBE..=0xFFC9 => (KeyCode::Function, (keyval - 0xFFBE + 1) as u8),
+        0xFFB0..=0xFFB9 => {
+            return Some(KeyEvent {
+                code: KeyCode::Char,
+                ascii: b'0' + (keyval - 0xFFB0) as u8,
+                modifiers: modifiers | Modifiers::KEYPAD,
+                is_press,
+            });
+        }
+        0xFFAA..=0xFFAF => {
+            let ch = match keyval {
+                0xFFAA => b'*',
+                0xFFAB => b'+',
+                0xFFAC => b',',
+                0xFFAD => b'-',
+                0xFFAE => b'.',
+                _ => b'/',
+            };
+            return Some(KeyEvent {
+                code: KeyCode::Char,
+                ascii: ch,
+                modifiers: modifiers | Modifiers::KEYPAD,
+                is_press,
+            });
+        }
         0x0021..=0x007E => (KeyCode::Char, keyval as u8),
         _ => return None,
     };
@@ -102,6 +127,20 @@ mod tests {
         assert_eq!(translate_ibus_key(XK_DOWN, 0).unwrap().code, KeyCode::Down);
         assert_eq!(translate_ibus_key(XK_RETURN, 0).unwrap().code, KeyCode::Enter);
         assert_eq!(translate_ibus_key(XK_SPACE, 0).unwrap().code, KeyCode::Space);
-        assert!(translate_ibus_key(0xFFBE, 0).is_none()); // XK_F1
+        let f1 = translate_ibus_key(0xFFBE, 0).unwrap();
+        assert_eq!(f1.code, KeyCode::Function);
+        assert_eq!(f1.ascii, 1);
+        let f12 = translate_ibus_key(0xFFC9, 0).unwrap();
+        assert_eq!(f12.code, KeyCode::Function);
+        assert_eq!(f12.ascii, 12);
+
+        let kp_dot = translate_ibus_key(0xFFAE, 0).unwrap();
+        assert_eq!(kp_dot.code, KeyCode::Char);
+        assert_eq!(kp_dot.ascii, b'.');
+        assert!(kp_dot.modifiers.contains(Modifiers::KEYPAD));
+
+        let kp_5 = translate_ibus_key(0xFFB5, 0).unwrap();
+        assert_eq!(kp_5.ascii, b'5');
+        assert!(kp_5.modifiers.contains(Modifiers::KEYPAD));
     }
 }

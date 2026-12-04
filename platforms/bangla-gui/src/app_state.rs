@@ -2,8 +2,9 @@ use std::path::PathBuf;
 use std::sync::{mpsc, Arc};
 
 use bangla_core::{
-    default_config_dir, load_config_dir, save_config_dir, AppConfig, Dict, Engine, LayoutKind,
-    VoiceInboundCommand, VoiceIpcOp, VoiceIpcPublisher,
+    default_config_dir, load_config_dir, publish_live_ime_status, read_live_ime_status,
+    save_config_dir, AppConfig, Dict, Engine, LayoutKind, VoiceInboundCommand, VoiceIpcOp,
+    VoiceIpcPublisher,
 };
 use bangla_voice::audio::{list_input_devices, AudioCaptureHandle};
 use bangla_voice::commands::VoiceCommand;
@@ -84,6 +85,7 @@ pub struct AppState {
     pub draft: AppConfig,
     pub active_tab: SettingsTab,
     pub bangla_mode: bool,
+    pub last_live_mode_seq: u64,
     pub top_bar_visible: bool,
     pub avro_mouse_mode: bool,
     pub status_message: Option<String>,
@@ -112,14 +114,28 @@ impl AppState {
     pub fn bootstrap() -> Self {
         let config_dir = default_config_dir()
             .unwrap_or_else(|| std::env::temp_dir().join("bangla-ime-config"));
-        let saved = load_config_dir(&config_dir);
-        let draft = saved.clone();
-        let bangla_mode = saved.start_bangla_mode;
+        let mut saved = load_config_dir(&config_dir);
+        let mut draft = saved.clone();
+        let mut bangla_mode = saved.start_bangla_mode;
         let top_bar_visible = !saved.start_in_tray;
 
         let dict = Arc::new(Dict::embedded());
         let mut playground_engine = Engine::with_dict(dict.clone(), Default::default());
         playground_engine.apply_config(&saved);
+        playground_engine.attach_cache_dir(&config_dir);
+
+        let last_live_mode_seq = if let Some((seq, mode, layout)) = read_live_ime_status() {
+            bangla_mode = mode;
+            if layout != saved.layout {
+                saved.layout = layout;
+                draft.layout = layout;
+                playground_engine.set_layout(layout);
+            }
+            seq
+        } else {
+            publish_live_ime_status(bangla_mode, saved.layout)
+        };
+        let _ = playground_engine.set_bangla_mode(bangla_mode);
 
         let voice_pipeline = VoicePipeline::new(&saved, dict).ok();
         let voice_ipc = VoiceIpcPublisher::bind_default();
@@ -134,6 +150,7 @@ impl AppState {
             draft,
             active_tab: SettingsTab::General,
             bangla_mode,
+            last_live_mode_seq,
             top_bar_visible,
             avro_mouse_mode: false,
             status_message: None,
@@ -228,14 +245,23 @@ impl AppState {
         self.draft.layout = layout;
         self.saved.layout = layout;
         self.playground_engine.set_layout(layout);
+        self.last_live_mode_seq = publish_live_ime_status(self.bangla_mode, layout);
         let _ = save_config_dir(&self.config_dir, &self.saved);
         sync_platform_preferences(&self.saved);
+        if self.bangla_mode {
+            sync_linux_im_bangla_active(layout);
+        }
         self.sync_tray();
         cx.notify();
     }
 
     pub fn toggle_mode(&mut self, cx: &mut Context<Self>) {
         self.bangla_mode = !self.bangla_mode;
+        let _ = self.playground_engine.set_bangla_mode(self.bangla_mode);
+        self.last_live_mode_seq = publish_live_ime_status(self.bangla_mode, self.draft.layout);
+        if self.bangla_mode {
+            sync_linux_im_bangla_active(self.draft.layout);
+        }
         self.sync_tray();
         cx.notify();
     }
@@ -252,11 +278,15 @@ impl AppState {
     }
 
     pub fn clear_learned_history(&mut self, cx: &mut Context<Self>) {
-        self.playground_engine.clear_user_data();
+        self.playground_engine.clear_learned_cache();
+        let _ = std::fs::remove_file(self.config_dir.join(bangla_core::SMART_CACHE_FILENAME));
         self.draft.user_words.clear();
         self.saved.user_words.clear();
         let _ = save_config_dir(&self.config_dir, &self.saved);
-        self.status_message = Some("Cleared session learned bigrams & user overlay words.".to_owned());
+        self.status_message = Some(
+            "Cleared persistent learned word cache (learned_cache.bin), bigrams, and user words."
+                .to_owned(),
+        );
         cx.notify();
     }
 
@@ -309,6 +339,26 @@ impl AppState {
     /// Pumps OS IME IPC commands, microphone chunks, and model download progress non-blockingly.
     pub fn pump_voice_tick(&mut self, cx: &mut Context<Self>) {
         let mut changed = false;
+
+        if let Some((seq, mode, layout)) = read_live_ime_status()
+            && seq > self.last_live_mode_seq
+        {
+            self.last_live_mode_seq = seq;
+            if self.bangla_mode != mode {
+                self.bangla_mode = mode;
+                let _ = self.playground_engine.set_bangla_mode(mode);
+                changed = true;
+            }
+            if self.draft.layout != layout {
+                self.draft.layout = layout;
+                self.saved.layout = layout;
+                self.playground_engine.set_layout(layout);
+                changed = true;
+            }
+            if changed {
+                self.sync_tray();
+            }
+        }
 
         let inbound = if let Some(ipc) = self.voice_ipc.as_mut() {
             ipc.poll_inbound_commands()
@@ -543,6 +593,72 @@ pub fn sync_platform_preferences(cfg: &AppConfig) {
     let _ = cfg;
 }
 
+/// Best-effort non-blocking Linux OS IME activation so clicking `Bangla Mode` in Tray/TopBar
+/// recovers even if the user switched Fcitx5/IBus to plain `keyboard-us`.
+fn sync_linux_im_bangla_active(layout: LayoutKind) {
+    #[cfg(target_os = "linux")]
+    std::thread::spawn(move || {
+        use std::process::Command;
+
+        let fcitx_active = Command::new("dbus-send")
+            .args([
+                "--session",
+                "--dest=org.freedesktop.DBus",
+                "--type=method_call",
+                "--print-reply",
+                "/org/freedesktop/DBus",
+                "org.freedesktop.DBus.NameHasOwner",
+                "string:org.fcitx.Fcitx5",
+            ])
+            .output()
+            .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains("boolean true"));
+
+        if fcitx_active {
+            let _ = Command::new("gdbus")
+                .args([
+                    "call",
+                    "--session",
+                    "--dest",
+                    "org.fcitx.Fcitx5",
+                    "--object-path",
+                    "/controller",
+                    "--method",
+                    "org.fcitx.Fcitx.Controller1.SetCurrentIM",
+                    "bangla",
+                ])
+                .status();
+            let _ = Command::new("gdbus")
+                .args([
+                    "call",
+                    "--session",
+                    "--dest",
+                    "org.fcitx.Fcitx5",
+                    "--object-path",
+                    "/controller",
+                    "--method",
+                    "org.fcitx.Fcitx.Controller1.Activate",
+                ])
+                .status();
+            return;
+        }
+
+        let engine_name = match layout {
+            LayoutKind::Phonetic => "bangla-phonetic",
+            LayoutKind::Probhat => "bangla-probhat",
+            LayoutKind::Jatiya => "bangla-jatiya",
+        };
+        if Command::new("pgrep")
+            .args(["-x", "ibus-daemon"])
+            .status()
+            .is_ok_and(|s| s.success())
+        {
+            let _ = Command::new("ibus").args(["engine", engine_name]).status();
+        }
+    });
+    #[cfg(not(target_os = "linux"))]
+    let _ = layout;
+}
+
 /// Opens or activates the main Settings window cleanly.
 pub fn open_or_focus_settings(state: &Entity<AppState>, tab: Option<SettingsTab>, cx: &mut App) {
     if let Some(t) = tab {
@@ -635,7 +751,9 @@ pub fn toggle_top_bar_window(state: &Entity<AppState>, show_only: bool, cx: &mut
         window_background: gpui::WindowBackgroundAppearance::Transparent,
         ..Default::default()
     };
-    if let Ok(handle) = cx.open_window(opts, |_, cx| cx.new(|_| TopBarWindow::new(state_clone.clone()))) {
+    if let Ok(handle) =
+        cx.open_window(opts, |_, cx| cx.new(|cx| TopBarWindow::new(state_clone.clone(), cx)))
+    {
         state.update(cx, |st, cx| {
             st.top_bar_window = Some(handle);
             st.top_bar_visible = true;

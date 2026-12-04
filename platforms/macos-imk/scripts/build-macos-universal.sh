@@ -53,7 +53,7 @@ swiftc -target arm64-apple-macos13.0 -sdk "$SDKROOT" -O -parse-as-library \
   -import-objc-header "$MACOS_DIR/Sources/BanglaCBridge/include/BanglaCBridge.h" \
   -I"$MACOS_DIR/Sources/BanglaCBridge/include" \
   "${SWIFT_FILES[@]}" "$BUILD_TMP/IMKServerPruning_arm64.o" "$UNIV_LIB_DIR/libbangla_ffi.a" \
-  -framework Cocoa -framework InputMethodKit \
+  -framework Cocoa -framework Carbon -framework InputMethodKit \
   -o "$BUILD_TMP/BanglaIME_arm64"
 
 swiftc -target x86_64-apple-macos13.0 -sdk "$SDKROOT" -O -parse-as-library \
@@ -61,7 +61,7 @@ swiftc -target x86_64-apple-macos13.0 -sdk "$SDKROOT" -O -parse-as-library \
   -import-objc-header "$MACOS_DIR/Sources/BanglaCBridge/include/BanglaCBridge.h" \
   -I"$MACOS_DIR/Sources/BanglaCBridge/include" \
   "${SWIFT_FILES[@]}" "$BUILD_TMP/IMKServerPruning_x86_64.o" "$UNIV_LIB_DIR/libbangla_ffi.a" \
-  -framework Cocoa -framework InputMethodKit \
+  -framework Cocoa -framework Carbon -framework InputMethodKit \
   -o "$BUILD_TMP/BanglaIME_x86_64"
 
 echo "[4/5] Assembling $OUT_APP..."
