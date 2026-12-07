@@ -1,4 +1,4 @@
-# Bangla — Offline-First Cross-Platform Bengali IME & Voice Engine
+# Shadhin — Offline-First Cross-Platform Bengali IME & Voice Engine
 
 `bangla` is an offline-first, memory-safe, zero-bloat Bengali Input Method Engine (IME) and Voice-to-Text engine written in Rust (`core/`, `engine/`) with thin native OS adapters (`platforms/`) and zero OS-wide keyboard hooks.
 
@@ -45,12 +45,12 @@ After installing on any OS, Bangla IME starts in **English pass-through** and re
 - Press **`Ctrl+Shift+L`** to cycle **Phonetic → Probhat → Jatiya** live
 - Press **`F7`** (or **`Ctrl+Alt+V`**) to toggle offline **Voice Dictation**
 
-| Platform | Zero-Setup Installer / Command | Notes |
-| --- | --- | --- |
-| **Linux (Debian/Ubuntu)** | `make deb && sudo apt install ./target/dist/bangla-ime_*.deb` | Auto-registers GNOME IBus `bangla-phonetic` + tray autostart |
-| **Linux (From Source)** | `./scripts/install-linux.sh` | Non-root `~/.local` install + auto `gsettings` IBus activation |
-| **Windows 10/11 (x64)** | `BanglaIME-Setup-Windows-x64.exe` (`platforms/windows-tsf/installer/BanglaIME.iss`) or `./platforms/windows-tsf/scripts/install-tsf.ps1` | Registers TSF COM DLL, sets AppContainer ACLs & activates `bn-BD` via `input.dll` |
-| **macOS (Universal)** | `BanglaIME-macOS-Universal.pkg` (`./platforms/macos-imk/scripts/package-macos-pkg.sh`) | Installs to `/Library/Input Methods/BanglaIME.app` & registers via Carbon HIToolbox |
+| Platform                  | Zero-Setup Installer / Command                                                                                                           | Notes                                                                               |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| **Linux (Debian/Ubuntu)** | `make deb && sudo apt install ./target/dist/bangla-ime_*.deb`                                                                            | Auto-registers GNOME IBus `bangla-phonetic` + tray autostart                        |
+| **Linux (From Source)**   | `./scripts/install-linux.sh`                                                                                                             | Non-root `~/.local` install + auto `gsettings` IBus activation                      |
+| **Windows 10/11 (x64)**   | `BanglaIME-Setup-Windows-x64.exe` (`platforms/windows-tsf/installer/BanglaIME.iss`) or `./platforms/windows-tsf/scripts/install-tsf.ps1` | Registers TSF COM DLL, sets AppContainer ACLs & activates `bn-BD` via `input.dll`   |
+| **macOS (Universal)**     | `BanglaIME-macOS-Universal.pkg` (`./platforms/macos-imk/scripts/package-macos-pkg.sh`)                                                   | Installs to `/Library/Input Methods/BanglaIME.app` & registers via Carbon HIToolbox |
 
 ### Developer Commands
 
