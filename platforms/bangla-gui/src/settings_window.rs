@@ -2,12 +2,12 @@ use gpui::{div, prelude::*, px, AnyElement, Context, Entity, SharedString, Windo
 use xgpui_shader::painted;
 
 use crate::app_state::{open_layout_viewer, toggle_top_bar_window, AppState, SettingsTab};
-use bangla_gui_support::gpu_surface::make_gpu_paint;
+use bangla_gui_support::gpu_surface::make_gpu_paint_dynamic;
 use crate::tabs;
 use crate::text_field::{TextChanged, TextField};
-use crate::ui_widgets::{action_button, info_banner};
+use crate::ui_widgets::{action_button, info_banner, shadhin_svg_logo};
 
-/// Main GPUI Settings Window implementing 100% Avro Keyboard v5 Options parity.
+/// Main GPUI Settings Window for Shadhin (cross-platform Bengali IME & Voice).
 pub struct SettingsWindow {
     state: Entity<AppState>,
     ui_font_field: Entity<TextField>,
@@ -161,7 +161,21 @@ impl gpui::Render for SettingsWindow {
             )
         };
 
-        let mut nav_items = div().flex().flex_col().gap_1().flex_1();
+        let ui_phase = self.state.read(cx).ui_phase;
+        let vp_w = window.viewport_size().width / px(1.0);
+        let sidebar_w = if vp_w < 840.0 { 196.0 } else { 232.0 };
+        let header_border = shader
+            .as_ref()
+            .and_then(|s| s.border_layer(&palette, if bangla_mode { 0.85 } else { 0.25 }).ok());
+
+        let mut nav_items = div()
+            .id("nav-items-scroll")
+            .flex()
+            .flex_col()
+            .gap_1()
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll();
         for &tab in SettingsTab::ALL {
             let selected = active_tab == tab;
             let st = self.state.clone();
@@ -229,7 +243,8 @@ impl gpui::Render for SettingsWindow {
         let st_top = self.state.clone();
         let st_view = self.state.clone();
         let sidebar = div()
-            .w(px(236.))
+            .w(px(sidebar_w))
+            .flex_shrink_0()
             .h_full()
             .p_3()
             .bg(palette.bg_sidebar)
@@ -244,29 +259,40 @@ impl gpui::Render for SettingsWindow {
                     .rounded_lg()
                     .border_1()
                     .border_color(palette.border)
-                    .bg_paint(make_gpu_paint(
+                    .bg_paint(make_gpu_paint_dynamic(
                         shader.as_ref(),
                         &palette,
                         [0.3, 0.25],
                         0.9,
                         10.0,
                         None,
+                        ui_phase,
+                        if bangla_mode { 0.65 } else { 0.20 },
                     ))
                     .flex()
-                    .flex_col()
-                    .gap_1()
+                    .items_center()
+                    .gap_2p5()
+                    .child(shadhin_svg_logo(28.0))
                     .child(
                         div()
-                            .text_base()
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .text_color(palette.text_primary)
-                            .child("Bangla IME"),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(palette.text_secondary)
-                            .child("Avro-Parity Control Center"),
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap_0p5()
+                            .child(
+                                div()
+                                    .text_base()
+                                    .font_weight(gpui::FontWeight::BOLD)
+                                    .text_color(palette.text_primary)
+                                    .child("Shadhin"),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(palette.text_secondary)
+                                    .child("Bengali IME & Voice"),
+                            ),
                     ),
             )
             .child(nav_items)
@@ -278,6 +304,7 @@ impl gpui::Render for SettingsWindow {
                     .pt_2()
                     .border_t_1()
                     .border_color(palette.border)
+                    .flex_shrink_0()
                     .child(action_button(
                         "sb-toggle-topbar",
                         if top_bar_visible { "Hide Floating Top Bar" } else { "Show Floating Top Bar" },
@@ -296,23 +323,32 @@ impl gpui::Render for SettingsWindow {
 
         let st_mode_btn = self.state.clone();
         let header_hero = painted()
+            .w_full()
+            .min_w_0()
             .px_4()
             .py_3()
             .border_b_1()
             .border_color(palette.border)
-            .bg_paint(make_gpu_paint(
+            .bg_paint(make_gpu_paint_dynamic(
                 shader.as_ref(),
                 &palette,
                 if bangla_mode { [0.85, 0.35] } else { [0.2, 0.6] },
-                0.7,
+                0.75,
                 0.0,
                 None,
+                ui_phase,
+                if bangla_mode { 0.7 } else { 0.25 },
             ))
+            .when_some(header_border, |el, border| el.animated_border(border))
             .flex()
+            .flex_wrap()
             .items_center()
             .justify_between()
+            .gap_2()
             .child(
                 div()
+                    .flex_1()
+                    .min_w(px(180.))
                     .flex()
                     .flex_col()
                     .gap_0p5()
@@ -336,6 +372,7 @@ impl gpui::Render for SettingsWindow {
             )
             .child(
                 div()
+                    .flex_shrink_0()
                     .font_family(ui_font)
                     .child(action_button(
                         "hdr-mode-btn",
@@ -349,22 +386,27 @@ impl gpui::Render for SettingsWindow {
         let tab_body = div()
             .id("settings-scroll-body")
             .flex_1()
-            .p_5()
+            .min_w_0()
+            .w_full()
+            .p_4()
             .overflow_y_scroll()
             .when(self.splash_visible, |el| {
                 el.child(
                     div()
+                        .w_full()
+                        .min_w_0()
                         .mb_4()
                         .flex()
+                        .flex_wrap()
                         .items_center()
                         .justify_between()
                         .gap_3()
-                        .child(div().flex_1().child(info_banner(
-                            format!("Bangla IME Ready — Offline FST + GPUI / wgpu ({gpu_summary})"),
+                        .child(div().flex_1().min_w(px(220.)).child(info_banner(
+                            format!("Shadhin Ready — Offline FST + GPUI / wgpu ({gpu_summary})"),
                             false,
                             &palette,
                         )))
-                        .child(action_button(
+                        .child(div().flex_shrink_0().child(action_button(
                             "splash-dismiss",
                             "Dismiss",
                             false,
@@ -373,10 +415,10 @@ impl gpui::Render for SettingsWindow {
                                 this.splash_visible = false;
                                 cx.notify();
                             }),
-                        )),
+                        ))),
                 )
             })
-            .child(self.render_active_tab(window, cx));
+            .child(div().w_full().min_w_0().child(self.render_active_tab(window, cx)));
 
         let st_def = self.state.clone();
         let st_cancel = self.state.clone();
@@ -384,17 +426,22 @@ impl gpui::Render for SettingsWindow {
         let st_ok = self.state.clone();
 
         let footer = div()
+            .w_full()
+            .min_w_0()
             .px_4()
             .py_3()
             .bg(palette.bg_sidebar)
             .border_t_1()
             .border_color(palette.border)
             .flex()
+            .flex_wrap()
             .items_center()
             .justify_between()
-            .gap_3()
+            .gap_2p5()
             .child(
                 div()
+                    .flex_1()
+                    .min_w(px(180.))
                     .text_xs()
                     .text_color(if is_dirty { palette.warning } else { palette.text_secondary })
                     .child(status_msg.unwrap_or_else(|| {
@@ -408,8 +455,10 @@ impl gpui::Render for SettingsWindow {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .gap_2()
+                    .flex_shrink_0()
                     .child(action_button(
                         "btn-defaults",
                         "Defaults",
@@ -451,11 +500,14 @@ impl gpui::Render for SettingsWindow {
             .bg(palette.bg_window)
             .text_color(palette.text_primary)
             .flex()
+            .overflow_hidden()
             .child(sidebar)
             .child(
                 div()
                     .flex_1()
+                    .min_w_0()
                     .h_full()
+                    .overflow_hidden()
                     .flex()
                     .flex_col()
                     .child(header_hero)

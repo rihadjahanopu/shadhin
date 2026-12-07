@@ -8,17 +8,37 @@ mod ui_widgets;
 
 use std::time::Duration;
 
+use bangla_core::migrate_legacy_config_if_needed;
+use bangla_gui_support::single_instance::{
+    InstanceAcquisition, InstanceCommand, SingleInstanceGuard,
+};
 use bangla_gui_support::tray::TrayController;
 use gpui::{App, QuitMode};
 use gpui::prelude::*;
 use gpui_platform::application;
 
 use crate::app_state::{
-    handle_tray_actions, open_or_focus_settings, toggle_top_bar_window, AppState,
+    ensure_linux_im_configured_async, handle_tray_actions, open_or_focus_settings,
+    toggle_top_bar_window, AppState,
 };
 
 fn main() {
     let tray_only = std::env::args().any(|a| a == "--tray");
+    migrate_legacy_config_if_needed();
+
+    let cmd_if_running = if tray_only {
+        InstanceCommand::Ping
+    } else {
+        InstanceCommand::OpenSettings
+    };
+    let instance_guard = match SingleInstanceGuard::acquire_default(cmd_if_running) {
+        Ok(InstanceAcquisition::Primary(guard)) => Some(guard),
+        Ok(InstanceAcquisition::AlreadyRunningNotified) => return,
+        Err(_) => None,
+    };
+
+    ensure_linux_im_configured_async(false);
+
     application()
         .with_quit_mode(QuitMode::Explicit)
         .run(move |cx: &mut App| {
@@ -63,7 +83,7 @@ fn main() {
             })
             .detach();
 
-            // Open Avro Settings UI (and Floating Top Bar unless Start Minimized in Tray is set).
+            // Open Shadhin Settings UI (and Floating Top Bar unless Start Minimized in Tray is set).
             if !start_in_tray {
                 toggle_top_bar_window(&state, true, cx);
             }
@@ -71,27 +91,41 @@ fn main() {
                 open_or_focus_settings(&state, None, cx);
             }
 
-        // Non-blocking periodic tray + Voice Host pump on GPUI's background executor.
-        let state_poll = state.clone();
-        cx.spawn(async move |cx| {
-            loop {
-                cx.background_executor().timer(Duration::from_millis(30)).await;
-                let pending = cx.update(|app| {
-                    state_poll
-                        .read(app)
-                        .tray
-                        .as_ref()
-                        .map(TrayController::poll_actions)
-                        .unwrap_or_default()
-                });
-                if !pending.is_empty() {
-                    cx.update(|app| handle_tray_actions(&state_poll, pending, app));
+            // Non-blocking single-instance wakeup + tray + Voice Host pump on GPUI's executor.
+            let state_poll = state.clone();
+            cx.spawn(async move |cx| {
+                let _guard = instance_guard;
+                loop {
+                    cx.background_executor().timer(Duration::from_millis(30)).await;
+                    if let Some(ref guard) = _guard {
+                        for cmd in guard.poll_commands() {
+                            match cmd {
+                                InstanceCommand::OpenSettings => {
+                                    cx.update(|app| open_or_focus_settings(&state_poll, None, app));
+                                }
+                                InstanceCommand::ShowTopBar => {
+                                    cx.update(|app| toggle_top_bar_window(&state_poll, true, app));
+                                }
+                                InstanceCommand::Ping => {}
+                            }
+                        }
+                    }
+                    let pending = cx.update(|app| {
+                        state_poll
+                            .read(app)
+                            .tray
+                            .as_ref()
+                            .map(TrayController::poll_actions)
+                            .unwrap_or_default()
+                    });
+                    if !pending.is_empty() {
+                        cx.update(|app| handle_tray_actions(&state_poll, pending, app));
+                    }
+                    cx.update(|app| {
+                        state_poll.update(app, |st, cx| st.pump_voice_tick(cx));
+                    });
                 }
-                cx.update(|app| {
-                    state_poll.update(app, |st, cx| st.pump_voice_tick(cx));
-                });
-            }
-        })
-        .detach();
-    });
+            })
+            .detach();
+        });
 }

@@ -2,12 +2,12 @@
 import PackageDescription
 
 let package = Package(
-    name: "BanglaIME",
+    name: "Shadhin",
     platforms: [
         .macOS(.v13),
     ],
     products: [
-        .executable(name: "BanglaIME", targets: ["BanglaIME"]),
+        .executable(name: "Shadhin", targets: ["BanglaIME"]),
     ],
     targets: [
         .target(

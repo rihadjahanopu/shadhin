@@ -1,9 +1,9 @@
 [Addon]
-Name=Bangla IME
+Name=Shadhin
 Category=InputMethod
 Version=@PROJECT_VERSION@
 Enabled=True
-Library=libbangla
+Library=libshadhin
 Type=SharedLibrary
 OnDemand=True
 Configurable=False

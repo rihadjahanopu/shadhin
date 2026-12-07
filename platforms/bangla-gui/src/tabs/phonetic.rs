@@ -89,7 +89,7 @@ pub fn render_phonetic_tab(
     ))
     .child(radio_row(
         "ph-orient-vert",
-        "Vertical Candidate List (Classic Avro Style)",
+        "Vertical Candidate List (Classic List Style)",
         "Renders stacked suggestions below the typing caret.",
         !ph.horizontal_candidates,
         palette,
@@ -143,7 +143,7 @@ pub fn render_phonetic_tab(
     }
 
     let rules_card = section_card(
-        "Avro Phonetic Parsing & Dictionary Intelligence",
+        "Shadhin Phonetic Parsing & Dictionary Intelligence",
         Some("All rules execute offline in `bangla-core` with zero runtime network requests."),
         palette,
     )
@@ -248,14 +248,19 @@ pub fn render_phonetic_tab(
     ))
     .child(
         div()
+            .w_full()
+            .min_w_0()
             .flex()
+            .flex_wrap()
             .items_center()
             .justify_between()
+            .gap_2()
             .pt_1()
             .child(fuzzy_chips)
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .gap_2()
                     .child(div().text_xs().text_color(palette.text_secondary).child(cache_summary))
@@ -324,6 +329,8 @@ pub fn render_phonetic_tab(
     );
 
     div()
+        .w_full()
+        .min_w_0()
         .flex()
         .flex_col()
         .gap_4()

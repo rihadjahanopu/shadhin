@@ -1,4 +1,4 @@
-name: Bangla IME CI
+name: Shadhin CI
 
 on:
   push:
@@ -63,8 +63,8 @@ jobs:
       - name: Upload Linux .deb Package Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: bangla-ime-linux-amd64-deb
-          path: target/dist/*.deb
+          name: shadhin-linux-amd64-deb
+          path: target/dist/shadhin_*.deb
 
   windows-tsf:
     runs-on: windows-latest
@@ -102,16 +102,16 @@ jobs:
           if (-not (Test-Path $iscc)) {
             choco install innosetup -y --no-progress | Out-Host
           }
-          & $iscc platforms\windows-tsf\installer\BanglaIME.iss
-          if (-not (Test-Path "target\dist\BanglaIME-Setup-Windows-x64.exe")) {
-            throw "Missing BanglaIME-Setup-Windows-x64.exe"
+          & $iscc platforms\windows-tsf\installer\Shadhin.iss
+          if (-not (Test-Path "target\dist\Shadhin-Setup-Windows-x64.exe")) {
+            throw "Missing Shadhin-Setup-Windows-x64.exe"
           }
 
       - name: Upload Windows Installer Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: bangla-ime-windows-x64-installer
-          path: target/dist/BanglaIME-Setup-Windows-x64.exe
+          name: shadhin-windows-x64-installer
+          path: target/dist/Shadhin-Setup-Windows-x64.exe
 
   macos-imk:
     runs-on: macos-latest
@@ -126,17 +126,17 @@ jobs:
           cargo test -p bangla-core -p bangla-ffi -p bangla-voice -p bangla-gui-support -p bangla-gui --lib
           cargo check -p bangla-gui
 
-      - name: Build Universal Binary BanglaIME.app, verify entitlements & package .pkg
+      - name: Build Universal Binary Shadhin.app, verify entitlements & package .pkg
         run: |
           chmod +x platforms/macos-imk/scripts/build-macos-universal.sh platforms/macos-imk/scripts/package-macos-pkg.sh
           ./platforms/macos-imk/scripts/build-macos-universal.sh
-          plutil -lint target/BanglaIME.app/Contents/Info.plist
-          codesign --verify --deep --strict target/BanglaIME.app
+          plutil -lint target/Shadhin.app/Contents/Info.plist
+          codesign --verify --deep --strict target/Shadhin.app
           ./platforms/macos-imk/scripts/package-macos-pkg.sh
-          pkgutil --check-signature target/dist/BanglaIME-macOS-Universal.pkg || test -f target/dist/BanglaIME-macOS-Universal.pkg
+          pkgutil --check-signature target/dist/Shadhin-macOS-Universal.pkg || test -f target/dist/Shadhin-macOS-Universal.pkg
 
       - name: Upload macOS Installer Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: bangla-ime-macos-universal-pkg
-          path: target/dist/BanglaIME-macOS-Universal.pkg
+          name: shadhin-macos-universal-pkg
+          path: target/dist/Shadhin-macOS-Universal.pkg

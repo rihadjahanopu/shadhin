@@ -69,7 +69,7 @@ final class BanglaInputController: IMKInputController {
 
     override func menu() -> NSMenu! {
         MainActor.assumeIsolated {
-            let menu = NSMenu(title: "Bangla IME")
+            let menu = NSMenu(title: "Shadhin")
             let isBangla = BanglaSessionPool.shared.activeBanglaMode()
             let current = BanglaSessionPool.shared.activeLayout()
 
@@ -84,7 +84,7 @@ final class BanglaInputController: IMKInputController {
             menu.addItem(NSMenuItem.separator())
 
             let phonetic = NSMenuItem(
-                title: "Bangla Phonetic (Avro-compatible)",
+                title: "Shadhin Phonetic",
                 action: #selector(selectPhonetic(_:)),
                 keyEquivalent: ""
             )
@@ -92,7 +92,7 @@ final class BanglaInputController: IMKInputController {
             phonetic.state = current == BANGLA_LAYOUT_PHONETIC ? .on : .off
 
             let probhat = NSMenuItem(
-                title: "Bangla Probhat",
+                title: "Shadhin Probhat",
                 action: #selector(selectProbhat(_:)),
                 keyEquivalent: ""
             )
@@ -100,7 +100,7 @@ final class BanglaInputController: IMKInputController {
             probhat.state = current == BANGLA_LAYOUT_PROBHAT ? .on : .off
 
             let jatiya = NSMenuItem(
-                title: "Bangla Jatiya",
+                title: "Shadhin Jatiya",
                 action: #selector(selectJatiya(_:)),
                 keyEquivalent: ""
             )

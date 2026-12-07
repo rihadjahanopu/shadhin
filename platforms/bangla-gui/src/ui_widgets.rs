@@ -1,6 +1,16 @@
-use gpui::{div, prelude::*, px, AnyElement, ClickEvent, ElementId, Window};
+use gpui::{div, prelude::*, px, svg, AnyElement, ClickEvent, ElementId, Svg, Window};
 
+use bangla_gui_support::logo::SHADHIN_SVG;
 use bangla_gui_support::theme::ThemePalette;
+
+/// Renders the shared pure-vector `shadhin.svg` logo cleanly at `size_px` x `size_px`.
+pub fn shadhin_svg_logo(size_px: f32) -> Svg {
+    svg()
+        .data(SHADHIN_SVG)
+        .w(px(size_px))
+        .h(px(size_px))
+        .flex_shrink_0()
+}
 
 /// Styled rounded section container with crisp header and subtitle.
 pub fn section_card(
@@ -9,6 +19,8 @@ pub fn section_card(
     palette: &ThemePalette,
 ) -> gpui::Div {
     let mut header = div()
+        .w_full()
+        .min_w_0()
         .flex()
         .flex_col()
         .gap_0p5()
@@ -17,6 +29,8 @@ pub fn section_card(
         .border_color(palette.border)
         .child(
             div()
+                .w_full()
+                .min_w_0()
                 .text_sm()
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(palette.text_primary)
@@ -25,6 +39,8 @@ pub fn section_card(
     if let Some(sub) = subtitle {
         header = header.child(
             div()
+                .w_full()
+                .min_w_0()
                 .text_xs()
                 .text_color(palette.text_secondary)
                 .child(sub),
@@ -32,6 +48,8 @@ pub fn section_card(
     }
 
     div()
+        .w_full()
+        .min_w_0()
         .flex()
         .flex_col()
         .gap_2p5()
@@ -67,6 +85,8 @@ pub fn toggle_row(
 
     div()
         .id(id)
+        .w_full()
+        .min_w_0()
         .flex()
         .items_center()
         .justify_between()
@@ -83,8 +103,11 @@ pub fn toggle_row(
                 .flex_col()
                 .gap_0p5()
                 .flex_1()
+                .min_w_0()
                 .child(
                     div()
+                        .w_full()
+                        .min_w_0()
                         .text_sm()
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(palette.text_primary)
@@ -93,6 +116,8 @@ pub fn toggle_row(
                 .when(!description.is_empty(), |el| {
                     el.child(
                         div()
+                            .w_full()
+                            .min_w_0()
                             .text_xs()
                             .text_color(palette.text_secondary)
                             .child(description),
@@ -103,6 +128,7 @@ pub fn toggle_row(
             div()
                 .w(px(38.))
                 .h(px(22.))
+                .flex_shrink_0()
                 .p(px(2.))
                 .flex()
                 .items_center()
@@ -140,6 +166,8 @@ pub fn radio_row(
 
     div()
         .id(id)
+        .w_full()
+        .min_w_0()
         .flex()
         .items_center()
         .gap_3()
@@ -164,6 +192,7 @@ pub fn radio_row(
             div()
                 .w(px(18.))
                 .h(px(18.))
+                .flex_shrink_0()
                 .rounded_full()
                 .border_1()
                 .border_color(if selected {
@@ -184,8 +213,11 @@ pub fn radio_row(
                 .flex_col()
                 .gap_0p5()
                 .flex_1()
+                .min_w_0()
                 .child(
                     div()
+                        .w_full()
+                        .min_w_0()
                         .text_sm()
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(palette.text_primary)
@@ -194,6 +226,8 @@ pub fn radio_row(
                 .when(!description.is_empty(), |el| {
                     el.child(
                         div()
+                            .w_full()
+                            .min_w_0()
                             .text_xs()
                             .text_color(palette.text_secondary)
                             .child(description),
@@ -213,6 +247,7 @@ pub fn action_button(
     let label: gpui::SharedString = label.into();
     div()
         .id(id)
+        .flex_shrink_0()
         .px_3p5()
         .py_1p5()
         .rounded_md()
@@ -257,6 +292,7 @@ pub fn pill_chip(
     let label: gpui::SharedString = label.into();
     div()
         .id(id)
+        .flex_shrink_0()
         .px_2p5()
         .py_1()
         .rounded_full()
@@ -299,20 +335,26 @@ pub fn numeric_stepper(
 ) -> AnyElement {
     let value_label: gpui::SharedString = value_label.into();
     div()
+        .w_full()
+        .min_w_0()
         .flex()
+        .flex_wrap()
         .items_center()
         .justify_between()
-        .gap_3()
+        .gap_2p5()
         .px_2p5()
         .py_2()
         .child(
             div()
+                .flex_1()
+                .min_w(px(160.))
                 .text_sm()
                 .text_color(palette.text_primary)
                 .child(label),
         )
         .child(
             div()
+                .flex_shrink_0()
                 .flex()
                 .items_center()
                 .gap_2()
@@ -358,6 +400,8 @@ pub fn info_banner(text: impl Into<gpui::SharedString>, is_warning: bool, palett
     let text: gpui::SharedString = text.into();
 
     div()
+        .w_full()
+        .min_w_0()
         .p_3()
         .rounded_md()
         .bg(bg)

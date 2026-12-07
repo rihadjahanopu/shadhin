@@ -99,6 +99,8 @@ pub fn render_voice_tab(
     let commands_card = build_spoken_commands_card(&ui_font, palette);
 
     div()
+        .w_full()
+        .min_w_0()
         .flex()
         .flex_col()
         .gap_4()
@@ -198,7 +200,10 @@ fn build_live_control_card(
     ))
     .child(
         div()
+            .w_full()
+            .min_w_0()
             .flex()
+            .flex_wrap()
             .items_center()
             .justify_between()
             .gap_3()
@@ -210,6 +215,7 @@ fn build_live_control_card(
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .gap_2()
                     .child(action_button(
@@ -233,6 +239,7 @@ fn build_live_control_card(
                     .items_center()
                     .gap_2()
                     .flex_1()
+                    .min_w(px(180.))
                     .child(
                         div()
                             .text_xs()
@@ -458,7 +465,10 @@ fn build_model_packs_card(
     )
     .child(
         div()
+            .w_full()
+            .min_w_0()
             .flex()
+            .flex_wrap()
             .items_center()
             .justify_between()
             .gap_3()
@@ -469,6 +479,8 @@ fn build_model_packs_card(
             .border_color(palette.accent)
             .child(
                 div()
+                    .flex_1()
+                    .min_w(px(200.))
                     .flex()
                     .flex_col()
                     .gap_0p5()
@@ -486,7 +498,7 @@ fn build_model_packs_card(
                             .child("Downloads Silero VAD v5 + Bengali Zipformer weights (~86 MB) via pure-Rust TLS cleanly."),
                     ),
             )
-            .child(action_button(
+            .child(div().flex_shrink_0().child(action_button(
                 "voice-one-click-setup",
                 if is_setup_running {
                     "Setting Up..."
@@ -496,7 +508,7 @@ fn build_model_packs_card(
                 true,
                 palette,
                 move |_, _, cx| st_setup.update(cx, |s, cx| s.start_one_click_voice_setup(cx)),
-            )),
+            ))),
     );
 
     for pack in statuses {
@@ -516,7 +528,7 @@ fn build_model_packs_card(
 
         let st_dl = state.clone();
         let pack_id = pack.id;
-        let mut actions = div().flex().items_center().gap_1p5();
+        let mut actions = div().flex().flex_wrap().flex_shrink_0().items_center().gap_1p5();
         if is_asr {
             let st_use = state.clone();
             actions = actions.child(pill_chip(
@@ -548,7 +560,10 @@ fn build_model_packs_card(
 
         card = card.child(
             div()
+                .w_full()
+                .min_w_0()
                 .flex()
+                .flex_wrap()
                 .items_center()
                 .justify_between()
                 .gap_3()
@@ -564,6 +579,7 @@ fn build_model_packs_card(
                         .flex_col()
                         .gap_0p5()
                         .flex_1()
+                        .min_w(px(200.))
                         .child(
                             div()
                                 .text_sm()

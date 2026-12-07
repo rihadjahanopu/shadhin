@@ -571,7 +571,7 @@ impl AppConfig {
     /// Serializes settings into a deterministic, human-readable INI string.
     pub fn to_ini(&self) -> String {
         let mut out = String::with_capacity(1024);
-        out.push_str("# Bangla IME Configuration (shared by GUI, Tray & OS IME adapters)\n");
+        out.push_str("# Shadhin Configuration (shared by GUI, Tray & OS IME adapters)\n");
         out.push_str(&format!("layout={}\n", layout_to_str(self.layout)));
         out.push_str(&format!(
             "max_candidates={}\n",
@@ -1016,6 +1016,38 @@ pub fn default_config_dir() -> Option<PathBuf> {
     {
         std::env::var_os("LOCALAPPDATA")
             .filter(|v| !v.is_empty())
+            .map(|p| PathBuf::from(p).join("Shadhin"))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::env::var_os("HOME")
+            .filter(|v| !v.is_empty())
+            .map(|h| {
+                PathBuf::from(h)
+                    .join("Library")
+                    .join("Application Support")
+                    .join("Shadhin")
+            })
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        std::env::var_os("XDG_CONFIG_HOME")
+            .filter(|v| !v.is_empty())
+            .map(|p| PathBuf::from(p).join("shadhin"))
+            .or_else(|| {
+                std::env::var_os("HOME")
+                    .filter(|v| !v.is_empty())
+                    .map(|h| PathBuf::from(h).join(".config").join("shadhin"))
+            })
+    }
+}
+
+/// Resolves legacy pre-Shadhin configuration directory for automatic first-run migration.
+pub fn legacy_config_dir() -> Option<PathBuf> {
+    #[cfg(target_os = "windows")]
+    {
+        std::env::var_os("LOCALAPPDATA")
+            .filter(|v| !v.is_empty())
             .map(|p| PathBuf::from(p).join("BanglaIME"))
     }
     #[cfg(target_os = "macos")]
@@ -1042,10 +1074,41 @@ pub fn default_config_dir() -> Option<PathBuf> {
     }
 }
 
+/// Copies settings, autocorrect rules, and personal words from legacy `bangla-ime` into `shadhin`
+/// once when `settings.ini` does not yet exist in `default_config_dir()`, intentionally leaving old
+/// pre-parity caches behind so `BNWC0002` initializes cleanly.
+pub fn migrate_legacy_config_if_needed() {
+    let Some(new_dir) = default_config_dir() else {
+        return;
+    };
+    if new_dir.join("settings.ini").exists() {
+        return;
+    }
+    let Some(old_dir) = legacy_config_dir() else {
+        return;
+    };
+    if !old_dir.exists() {
+        return;
+    }
+    if fs::create_dir_all(&new_dir).is_err() {
+        return;
+    }
+    for name in ["settings.ini", "autocorrect.tsv", "user_words.tsv"] {
+        let src = old_dir.join(name);
+        let dst = new_dir.join(name);
+        if src.is_file() && !dst.exists() {
+            let _ = fs::copy(src, dst);
+        }
+    }
+    if !new_dir.join("settings.ini").exists() && old_dir.join("config.ini").is_file() {
+        let _ = fs::copy(old_dir.join("config.ini"), new_dir.join("settings.ini"));
+    }
+}
+
 /// Returns newest modification timestamp across config files in `dir`, if any exist.
 pub fn config_dir_mtime(dir: &Path) -> Option<SystemTime> {
     let mut latest: Option<SystemTime> = None;
-    for file in ["settings.ini", "autocorrect.tsv", "user_words.tsv"] {
+    for file in ["settings.ini", "config.ini", "autocorrect.tsv", "user_words.tsv"] {
         if let Ok(meta) = fs::metadata(dir.join(file)) {
             if let Ok(modified) = meta.modified() {
                 latest = Some(match latest {
@@ -1060,7 +1123,9 @@ pub fn config_dir_mtime(dir: &Path) -> Option<SystemTime> {
 
 /// Loads `AppConfig` + AutoCorrect + Personal Words from `dir` with bounded read checks.
 pub fn load_config_dir(dir: &Path) -> AppConfig {
-    let mut cfg = match read_bounded(&dir.join("settings.ini")) {
+    let raw_ini = read_bounded(&dir.join("settings.ini"))
+        .or_else(|| read_bounded(&dir.join("config.ini")));
+    let mut cfg = match raw_ini {
         Some(raw) => AppConfig::from_ini(&raw),
         None => AppConfig::default(),
     };

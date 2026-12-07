@@ -54,7 +54,7 @@ pub fn render_fixed_tab(
 
     let style_card = section_card(
         "Fixed Keyboard Layout Typing Style",
-        Some("Configure Probhat and National (Jatiya) behavior matching Avro Fixed Layout options."),
+        Some("Configure Probhat and National (Jatiya) fixed keyboard behavior."),
         palette,
     )
     .child(radio_row(
@@ -137,7 +137,10 @@ pub fn render_fixed_tab(
     )
     .child(
         div()
+            .w_full()
+            .min_w_0()
             .flex()
+            .flex_wrap()
             .gap_2()
             .child(pill_chip(
                 "fx-pick-probhat",
@@ -182,6 +185,8 @@ pub fn render_fixed_tab(
     );
 
     div()
+        .w_full()
+        .min_w_0()
         .flex()
         .flex_col()
         .gap_4()

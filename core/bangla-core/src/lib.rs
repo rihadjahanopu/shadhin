@@ -12,10 +12,11 @@ pub mod voice_ipc;
 
 pub use config::{
     autocorrect_from_tsv, autocorrect_to_tsv, config_dir_mtime, default_config_dir,
-    layout_to_str, load_config_dir, save_config_dir, str_to_layout, user_words_from_tsv,
-    user_words_to_tsv, AppConfig, CandidateScale, CloseAction, FixedLayoutOptions, HotkeyBinding,
-    LocaleVariant, OutputEncoding, PhoneticOptions, ThemeKind, VoiceOptions, VoiceStrictness,
-    MAX_AUTOCORRECT_RULES, MAX_CONFIG_BYTES,
+    layout_to_str, legacy_config_dir, load_config_dir, migrate_legacy_config_if_needed,
+    save_config_dir, str_to_layout, user_words_from_tsv, user_words_to_tsv, AppConfig,
+    CandidateScale, CloseAction, FixedLayoutOptions, HotkeyBinding, LocaleVariant, OutputEncoding,
+    PhoneticOptions, ThemeKind, VoiceOptions, VoiceStrictness, MAX_AUTOCORRECT_RULES,
+    MAX_CONFIG_BYTES,
 };
 pub use dict::{
     fold_bengali_key, Dict, DictCandidate, FST_MAGIC, MAX_LEVENSHTEIN_DISTANCE,

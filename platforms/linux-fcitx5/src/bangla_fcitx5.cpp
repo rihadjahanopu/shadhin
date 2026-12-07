@@ -215,7 +215,7 @@ BanglaEnginePlugin::BanglaEnginePlugin(fcitx::Instance* instance)
     : instance_(instance),
       factory_([](fcitx::InputContext&) { return new BanglaSession(BANGLA_LAYOUT_PHONETIC); }),
       voice_client_(bangla_voice_client_new()) {
-    instance_->inputContextManager().registerProperty("banglaSession", &factory_);
+    instance_->inputContextManager().registerProperty("shadhinSession", &factory_);
 }
 
 BanglaEnginePlugin::~BanglaEnginePlugin() {

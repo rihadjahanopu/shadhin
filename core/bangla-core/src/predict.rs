@@ -240,27 +240,42 @@ fn score_phonetic_feature(
         }
     }
 
-    if feat.is_base && feat.is_phonetic_exact {
-        if feat.base_rank == 0 && top_base_is_exact {
+    if feat.is_base && (feat.is_phonetic_exact || feat.is_exact_corpus || feat.base_rank == 0) {
+        if feat.base_rank == 0 && (top_base_is_exact || feat.is_phonetic_exact) {
             score += 32.0;
-        } else if !top_base_is_exact && feat.base_rank == 0 {
-            // Keep direct phonetic transliteration above unrequested longer prefix extensions
-            // when the typed word itself is not yet indexed in the dictionary.
-            score += 24.0;
+        } else if feat.base_rank == 0 {
+            score += 30.0;
         } else {
             score += 14.0 - (feat.base_rank as f64 * 0.9);
         }
         score += 0.65 * (1.0 + feat.dict_freq as f64).ln();
-        score += 4.2 * (1.0 + personal_u).ln();
-        score += ctx_bonus;
+        // Do not let background word-frequency overrides hijack short single-key phonetic inputs (`v`, `d`, `T`, `kI`).
+        if feat.base_rank == 0 || feat.is_recent_pick || input.raw_buffer.chars().count() >= 4 {
+            score += 4.2 * (1.0 + personal_u).ln();
+            score += ctx_bonus;
+        }
     } else {
-        // Prefix completion: strong personal cache or context can beat an unindexed stem,
-        // while unlearned dictionary prefix matches stay below the exact phonetic stem (`score=24`).
-        let completion_base = if personal_u > 0.0 { 10.5 } else { 3.5 };
+        // Prefix completion: strong repeated personal cache or context can rise over time,
+        // while occasional learned completions stay below exact phonetic primary (`score=24`).
+        let completion_base = if personal_u >= 15.0 {
+            10.5
+        } else if personal_u > 0.0 {
+            6.5
+        } else {
+            3.5
+        };
         score += completion_base;
         score += 0.45 * (1.0 + feat.dict_freq as f64).ln();
         score += 4.8 * (1.0 + personal_u).ln();
         score += ctx_bonus * 0.85;
+        if feat.user_dict_freq == 0
+            && !feat.is_recent_pick
+            && !top_base_is_exact
+            && personal_u < 15.0
+            && ctx_bonus <= 0.0
+        {
+            score = score.min(22.5);
+        }
     }
 
     score

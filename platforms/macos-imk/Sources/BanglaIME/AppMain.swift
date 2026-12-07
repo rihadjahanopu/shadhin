@@ -11,7 +11,7 @@ final class BanglaAppMain: NSObject, NSApplicationDelegate {
 
     static func main() {
         let bundle = Bundle.main
-        let bundleId = bundle.bundleIdentifier ?? "dev.bangla.inputmethod.Bangla"
+        let bundleId = bundle.bundleIdentifier ?? "dev.shadhin.inputmethod.Shadhin"
 
         if CommandLine.arguments.contains("--register-only")
             || CommandLine.arguments.contains("--register")

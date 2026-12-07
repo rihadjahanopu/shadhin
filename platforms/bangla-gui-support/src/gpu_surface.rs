@@ -1,36 +1,78 @@
 use anyhow::Result;
-use gpui::px;
-use xgpui_shader::instanced::{AnimatedBorder, AnimatedBorderLayer, AnimatedBorderStyle};
+use gpui::{point, px};
+use xgpui_shader::instanced::{
+    AnimatedBorder, AnimatedBorderLayer, AnimatedBorderStyle, ShadowLayer, ShadowPainter,
+    ShadowStop, ShadowStyle,
+};
 use xgpui_shader::shader_paint::{ShaderParameters, ShaderProgram};
-use xgpui_shader::Paint;
+use xgpui_shader::{BackdropBlur, Paint};
 
 use crate::theme::ThemePalette;
 
-const BACKDROP_WGSL: &str = include_str!("shaders/avro_backdrop.wgsl");
+const BACKDROP_WGSL: &str = include_str!("shaders/shadhin_backdrop.wgsl");
 
-/// Compiled `wgpu`/WGSL portable shader program reused across GPUI paint frames.
+/// Compiled `wgpu`/WGSL portable shader surface reused cleanly across GPUI frames.
 #[derive(Clone)]
-pub struct AvroShaderSurface {
+pub struct ShadhinShaderSurface {
     program: ShaderProgram,
     border: AnimatedBorder,
+    shadow: ShadowPainter,
+    blur: BackdropBlur,
 }
 
-impl AvroShaderSurface {
+impl ShadhinShaderSurface {
     pub fn compile() -> Result<Self> {
         let program = ShaderProgram::new(BACKDROP_WGSL)?;
         let border = AnimatedBorder::new()?;
-        Ok(Self { program, border })
+        let shadow = ShadowPainter::new()?;
+        let blur = BackdropBlur::new(px(12.0))?;
+        Ok(Self {
+            program,
+            border,
+            shadow,
+            blur,
+        })
     }
 
     pub fn border_layer(&self, palette: &ThemePalette, phase: f32) -> Result<AnimatedBorderLayer> {
         let style = AnimatedBorderStyle {
             width: px(1.5),
             softness: px(2.5),
-            track: [palette.shader_primary[0], palette.shader_primary[1], palette.shader_primary[2], 0.25],
+            track: [
+                palette.shader_primary[0],
+                palette.shader_primary[1],
+                palette.shader_primary[2],
+                0.28,
+            ],
             highlights: [palette.shader_primary, palette.shader_secondary],
-            trail: 0.2,
+            trail: 0.22,
         };
         self.border.layer(style, phase)
+    }
+
+    pub fn shadow_layer(&self, palette: &ThemePalette, glow_accent: bool) -> Result<ShadowLayer> {
+        let stops = if glow_accent {
+            vec![
+                ShadowStop::new(0.0, [palette.shader_primary[0], palette.shader_primary[1], palette.shader_primary[2], 0.22]),
+                ShadowStop::new(1.0, [0.0, 0.0, 0.0, 0.42]),
+            ]
+        } else {
+            vec![ShadowStop::new(0.0, [0.0, 0.0, 0.0, 0.36])]
+        };
+        let style = ShadowStyle {
+            stops,
+            angle: 135.0,
+            offset: point(px(0.0), px(6.0)),
+            blur_radius: px(18.0),
+            spread_radius: px(0.0),
+            falloff: 1.15,
+            inset: false,
+        };
+        self.shadow.layer(style)
+    }
+
+    pub fn backdrop_blur(&self) -> BackdropBlur {
+        self.blur.clone()
     }
 
     pub fn paint(
@@ -40,6 +82,20 @@ impl AvroShaderSurface {
         intensity: f32,
         corner_radius: f32,
         alpha_override: Option<f32>,
+    ) -> Result<Paint> {
+        self.paint_dynamic(palette, glow_pos, intensity, corner_radius, alpha_override, 0.0, 0.0)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn paint_dynamic(
+        &self,
+        palette: &ThemePalette,
+        glow_pos: [f32; 2],
+        intensity: f32,
+        corner_radius: f32,
+        alpha_override: Option<f32>,
+        phase: f32,
+        pulse: f32,
     ) -> Result<Paint> {
         let mut backdrop = palette.shader_bg;
         if let Some(a) = alpha_override {
@@ -51,7 +107,9 @@ impl AvroShaderSurface {
             .vec4("backdrop", backdrop)
             .vec2("glow_pos", glow_pos)
             .float("intensity", intensity)
-            .float("corner_radius", corner_radius);
+            .float("corner_radius", corner_radius)
+            .float("phase", phase.rem_euclid(1.0))
+            .float("pulse", pulse.clamp(0.0, 1.0));
         Ok(self.program.paint(params)?.into())
     }
 }
@@ -86,15 +144,37 @@ impl WgpuAdapterSummary {
 }
 
 pub fn make_gpu_paint(
-    shader: Option<&AvroShaderSurface>,
+    shader: Option<&ShadhinShaderSurface>,
     palette: &ThemePalette,
     glow_pos: [f32; 2],
     intensity: f32,
     corner_radius: f32,
     alpha_override: Option<f32>,
 ) -> Paint {
+    make_gpu_paint_dynamic(shader, palette, glow_pos, intensity, corner_radius, alpha_override, 0.0, 0.0)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn make_gpu_paint_dynamic(
+    shader: Option<&ShadhinShaderSurface>,
+    palette: &ThemePalette,
+    glow_pos: [f32; 2],
+    intensity: f32,
+    corner_radius: f32,
+    alpha_override: Option<f32>,
+    phase: f32,
+    pulse: f32,
+) -> Paint {
     if let Some(s) = shader
-        && let Ok(p) = s.paint(palette, glow_pos, intensity, corner_radius, alpha_override)
+        && let Ok(p) = s.paint_dynamic(
+            palette,
+            glow_pos,
+            intensity,
+            corner_radius,
+            alpha_override,
+            phase,
+            pulse,
+        )
     {
         return p;
     }
@@ -108,12 +188,13 @@ mod tests {
 
     #[test]
     fn wgsl_backdrop_shader_compiles_and_reflects_parameters() {
-        let surface = AvroShaderSurface::compile().expect("WGSL backdrop compiles cleanly");
+        let surface = ShadhinShaderSurface::compile().expect("WGSL backdrop compiles cleanly");
         let palette = ThemePalette::from_kind(ThemeKind::AvroClassicBlue);
         let paint = surface
-            .paint(&palette, [0.3, 0.25], 1.0, 14.0, None)
+            .paint_dynamic(&palette, [0.3, 0.25], 1.0, 14.0, None, 0.35, 0.5)
             .expect("shader paint parameters bind cleanly");
         assert!(matches!(paint, Paint::Custom(_)));
         assert!(surface.border_layer(&palette, 0.25).is_ok());
+        assert!(surface.shadow_layer(&palette, true).is_ok());
     }
 }

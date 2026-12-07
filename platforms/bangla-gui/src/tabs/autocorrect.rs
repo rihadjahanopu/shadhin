@@ -51,13 +51,17 @@ pub fn render_autocorrect_tab(
     ))
     .child(
         div()
+            .w_full()
+            .min_w_0()
             .flex()
+            .flex_wrap()
             .items_end()
             .gap_2()
             .pt_1()
             .child(
                 div()
                     .flex_1()
+                    .min_w(px(160.))
                     .flex()
                     .flex_col()
                     .gap_1()
@@ -67,6 +71,7 @@ pub fn render_autocorrect_tab(
             .child(
                 div()
                     .flex_1()
+                    .min_w(px(160.))
                     .flex()
                     .flex_col()
                     .gap_1()
@@ -101,19 +106,25 @@ pub fn render_autocorrect_tab(
     )
     .child(
         div()
+            .w_full()
+            .min_w_0()
             .flex()
+            .flex_wrap()
             .items_center()
             .justify_between()
             .gap_2()
             .pt_2()
             .child(
                 div()
-                    .w(px(260.))
+                    .flex_1()
+                    .min_w(px(180.))
+                    .max_w(px(300.))
                     .child(render_text_field(ac_filter, "ac-filter-in", palette, window, cx)),
             )
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .gap_2()
                     .child(action_button(
@@ -184,16 +195,23 @@ pub fn render_autocorrect_tab(
         let st = state.clone();
         rules_list = rules_list.child(
             div()
+                .w_full()
+                .min_w_0()
                 .flex()
+                .flex_wrap()
                 .items_center()
                 .justify_between()
+                .gap_2()
                 .px_2p5()
                 .py_1()
                 .rounded_sm()
                 .bg(palette.bg_elevated)
                 .child(
                     div()
+                        .flex_1()
+                        .min_w(px(160.))
                         .flex()
+                        .flex_wrap()
                         .items_center()
                         .gap_3()
                         .child(
@@ -299,16 +317,23 @@ pub fn render_autocorrect_tab(
         let st = state.clone();
         user_words_list = user_words_list.child(
             div()
+                .w_full()
+                .min_w_0()
                 .flex()
+                .flex_wrap()
                 .items_center()
                 .justify_between()
+                .gap_2()
                 .px_2p5()
                 .py_1()
                 .rounded_sm()
                 .bg(palette.bg_elevated)
                 .child(
                     div()
+                        .flex_1()
+                        .min_w(px(160.))
                         .flex()
+                        .flex_wrap()
                         .items_center()
                         .gap_3()
                         .child(
@@ -347,12 +372,16 @@ pub fn render_autocorrect_tab(
     )
     .child(
         div()
+            .w_full()
+            .min_w_0()
             .flex()
+            .flex_wrap()
             .items_end()
             .gap_2()
             .child(
                 div()
                     .flex_1()
+                    .min_w(px(160.))
                     .flex()
                     .flex_col()
                     .gap_1()
@@ -361,7 +390,8 @@ pub fn render_autocorrect_tab(
             )
             .child(
                 div()
-                    .w(px(140.))
+                    .w(px(130.))
+                    .flex_shrink_0()
                     .flex()
                     .flex_col()
                     .gap_1()
@@ -439,6 +469,8 @@ pub fn render_autocorrect_tab(
     );
 
     div()
+        .w_full()
+        .min_w_0()
         .flex()
         .flex_col()
         .gap_4()

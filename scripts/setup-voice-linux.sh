@@ -7,53 +7,60 @@ cd "$ROOT_DIR"
 XDG_BIN_HOME="${XDG_BIN_HOME:-$HOME/.local/bin}"
 XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
 
-echo "==> [1/4] Building offline Bangla IME & Voice engine (release)..."
+echo "==> [1/4] Building offline Shadhin & Voice engine (release)..."
 cargo build --release -p bangla-dict-builder -p bangla-voice -p bangla-ibus -p bangla-wayland
 
 GUI_BUILT=0
-if pkg-config --exists xcb xkbcommon xkbcommon-x11 2>/dev/null; then
-  echo "==> Building GPUI control center (bangla-gui)..."
+if echo 'int main(void){return 0;}' | cc -x c - -lxcb -lxkbcommon -lxkbcommon-x11 -o /dev/null 2>/dev/null \
+  || python3 -c 'import pathlib; dirs=[pathlib.Path(p) for p in ["/usr/lib/x86_64-linux-gnu","/lib/x86_64-linux-gnu","/usr/lib/aarch64-linux-gnu","/lib/aarch64-linux-gnu","/usr/lib64","/lib64","/usr/lib","/lib"]]; has=lambda *ns: any((d/n).exists() for d in dirs for n in ns); raise SystemExit(0 if (has("libxcb.so.1","libxcb.so") and has("libxkbcommon.so.0","libxkbcommon.so") and has("libxkbcommon-x11.so.0","libxkbcommon-x11.so")) else 1)'; then
+  echo "==> Building Shadhin GPUI control center..."
   cargo build --release -p bangla-gui
   GUI_BUILT=1
 else
-  echo "  [note] Optional XCB/XKB -dev packages absent -> skipping bangla-gui link (CLI + IBus/Wayland voice works natively)."
-  echo "         To build bangla-gui too: sudo apt-get install -y libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev"
+  echo "  [note] Optional XCB/XKB runtime libs absent -> skipping Shadhin GUI link (CLI + IBus/Wayland voice works natively)."
 fi
 
 echo "==> [2/4] Compiling offline Bengali FST dictionary..."
 ./target/release/bangla-dict-builder --input data/bn_words.tsv --output target/bn_seed.fst
 
 echo "==> [3/4] Installing binaries & IBus/desktop manifests into ~/.local..."
-install -d "$XDG_BIN_HOME" "$XDG_DATA_HOME/ibus/component" "$XDG_DATA_HOME/applications" "$XDG_DATA_HOME/bangla-ime"
+install -d \
+  "$XDG_BIN_HOME" \
+  "$XDG_DATA_HOME/ibus/component" \
+  "$XDG_DATA_HOME/applications" \
+  "$XDG_DATA_HOME/icons/hicolor/scalable/apps" \
+  "$XDG_DATA_HOME/shadhin"
 install -m 755 target/release/bangla_voice_cli "$XDG_BIN_HOME/bangla-voice-cli"
 install -m 755 target/release/bangla-ibus "$XDG_BIN_HOME/bangla-ibus"
 install -m 755 target/release/bangla-wayland "$XDG_BIN_HOME/bangla-wayland"
-install -m 644 target/bn_seed.fst "$XDG_DATA_HOME/bangla-ime/bn_seed.fst"
-sed "s|/usr/lib/bangla-ime/bangla-ibus|$XDG_BIN_HOME/bangla-ibus|g" \
-  platforms/linux-ibus/data/bangla.xml > "$XDG_DATA_HOME/ibus/component/bangla.xml"
+install -m 644 target/bn_seed.fst "$XDG_DATA_HOME/shadhin/bn_seed.fst"
+install -m 644 data/icons/shadhin.svg "$XDG_DATA_HOME/icons/hicolor/scalable/apps/shadhin.svg"
+sed "s|/usr/lib/shadhin/bangla-ibus|$XDG_BIN_HOME/bangla-ibus|g" \
+  platforms/linux-ibus/data/shadhin.xml > "$XDG_DATA_HOME/ibus/component/shadhin.xml"
 
-cat > "$XDG_DATA_HOME/applications/bangla-voice-dictation.desktop" <<EOF
+cat > "$XDG_DATA_HOME/applications/shadhin-voice-dictation.desktop" <<EOF
 [Desktop Entry]
 Type=Application
-Name=Bangla Voice Dictation (99%)
-Comment=Offline Bengali Speech-to-Text Engine for Bangla IME
+Name=Shadhin Voice Dictation (99%)
+Comment=Offline Bengali Speech-to-Text Engine for Shadhin
 Exec=$XDG_BIN_HOME/bangla-voice-cli listen
-Icon=audio-input-microphone
+Icon=shadhin
 Terminal=true
 Categories=Utility;AudioVideo;
 EOF
 
 if [ "$GUI_BUILT" = "1" ]; then
-  install -m 755 target/release/bangla-gui "$XDG_BIN_HOME/bangla-gui"
-  cat > "$XDG_DATA_HOME/applications/bangla-ime.desktop" <<EOF
+  install -m 755 target/release/shadhin "$XDG_BIN_HOME/shadhin"
+  cat > "$XDG_DATA_HOME/applications/shadhin.desktop" <<EOF
 [Desktop Entry]
 Type=Application
-Name=Bangla IME Settings & Tray
+Name=Shadhin
 Comment=Offline-first Bengali Input Method Control Center
-Exec=$XDG_BIN_HOME/bangla-gui
-Icon=input-keyboard
+Exec=$XDG_BIN_HOME/shadhin
+Icon=shadhin
 Terminal=false
 Categories=Utility;Settings;
+StartupWMClass=shadhin
 EOF
 fi
 
@@ -63,7 +70,7 @@ echo "==> [4/4] Setting up Silero VAD v5.1.2 & Bengali Zipformer (Zero External 
 "$XDG_BIN_HOME/bangla-voice-cli" eval
 
 echo ""
-echo "Setup complete!"
+echo "Shadhin Voice setup complete!"
 echo "  1) Enable IBus engine (GNOME/X11): ibus restart"
 echo "  2) Start live Bengali voice dictation: $XDG_BIN_HOME/bangla-voice-cli listen"
-echo "     (Press F7 or Ctrl+Alt+V in any app while Bangla IME is active to pause/resume mic)"
+echo "     (Press F7 or Ctrl+Alt+V in any app while Shadhin is active to pause/resume mic)"

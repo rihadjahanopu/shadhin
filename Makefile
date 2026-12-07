@@ -1,5 +1,5 @@
 # ==============================================================================
-# Bangla IME — Unified Cross-Platform Build, Verification & Packaging Makefile
+# Shadhin — Unified Cross-Platform Build, Verification & Packaging Makefile
 # ==============================================================================
 # Targets cover core Rust workspace, FST dictionary generation, C-ABI FFI smoke
 # checks, GPUI + wgpu desktop suite, Linux IBus/Wayland/Fcitx5, Windows TSF,
@@ -101,8 +101,10 @@ FFI_SHARED_LIB := $(TARGET_DIR)/libbangla_ffi.$(SHLIB_EXT)
 SMOKE_SRC := tests/ffi_smoke.c
 SMOKE_BIN := target/ffi_smoke
 FCITX5_BUILD_DIR ?= target/fcitx5-build
-FCITX5_SYSROOT ?= target/fcitx5-sysroot
+FCITX5_SYSROOT ?= .cache/fcitx5-sysroot
+FCITX5_DEB_CACHE ?= .cache/fcitx5-debs
 DIST_DIR ?= target/dist
+ALLOW_NO_FCITX5 ?= 0
 
 # Packaging / Installation Paths
 DESTDIR ?=
@@ -174,7 +176,7 @@ endef
 .PHONY: help
 help: ## Show this categorized command reference
 	$(Q)$(color_env); \
-	printf "\n%sBangla IME%s %s(v%s @ %s — %s/%s — profile: %s)%s\n" \
+	printf "\n%sShadhin%s %s(v%s @ %s — %s/%s — profile: %s)%s\n" \
 		"$$_C_B" "$$_C_0" "$$_C_D" "$(PROJECT_VERSION)" "$(GIT_REV)" "$(HOST_OS)" "$(HOST_ARCH)" "$(PROFILE)" "$$_C_0"; \
 	printf "%sUsage:%s make <target> [PROFILE=debug|release] [RELEASE=1] [V=1] [PREFIX=/usr/local]\n" "$$_C_B" "$$_C_0"; \
 	awk -v c_b="$$_C_B" -v c_c="$$_C_C" -v c_g="$$_C_G" -v c_d="$$_C_D" -v c_0="$$_C_0" ' \
@@ -509,8 +511,11 @@ license-audit: ## Run dependency license hygiene audit across all crates
 
 .PHONY: ci
 ci: check test voice-bench dict ffi-header-check cross-check license-audit ## Full local CI pipeline matching .github/workflows/ci.yml
-	$(Q)if [ "$(HOST_OS)" = "Linux" ] && $(probe_fcitx5); then \
-		$(MAKE) build-fcitx5 V=$(V); \
+	$(Q)if [ "$(HOST_OS)" = "Linux" ]; then \
+		$(MAKE) ensure-fcitx5-sysroot V=$(V); \
+		if $(probe_fcitx5); then \
+			$(MAKE) build-fcitx5 V=$(V); \
+		fi; \
 	elif [ "$(HOST_OS)" = "Darwin" ]; then \
 		$(MAKE) build-macos V=$(V); \
 	elif [ "$(HOST_OS)" = "Windows" ]; then \
@@ -539,13 +544,28 @@ cross-check: ## Cross-check Windows TSF GNU target & macOS FFI Universal targets
 		done; \
 	fi
 
+.PHONY: ensure-fcitx5-sysroot
+ensure-fcitx5-sysroot: ## Auto-populate $(FCITX5_SYSROOT) via non-root apt-get download when distro dev headers/cmake are absent
+	$(Q)if [ "$(HOST_OS)" = "Linux" ] && ! $(probe_fcitx5); then \
+		if command -v apt-get >/dev/null 2>&1 && command -v dpkg-deb >/dev/null 2>&1; then \
+			$(call log_step,Fetching Fcitx5Core C++ headers into $(FCITX5_SYSROOT) (zero sudo)...); \
+			rm -rf "$(FCITX5_DEB_CACHE)"; \
+			mkdir -p "$(FCITX5_DEB_CACHE)" "$(FCITX5_SYSROOT)"; \
+			(cd "$(FCITX5_DEB_CACHE)" && apt-get download libfcitx5core-dev libfcitx5utils-dev libfcitx5config-dev >/dev/null); \
+			for deb in "$(FCITX5_DEB_CACHE)"/*.deb; do \
+				dpkg-deb -x "$$deb" "$(FCITX5_SYSROOT)"; \
+			done; \
+			$(call log_ok,Populated $(FCITX5_SYSROOT)); \
+		fi; \
+	fi
+
 .PHONY: build-fcitx5
-build-fcitx5: ## Build isolated LGPL-2.1 C++20 Fcitx5 addon (via CMake or g++ against distro Fcitx5 headers)
+build-fcitx5: ensure-fcitx5-sysroot ## Build isolated LGPL-2.1 C++20 Fcitx5 addon (via CMake or g++ against distro Fcitx5 headers)
 	$(Q)if ! $(probe_fcitx5); then \
 		$(call log_warn,Fcitx5Core headers/cmake missing -> install libfcitx5core-dev or populate $(FCITX5_SYSROOT)); \
 		exit 1; \
 	fi
-	$(Q)$(call log_step,Building release libbangla_ffi.a + Fcitx5 C++20 addon...)
+	$(Q)$(call log_step,Building release libbangla_ffi.a + Shadhin Fcitx5 C++20 addon...)
 	$(Q)$(CARGO) build --release $(CARGO_V) -p bangla-ffi
 	$(Q)if command -v $(CMAKE) >/dev/null 2>&1 && ( \
 			$(PKG_CONFIG) --exists Fcitx5Core 2>/dev/null || \
@@ -571,13 +591,13 @@ build-fcitx5: ## Build isolated LGPL-2.1 C++20 Fcitx5 addon (via CMake or g++ ag
 			exit 1; \
 		fi; \
 		mkdir -p "$(FCITX5_BUILD_DIR)"; \
-		sed "s|@PROJECT_VERSION@|$(PROJECT_VERSION)|g" platforms/linux-fcitx5/data/bangla-addon.conf.in > "$(FCITX5_BUILD_DIR)/bangla-addon.conf"; \
+		sed "s|@PROJECT_VERSION@|$(PROJECT_VERSION)|g" platforms/linux-fcitx5/data/shadhin-addon.conf.in > "$(FCITX5_BUILD_DIR)/shadhin-addon.conf"; \
 		g++ -std=c++20 -O2 -Wall -Wextra -Werror -fPIC -shared \
 			-Icore/bangla-ffi/include \
 			-I"$$inc_root/Core" -I"$$inc_root/Utils" -I"$$inc_root/Config" \
 			platforms/linux-fcitx5/src/bangla_fcitx5.cpp \
 			target/release/libbangla_ffi.a "$$core_so" "$$utils_so" \
-			-lpthread -ldl -lm -o "$(FCITX5_BUILD_DIR)/libbangla.so"; \
+			-lpthread -ldl -lm -o "$(FCITX5_BUILD_DIR)/libshadhin.so"; \
 	fi
 	$(Q)$(call log_ok,Fcitx5 addon built in $(FCITX5_BUILD_DIR))
 
@@ -592,17 +612,17 @@ build-windows: ## Build or cross-check Windows TSF COM DLL (x86_64-pc-windows-ms
 	fi
 
 .PHONY: build-macos
-build-macos: ## Build signed Universal Binary BanglaIME.app bundle (macOS host only)
+build-macos: ## Build signed Universal Binary Shadhin.app bundle (macOS host only)
 	$(Q)if [ "$(HOST_OS)" != "Darwin" ]; then \
 		$(call log_warn,macOS .app bundle requires macOS Xcode/swiftc; cross-checking bangla-ffi targets instead); \
 		$(CARGO) check $(CARGO_V) -p bangla-ffi --target aarch64-apple-darwin; \
 		$(CARGO) check $(CARGO_V) -p bangla-ffi --target x86_64-apple-darwin; \
 	else \
-		$(call log_step,Building Universal Binary BanglaIME.app...); \
+		$(call log_step,Building Universal Binary Shadhin.app...); \
 		chmod +x platforms/macos-imk/scripts/build-macos-universal.sh; \
 		./platforms/macos-imk/scripts/build-macos-universal.sh; \
-		plutil -lint target/BanglaIME.app/Contents/Info.plist; \
-		codesign --verify --deep --strict target/BanglaIME.app; \
+		plutil -lint target/Shadhin.app/Contents/Info.plist; \
+		codesign --verify --deep --strict target/Shadhin.app; \
 	fi
 
 # ==============================================================================
@@ -610,9 +630,9 @@ build-macos: ## Build signed Universal Binary BanglaIME.app bundle (macOS host o
 # ==============================================================================
 
 .PHONY: run-gui
-run-gui: build-gui ## Build and launch Bangla IME Settings, Tray, Top Bar & Layout Viewer
-	$(Q)$(call log_step,Launching bangla-gui...)
-	$(Q)$(CARGO) run $(CARGO_PROFILE_FLAG) -p bangla-gui
+run-gui: build-gui ## Build and launch Shadhin Settings, Tray, Top Bar & Layout Viewer
+	$(Q)$(call log_step,Launching shadhin GUI...)
+	$(Q)$(CARGO) run $(CARGO_PROFILE_FLAG) -p bangla-gui --bin shadhin
 
 .PHONY: run-ibus
 run-ibus: ## Run bangla-ibus D-Bus engine daemon in foreground
@@ -653,21 +673,30 @@ install-user: build dict ## Install binaries, IBus component XML & desktop entry
 		exit 1; \
 	fi
 	$(Q)$(call log_step,Installing user artifacts into $(XDG_BIN_HOME) & $(XDG_DATA_HOME)...)
-	$(Q)$(INSTALL) -d "$(XDG_BIN_HOME)" "$(XDG_DATA_HOME)/ibus/component" "$(XDG_DATA_HOME)/applications" "$(XDG_DATA_HOME)/bangla-ime" "$(XDG_DATA_HOME)/icons/hicolor/scalable/apps"
+	$(Q)$(INSTALL) -d \
+		"$(XDG_BIN_HOME)" \
+		"$(XDG_DATA_HOME)/ibus/component" \
+		"$(XDG_DATA_HOME)/applications" \
+		"$(XDG_DATA_HOME)/shadhin" \
+		"$(XDG_DATA_HOME)/icons/hicolor/scalable/apps" \
+		"$(XDG_DATA_HOME)/icons/hicolor/scalable/status"
 	$(Q)$(INSTALL) -m 755 "$(TARGET_DIR)/bangla-ibus" "$(XDG_BIN_HOME)/bangla-ibus"
 	$(Q)$(INSTALL) -m 755 "$(TARGET_DIR)/bangla-wayland" "$(XDG_BIN_HOME)/bangla-wayland"
 	$(Q)$(INSTALL) -m 755 "$(TARGET_DIR)/bangla_voice_cli" "$(XDG_BIN_HOME)/bangla-voice-cli"
-	$(Q)$(INSTALL) -m 644 data/icons/bangla-ime.svg "$(XDG_DATA_HOME)/icons/hicolor/scalable/apps/bangla-ime.svg"
-	$(Q)$(INSTALL) -m 644 "$(DICT_OUT)" "$(XDG_DATA_HOME)/bangla-ime/bn_seed.fst"
-	$(Q)sed "s|/usr/lib/bangla-ime/bangla-ibus|$(XDG_BIN_HOME)/bangla-ibus|g" \
-		platforms/linux-ibus/data/bangla.xml > "$(XDG_DATA_HOME)/ibus/component/bangla.xml"
-	$(Q)if [ -x "$(TARGET_DIR)/bangla-gui" ]; then \
-		$(INSTALL) -m 755 "$(TARGET_DIR)/bangla-gui" "$(XDG_BIN_HOME)/bangla-gui"; \
-		printf '[Desktop Entry]\nType=Application\nName=Bangla IME Settings & Tray\nComment=Offline-first Bengali Input Method Control Center\nExec=%s/bangla-gui\nIcon=bangla-ime\nTerminal=false\nCategories=Utility;Settings;\nStartupWMClass=bangla-gui\n' \
-			"$(XDG_BIN_HOME)" > "$(XDG_DATA_HOME)/applications/bangla-ime.desktop"; \
-		chmod 644 "$(XDG_DATA_HOME)/applications/bangla-ime.desktop"; \
+	$(Q)$(INSTALL) -m 644 data/icons/shadhin.svg "$(XDG_DATA_HOME)/icons/hicolor/scalable/apps/shadhin.svg"
+	$(Q)$(INSTALL) -m 644 data/icons/shadhin.svg "$(XDG_DATA_HOME)/icons/hicolor/scalable/status/shadhin.svg"
+	$(Q)$(INSTALL) -m 644 data/icons/shadhin.svg "$(XDG_DATA_HOME)/icons/hicolor/scalable/apps/fcitx-shadhin.svg"
+	$(Q)$(INSTALL) -m 644 "$(DICT_OUT)" "$(XDG_DATA_HOME)/shadhin/bn_seed.fst"
+	$(Q)sed "s|/usr/lib/shadhin/bangla-ibus|$(XDG_BIN_HOME)/bangla-ibus|g" \
+		platforms/linux-ibus/data/shadhin.xml > "$(XDG_DATA_HOME)/ibus/component/shadhin.xml"
+	$(Q)rm -f "$(XDG_DATA_HOME)/ibus/component/bangla.xml" "$(XDG_DATA_HOME)/applications/bangla-ime.desktop"
+	$(Q)if [ -x "$(TARGET_DIR)/shadhin" ]; then \
+		$(INSTALL) -m 755 "$(TARGET_DIR)/shadhin" "$(XDG_BIN_HOME)/shadhin"; \
+		printf '[Desktop Entry]\nType=Application\nName=Shadhin\nComment=Offline Bengali Input Method & Voice\nExec=%s/shadhin\nIcon=shadhin\nTerminal=false\nCategories=Utility;Settings;\nStartupWMClass=shadhin\n' \
+			"$(XDG_BIN_HOME)" > "$(XDG_DATA_HOME)/applications/shadhin.desktop"; \
+		chmod 644 "$(XDG_DATA_HOME)/applications/shadhin.desktop"; \
 	else \
-		$(call log_warn,Skipping bangla-gui binary & launcher entry (not built)); \
+		$(call log_warn,Skipping shadhin binary & launcher entry (not built)); \
 	fi
 	$(Q)$(call log_ok,User installation complete (run `ibus restart` on GNOME/X11 if using IBus))
 
@@ -679,12 +708,20 @@ uninstall-user: ## Remove ~/.local binaries, IBus XML, FST dict & desktop entry
 		"$(XDG_BIN_HOME)/bangla-wayland" \
 		"$(XDG_BIN_HOME)/bangla-voice-cli" \
 		"$(XDG_BIN_HOME)/bangla-gui" \
+		"$(XDG_BIN_HOME)/shadhin" \
 		"$(XDG_DATA_HOME)/ibus/component/bangla.xml" \
+		"$(XDG_DATA_HOME)/ibus/component/shadhin.xml" \
 		"$(XDG_DATA_HOME)/applications/bangla-ime.desktop" \
+		"$(XDG_DATA_HOME)/applications/shadhin.desktop" \
 		"$(XDG_DATA_HOME)/applications/bangla-voice-dictation.desktop" \
+		"$(XDG_DATA_HOME)/applications/shadhin-voice-dictation.desktop" \
 		"$(XDG_DATA_HOME)/icons/hicolor/scalable/apps/bangla-ime.svg" \
-		"$(XDG_DATA_HOME)/bangla-ime/bn_seed.fst"
-	$(Q)rmdir "$(XDG_DATA_HOME)/bangla-ime" 2>/dev/null || true
+		"$(XDG_DATA_HOME)/icons/hicolor/scalable/apps/shadhin.svg" \
+		"$(XDG_DATA_HOME)/icons/hicolor/scalable/status/shadhin.svg" \
+		"$(XDG_DATA_HOME)/icons/hicolor/scalable/apps/fcitx-shadhin.svg" \
+		"$(XDG_DATA_HOME)/bangla-ime/bn_seed.fst" \
+		"$(XDG_DATA_HOME)/shadhin/bn_seed.fst"
+	$(Q)rmdir "$(XDG_DATA_HOME)/bangla-ime" "$(XDG_DATA_HOME)/shadhin" 2>/dev/null || true
 	$(Q)$(call log_ok,User uninstall complete)
 
 .PHONY: install
@@ -692,42 +729,45 @@ install: build dict ## Install/stage binaries, C FFI lib/header & IBus XML (supp
 	$(Q)$(call log_step,Installing into $(DESTDIR)$(PREFIX) ($(PROFILE))...)
 	$(Q)$(INSTALL) -d \
 		"$(DESTDIR)$(BINDIR)" \
-		"$(DESTDIR)$(LIBDIR)/bangla-ime" \
+		"$(DESTDIR)$(LIBDIR)/shadhin" \
 		"$(DESTDIR)$(INCLUDEDIR)" \
-		"$(DESTDIR)$(DATADIR)/bangla-ime" \
+		"$(DESTDIR)$(DATADIR)/shadhin" \
 		"$(DESTDIR)$(DATADIR)/ibus/component" \
 		"$(DESTDIR)$(DATADIR)/applications" \
 		"$(DESTDIR)$(DATADIR)/icons/hicolor/scalable/apps" \
+		"$(DESTDIR)$(DATADIR)/icons/hicolor/scalable/status" \
 		"$(DESTDIR)$(DATADIR)/pixmaps"
-	$(Q)$(INSTALL) -m 755 "$(TARGET_DIR)/bangla-ibus$(EXE_EXT)" "$(DESTDIR)$(LIBDIR)/bangla-ime/bangla-ibus$(EXE_EXT)"
+	$(Q)$(INSTALL) -m 755 "$(TARGET_DIR)/bangla-ibus$(EXE_EXT)" "$(DESTDIR)$(LIBDIR)/shadhin/bangla-ibus$(EXE_EXT)"
 	$(Q)$(INSTALL) -m 755 "$(TARGET_DIR)/bangla-wayland$(EXE_EXT)" "$(DESTDIR)$(BINDIR)/bangla-wayland$(EXE_EXT)"
 	$(Q)$(INSTALL) -m 755 "$(TARGET_DIR)/bangla_voice_cli$(EXE_EXT)" "$(DESTDIR)$(BINDIR)/bangla-voice-cli$(EXE_EXT)"
 	$(Q)if [ -f "$(FFI_STATIC_LIB)" ]; then $(INSTALL) -m 644 "$(FFI_STATIC_LIB)" "$(DESTDIR)$(LIBDIR)/libbangla_ffi.a"; fi
 	$(Q)if [ -f "$(FFI_SHARED_LIB)" ]; then $(INSTALL) -m 755 "$(FFI_SHARED_LIB)" "$(DESTDIR)$(LIBDIR)/libbangla_ffi.$(SHLIB_EXT)"; fi
 	$(Q)$(INSTALL) -m 644 "$(FFI_HEADER_CORE)" "$(DESTDIR)$(INCLUDEDIR)/bangla_core.h"
-	$(Q)$(INSTALL) -m 644 "$(DICT_OUT)" "$(DESTDIR)$(DATADIR)/bangla-ime/bn_seed.fst"
-	$(Q)$(INSTALL) -m 644 data/icons/bangla-ime.svg "$(DESTDIR)$(DATADIR)/icons/hicolor/scalable/apps/bangla-ime.svg"
-	$(Q)$(INSTALL) -m 644 data/icons/bangla-ime.svg "$(DESTDIR)$(DATADIR)/pixmaps/bangla-ime.svg"
-	$(Q)sed "s|/usr/lib/bangla-ime/bangla-ibus|$(LIBDIR)/bangla-ime/bangla-ibus|g" \
-		platforms/linux-ibus/data/bangla.xml > "$(DESTDIR)$(DATADIR)/ibus/component/bangla.xml"
-	$(Q)chmod 644 "$(DESTDIR)$(DATADIR)/ibus/component/bangla.xml"
-	$(Q)if [ -x "$(TARGET_DIR)/bangla-gui$(EXE_EXT)" ]; then \
-		$(INSTALL) -m 755 "$(TARGET_DIR)/bangla-gui$(EXE_EXT)" "$(DESTDIR)$(BINDIR)/bangla-gui$(EXE_EXT)"; \
-		printf '[Desktop Entry]\nType=Application\nName=Bangla IME Settings & Tray\nComment=Offline-first Bengali Input Method Control Center\nExec=%s/bangla-gui\nIcon=bangla-ime\nTerminal=false\nCategories=Utility;Settings;\nStartupWMClass=bangla-gui\n' \
-			"$(BINDIR)" > "$(DESTDIR)$(DATADIR)/applications/bangla-ime.desktop"; \
-		chmod 644 "$(DESTDIR)$(DATADIR)/applications/bangla-ime.desktop"; \
+	$(Q)$(INSTALL) -m 644 "$(DICT_OUT)" "$(DESTDIR)$(DATADIR)/shadhin/bn_seed.fst"
+	$(Q)$(INSTALL) -m 644 data/icons/shadhin.svg "$(DESTDIR)$(DATADIR)/icons/hicolor/scalable/apps/shadhin.svg"
+	$(Q)$(INSTALL) -m 644 data/icons/shadhin.svg "$(DESTDIR)$(DATADIR)/icons/hicolor/scalable/status/shadhin.svg"
+	$(Q)$(INSTALL) -m 644 data/icons/shadhin.svg "$(DESTDIR)$(DATADIR)/icons/hicolor/scalable/apps/fcitx-shadhin.svg"
+	$(Q)$(INSTALL) -m 644 data/icons/shadhin.svg "$(DESTDIR)$(DATADIR)/pixmaps/shadhin.svg"
+	$(Q)sed "s|/usr/lib/shadhin/bangla-ibus|$(LIBDIR)/shadhin/bangla-ibus|g" \
+		platforms/linux-ibus/data/shadhin.xml > "$(DESTDIR)$(DATADIR)/ibus/component/shadhin.xml"
+	$(Q)chmod 644 "$(DESTDIR)$(DATADIR)/ibus/component/shadhin.xml"
+	$(Q)if [ -x "$(TARGET_DIR)/shadhin$(EXE_EXT)" ]; then \
+		$(INSTALL) -m 755 "$(TARGET_DIR)/shadhin$(EXE_EXT)" "$(DESTDIR)$(BINDIR)/shadhin$(EXE_EXT)"; \
+		printf '[Desktop Entry]\nType=Application\nName=Shadhin\nComment=Offline Bengali Input Method & Voice\nExec=%s/shadhin\nIcon=shadhin\nTerminal=false\nCategories=Utility;Settings;\nStartupWMClass=shadhin\n' \
+			"$(BINDIR)" > "$(DESTDIR)$(DATADIR)/applications/shadhin.desktop"; \
+		chmod 644 "$(DESTDIR)$(DATADIR)/applications/shadhin.desktop"; \
 	fi
 	$(Q)if [ -d "$(FCITX5_BUILD_DIR)" ]; then \
 		if [ -f "$(FCITX5_BUILD_DIR)/cmake_install.cmake" ]; then \
 			DESTDIR="$(DESTDIR)" $(CMAKE) --install "$(FCITX5_BUILD_DIR)" --prefix "$(PREFIX)"; \
-		elif [ -f "$(FCITX5_BUILD_DIR)/libbangla.so" ]; then \
+		elif [ -f "$(FCITX5_BUILD_DIR)/libshadhin.so" ]; then \
 			multiarch=$$(dpkg-architecture -qDEB_HOST_MULTIARCH 2>/dev/null || case "$(HOST_ARCH)" in aarch64|arm64) echo aarch64-linux-gnu ;; *) echo x86_64-linux-gnu ;; esac); \
 			fcitx_addon_dir="$(PREFIX)/lib/$$multiarch/fcitx5"; \
 			if [ ! -d "/usr/lib/$$multiarch/fcitx5" ] && [ -d /usr/lib/fcitx5 ]; then fcitx_addon_dir="$(LIBDIR)/fcitx5"; fi; \
 			$(INSTALL) -d "$(DESTDIR)$$fcitx_addon_dir" "$(DESTDIR)$(DATADIR)/fcitx5/addon" "$(DESTDIR)$(DATADIR)/fcitx5/inputmethod"; \
-			$(INSTALL) -m 755 "$(FCITX5_BUILD_DIR)/libbangla.so" "$(DESTDIR)$$fcitx_addon_dir/libbangla.so"; \
-			$(INSTALL) -m 644 "$(FCITX5_BUILD_DIR)/bangla-addon.conf" "$(DESTDIR)$(DATADIR)/fcitx5/addon/bangla.conf"; \
-			$(INSTALL) -m 644 platforms/linux-fcitx5/data/bangla.conf "$(DESTDIR)$(DATADIR)/fcitx5/inputmethod/bangla.conf"; \
+			$(INSTALL) -m 755 "$(FCITX5_BUILD_DIR)/libshadhin.so" "$(DESTDIR)$$fcitx_addon_dir/libshadhin.so"; \
+			$(INSTALL) -m 644 "$(FCITX5_BUILD_DIR)/shadhin-addon.conf" "$(DESTDIR)$(DATADIR)/fcitx5/addon/shadhin.conf"; \
+			$(INSTALL) -m 644 platforms/linux-fcitx5/data/shadhin.conf "$(DESTDIR)$(DATADIR)/fcitx5/inputmethod/shadhin.conf"; \
 		fi; \
 	fi
 	$(Q)$(call log_ok,Installation staged under $(DESTDIR)$(PREFIX))
@@ -736,38 +776,40 @@ install: build dict ## Install/stage binaries, C FFI lib/header & IBus XML (supp
 uninstall: ## Remove installed artifacts under $(DESTDIR)$(PREFIX)
 	$(Q)$(call log_step,Removing files under $(DESTDIR)$(PREFIX)...)
 	$(Q)rm -f \
-		"$(DESTDIR)$(LIBDIR)/bangla-ime/bangla-ibus$(EXE_EXT)" \
+		"$(DESTDIR)$(LIBDIR)/shadhin/bangla-ibus$(EXE_EXT)" \
 		"$(DESTDIR)$(BINDIR)/bangla-wayland$(EXE_EXT)" \
 		"$(DESTDIR)$(BINDIR)/bangla-voice-cli$(EXE_EXT)" \
-		"$(DESTDIR)$(BINDIR)/bangla-gui$(EXE_EXT)" \
+		"$(DESTDIR)$(BINDIR)/shadhin$(EXE_EXT)" \
 		"$(DESTDIR)$(LIBDIR)/libbangla_ffi.a" \
 		"$(DESTDIR)$(LIBDIR)/libbangla_ffi.$(SHLIB_EXT)" \
 		"$(DESTDIR)$(INCLUDEDIR)/bangla_core.h" \
-		"$(DESTDIR)$(DATADIR)/bangla-ime/bn_seed.fst" \
-		"$(DESTDIR)$(DATADIR)/ibus/component/bangla.xml" \
-		"$(DESTDIR)$(DATADIR)/icons/hicolor/scalable/apps/bangla-ime.svg" \
-		"$(DESTDIR)$(DATADIR)/pixmaps/bangla-ime.svg" \
-		"$(DESTDIR)$(DATADIR)/applications/bangla-ime.desktop"
-	$(Q)rmdir "$(DESTDIR)$(LIBDIR)/bangla-ime" "$(DESTDIR)$(DATADIR)/bangla-ime" 2>/dev/null || true
+		"$(DESTDIR)$(DATADIR)/shadhin/bn_seed.fst" \
+		"$(DESTDIR)$(DATADIR)/ibus/component/shadhin.xml" \
+		"$(DESTDIR)$(DATADIR)/icons/hicolor/scalable/apps/shadhin.svg" \
+		"$(DESTDIR)$(DATADIR)/icons/hicolor/scalable/status/shadhin.svg" \
+		"$(DESTDIR)$(DATADIR)/icons/hicolor/scalable/apps/fcitx-shadhin.svg" \
+		"$(DESTDIR)$(DATADIR)/pixmaps/shadhin.svg" \
+		"$(DESTDIR)$(DATADIR)/applications/shadhin.desktop"
+	$(Q)rmdir "$(DESTDIR)$(LIBDIR)/shadhin" "$(DESTDIR)$(DATADIR)/shadhin" 2>/dev/null || true
 	$(Q)$(call log_ok,Uninstall complete)
 
 .PHONY: dist
 dist: build dict ffi-header-check ## Stage release bundle tarball & SHA-256 checksum under $(DIST_DIR)
-	$(Q)pkg_name="bangla-ime-$(PROJECT_VERSION)-$(HOST_OS)-$(HOST_ARCH)"; \
+	$(Q)pkg_name="shadhin-$(PROJECT_VERSION)-$(HOST_OS)-$(HOST_ARCH)"; \
 	stage="$(DIST_DIR)/$$pkg_name"; \
 	tarball="$(DIST_DIR)/$$pkg_name.tar.gz"; \
 	$(call log_step,Staging distribution archive -> $$tarball...); \
 	rm -rf "$$stage"; \
-	mkdir -p "$$stage/bin" "$$stage/lib" "$$stage/include" "$$stage/share/bangla-ime" "$$stage/share/ibus/component"; \
+	mkdir -p "$$stage/bin" "$$stage/lib" "$$stage/include" "$$stage/share/shadhin" "$$stage/share/ibus/component"; \
 	cp "$(TARGET_DIR)/bangla-ibus$(EXE_EXT)" "$$stage/bin/"; \
 	cp "$(TARGET_DIR)/bangla-wayland$(EXE_EXT)" "$$stage/bin/"; \
 	cp "$(TARGET_DIR)/bangla_voice_cli$(EXE_EXT)" "$$stage/bin/"; \
-	if [ -x "$(TARGET_DIR)/bangla-gui$(EXE_EXT)" ]; then cp "$(TARGET_DIR)/bangla-gui$(EXE_EXT)" "$$stage/bin/"; fi; \
+	if [ -x "$(TARGET_DIR)/shadhin$(EXE_EXT)" ]; then cp "$(TARGET_DIR)/shadhin$(EXE_EXT)" "$$stage/bin/"; fi; \
 	cp "$(FFI_STATIC_LIB)" "$$stage/lib/"; \
 	if [ -f "$(FFI_SHARED_LIB)" ]; then cp "$(FFI_SHARED_LIB)" "$$stage/lib/"; fi; \
 	cp "$(FFI_HEADER_CORE)" "$$stage/include/"; \
-	cp "$(DICT_OUT)" "$$stage/share/bangla-ime/bn_seed.fst"; \
-	cp platforms/linux-ibus/data/bangla.xml "$$stage/share/ibus/component/"; \
+	cp "$(DICT_OUT)" "$$stage/share/shadhin/bn_seed.fst"; \
+	cp platforms/linux-ibus/data/shadhin.xml "$$stage/share/ibus/component/"; \
 	cp README.md THIRD_PARTY_NOTICES.md "$$stage/"; \
 	tar -C "$(DIST_DIR)" -czf "$$tarball" "$$pkg_name"; \
 	if command -v sha256sum >/dev/null 2>&1; then \
@@ -784,35 +826,45 @@ deb: build dict ffi-header-check ## Build zero-setup Debian/Ubuntu .deb package 
 		$(call log_warn,dpkg-deb not installed (Debian/Ubuntu packaging requires dpkg)); \
 		exit 1; \
 	fi
-	$(Q)if [ "$(HOST_OS)" = "Linux" ] && $(probe_fcitx5); then \
+	$(Q)if [ "$(HOST_OS)" = "Linux" ] && [ "$(ALLOW_NO_FCITX5)" != "1" ]; then \
+		$(MAKE) build-fcitx5 V=$(V); \
+	elif [ "$(HOST_OS)" = "Linux" ] && $(probe_fcitx5); then \
 		$(MAKE) build-fcitx5 V=$(V); \
 	fi
 	$(Q)deb_arch=$$(dpkg --print-architecture 2>/dev/null || case "$(HOST_ARCH)" in x86_64) echo amd64 ;; aarch64|arm64) echo arm64 ;; *) echo amd64 ;; esac); \
 	pkg_ver="$(PROJECT_VERSION)"; \
 	stage="$(DIST_DIR)/deb-stage-$$deb_arch"; \
-	deb_out="$(DIST_DIR)/bangla-ime_$${pkg_ver}_$${deb_arch}.deb"; \
+	deb_out="$(DIST_DIR)/shadhin_$${pkg_ver}_$${deb_arch}.deb"; \
 	$(call log_step,Building Debian package -> $$deb_out...); \
 	rm -rf "$$stage"; \
 	mkdir -p "$$stage/DEBIAN" "$$stage/etc/xdg/autostart" "$(DIST_DIR)"; \
 	$(MAKE) install DESTDIR="$$stage" PREFIX=/usr PROFILE=$(PROFILE) V=$(V); \
-	$(INSTALL) -m 755 scripts/bangla-enable-input.sh "$$stage/usr/bin/bangla-enable-input"; \
-	printf '[Desktop Entry]\nType=Application\nName=Bangla IME First-Run Setup\nComment=Enables Bangla IME input source for zero-setup F12 typing\nExec=/usr/bin/bangla-enable-input\nTerminal=false\nNoDisplay=true\nX-GNOME-Autostart-enabled=true\n' \
-		> "$$stage/etc/xdg/autostart/bangla-ime-setup.desktop"; \
-	chmod 644 "$$stage/etc/xdg/autostart/bangla-ime-setup.desktop"; \
-	if [ -x "$$stage/usr/bin/bangla-gui" ]; then \
-		printf '[Desktop Entry]\nType=Application\nName=Bangla IME Tray\nComment=Offline-first Bengali Input Method Tray & Settings\nExec=/usr/bin/bangla-gui --tray\nIcon=bangla-ime\nTerminal=false\nCategories=Utility;Settings;\nX-GNOME-Autostart-enabled=true\n' \
-			> "$$stage/etc/xdg/autostart/bangla-ime.desktop"; \
-		chmod 644 "$$stage/etc/xdg/autostart/bangla-ime.desktop"; \
+	if [ "$(ALLOW_NO_FCITX5)" != "1" ]; then \
+		if [ ! -f "$$stage/usr/share/fcitx5/addon/shadhin.conf" ] || [ ! -f "$$stage/usr/share/fcitx5/inputmethod/shadhin.conf" ] || [ -z "$$(find "$$stage/usr/lib" -name libshadhin.so 2>/dev/null)" ]; then \
+			$(call log_warn,Fcitx5 addon artifacts missing in deb staging! Pass ALLOW_NO_FCITX5=1 only for non-Fcitx5 builds.); \
+			exit 1; \
+		fi; \
 	fi; \
-	printf 'Package: bangla-ime\nVersion: %s\nSection: utils\nPriority: optional\nArchitecture: %s\nMaintainer: Bangla IME Contributors <dev@bangla.local>\nDepends: libxcb1, libxkbcommon0, libxkbcommon-x11-0\nRecommends: fcitx5 | ibus\nDescription: Offline-first Bengali IME and Voice engine\n Press F12 in any application to toggle English pass-through and Bangla.\n Supports Phonetic, Probhat, Jatiya, Smart Word-Guess Cache, and Voice.\n' \
+	if [ ! -x "$$stage/usr/bin/shadhin" ]; then \
+		$(call log_warn,Shadhin GUI binary missing in deb staging!); \
+		exit 1; \
+	fi; \
+	$(INSTALL) -m 755 scripts/shadhin-enable-input.sh "$$stage/usr/bin/shadhin-enable-input"; \
+	printf '[Desktop Entry]\nType=Application\nName=Shadhin Input Setup\nComment=Enables Shadhin input source for zero-setup F12 typing\nExec=/usr/bin/shadhin-enable-input --no-gui\nTerminal=false\nNoDisplay=true\nX-GNOME-Autostart-enabled=true\n' \
+		> "$$stage/etc/xdg/autostart/shadhin-setup.desktop"; \
+	chmod 644 "$$stage/etc/xdg/autostart/shadhin-setup.desktop"; \
+	printf '[Desktop Entry]\nType=Application\nName=Shadhin\nComment=Offline Bengali Input Method & Voice\nExec=/usr/bin/shadhin --tray\nIcon=shadhin\nTerminal=false\nCategories=Utility;Settings;\nStartupWMClass=shadhin\nX-GNOME-Autostart-enabled=true\n' \
+		> "$$stage/etc/xdg/autostart/shadhin.desktop"; \
+	chmod 644 "$$stage/etc/xdg/autostart/shadhin.desktop"; \
+	printf 'Package: shadhin\nVersion: %s\nSection: utils\nPriority: optional\nArchitecture: %s\nMaintainer: Shadhin Contributors <dev@shadhin.local>\nReplaces: bangla-ime\nBreaks: bangla-ime\nProvides: bangla-ime\nDepends: libxcb1, libxkbcommon0, libxkbcommon-x11-0\nRecommends: fcitx5 | ibus\nDescription: Shadhin offline-first Bengali IME and Voice engine\n Press F12 in any application to toggle English pass-through and বাংলা.\n Supports Phonetic, Probhat, Jatiya, Smart Word-Guess Cache, and Voice.\n' \
 		"$$pkg_ver" "$$deb_arch" > "$$stage/DEBIAN/control"; \
-	printf '#!/bin/sh\nset -e\nif command -v update-desktop-database >/dev/null 2>&1; then\n  update-desktop-database -q /usr/share/applications || true\nfi\nif command -v gtk-update-icon-cache >/dev/null 2>&1; then\n  gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true\nfi\nfor bus in /run/user/*/bus; do\n  [ -S "$$bus" ] || continue\n  uid=$$(basename "$$(dirname "$$bus")")\n  case "$$uid" in ""|*[!0-9]*) continue ;; esac\n  [ "$$uid" -ge 1000 ] || continue\n  usr=$$(id -nu "$$uid" 2>/dev/null || true)\n  [ -n "$$usr" ] && [ "$$usr" != "root" ] || continue\n  homedir=$$(getent passwd "$$usr" 2>/dev/null | cut -d: -f6 || true)\n  [ -n "$$homedir" ] || continue\n  disp="$${DISPLAY:-}"\n  if [ -z "$$disp" ]; then\n    for xs in /tmp/.X11-unix/X*; do\n      [ -S "$$xs" ] || continue\n      xnum="$${xs##*/X}"\n      case "$$xnum" in *[!0-9]*|"") continue ;; esac\n      disp=":$$xnum"\n      break\n    done\n  fi\n  disp="$${disp:-:0}"\n  su -s /bin/sh "$$usr" -c '\''HOME="$$1" XDG_RUNTIME_DIR="/run/user/$$2" DBUS_SESSION_BUS_ADDRESS="unix:path=$$3" DISPLAY="$$4" /usr/bin/bangla-enable-input --force --no-gui'\'' sh "$$homedir" "$$uid" "$$bus" "$$disp" </dev/null >/dev/null 2>&1 || true\ndone\nexit 0\n' \
+	printf '#!/bin/sh\nset -e\nif command -v update-desktop-database >/dev/null 2>&1; then\n  update-desktop-database -q /usr/share/applications || true\nfi\nif command -v gtk-update-icon-cache >/dev/null 2>&1; then\n  gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true\nfi\nrm -f /usr/lib/*/fcitx5/libbangla.so /usr/lib/fcitx5/libbangla.so \\\n  /usr/share/fcitx5/addon/bangla.conf /usr/share/fcitx5/inputmethod/bangla.conf \\\n  /usr/share/ibus/component/bangla.xml /etc/xdg/autostart/bangla-ime.desktop \\\n  /etc/xdg/autostart/bangla-ime-setup.desktop 2>/dev/null || true\nfor bus in /run/user/*/bus; do\n  [ -S "$$bus" ] || continue\n  uid=$$(basename "$$(dirname "$$bus")")\n  case "$$uid" in ""|*[!0-9]*) continue ;; esac\n  [ "$$uid" -ge 1000 ] || continue\n  usr=$$(id -nu "$$uid" 2>/dev/null || true)\n  [ -n "$$usr" ] && [ "$$usr" != "root" ] || continue\n  homedir=$$(getent passwd "$$usr" 2>/dev/null | cut -d: -f6 || true)\n  [ -n "$$homedir" ] || continue\n  disp="$${DISPLAY:-}"\n  if [ -z "$$disp" ]; then\n    for xs in /tmp/.X11-unix/X*; do\n      [ -S "$$xs" ] || continue\n      xnum="$${xs##*/X}"\n      case "$$xnum" in *[!0-9]*|"") continue ;; esac\n      disp=":$$xnum"\n      break\n    done\n  fi\n  disp="$${disp:-:0}"\n  pkill -u "$$usr" -x bangla-gui >/dev/null 2>&1 || true\n  pkill -u "$$usr" -x shadhin >/dev/null 2>&1 || true\n  su -s /bin/sh "$$usr" -c '\''HOME="$$1" XDG_RUNTIME_DIR="/run/user/$$2" DBUS_SESSION_BUS_ADDRESS="unix:path=$$3" DISPLAY="$$4" /usr/bin/shadhin-enable-input --force --no-gui && if command -v systemd-run >/dev/null 2>&1; then systemd-run --user --collect --quiet /usr/bin/shadhin --tray >/dev/null 2>&1 || nohup /usr/bin/shadhin --tray </dev/null >/dev/null 2>&1 & else nohup /usr/bin/shadhin --tray </dev/null >/dev/null 2>&1 & fi'\'' sh "$$homedir" "$$uid" "$$bus" "$$disp" </dev/null >/dev/null 2>&1 || true\ndone\nexit 0\n' \
 		> "$$stage/DEBIAN/postinst"; \
 	chmod 755 "$$stage/DEBIAN/postinst"; \
 	dpkg-deb --build --root-owner-group "$$stage" "$$deb_out"; \
 	rm -rf "$$stage"; \
 	if command -v sha256sum >/dev/null 2>&1; then \
-		(cd "$(DIST_DIR)" && sha256sum "bangla-ime_$${pkg_ver}_$${deb_arch}.deb" > "bangla-ime_$${pkg_ver}_$${deb_arch}.deb.sha256"); \
+		(cd "$(DIST_DIR)" && sha256sum "shadhin_$${pkg_ver}_$${deb_arch}.deb" > "shadhin_$${pkg_ver}_$${deb_arch}.deb.sha256"); \
 	fi; \
 	$(call log_ok,Created $$deb_out)
 
@@ -820,7 +872,7 @@ deb: build dict ffi-header-check ## Build zero-setup Debian/Ubuntu .deb package 
 clean-local: ## Clean staged binaries/dicts/dist/CMake builds while keeping Cargo cache
 	$(Q)$(call log_step,Cleaning staged artifacts inside target/...)
 	$(Q)rm -rf "$(SMOKE_BIN)" "$(DICT_OUT)" "$(FCITX5_BUILD_DIR)" "$(DIST_DIR)" \
-		target/macos-imk-build target/universal-apple-darwin target/BanglaIME.app \
+		target/macos-imk-build target/universal-apple-darwin target/BanglaIME.app target/Shadhin.app \
 		target/macos-pkg-stage target/macos-pkg-scripts
 
 .PHONY: clean

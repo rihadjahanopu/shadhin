@@ -118,7 +118,7 @@ pub fn default_voice_ipc_dir() -> Option<PathBuf> {
     {
         std::env::var_os("LOCALAPPDATA")
             .filter(|v| !v.is_empty())
-            .map(|p| PathBuf::from(p).join("BanglaIME").join("voice"))
+            .map(|p| PathBuf::from(p).join("Shadhin").join("voice"))
     }
     #[cfg(target_os = "macos")]
     {
@@ -128,14 +128,14 @@ pub fn default_voice_ipc_dir() -> Option<PathBuf> {
                 PathBuf::from(h)
                     .join("Library")
                     .join("Application Support")
-                    .join("BanglaIME")
+                    .join("Shadhin")
                     .join("voice")
             })
     }
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
         if let Some(rt) = std::env::var_os("XDG_RUNTIME_DIR").filter(|v| !v.is_empty()) {
-            return Some(PathBuf::from(rt).join("bangla-ime-voice"));
+            return Some(PathBuf::from(rt).join("shadhin-voice"));
         }
         crate::config::default_config_dir().map(|d| d.join("voice-ipc"))
     }
@@ -150,7 +150,7 @@ fn ensure_private_dir(dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Publisher owned by the single `bangla-gui` Voice Host broadcasting verified speech updates.
+/// Publisher owned by the single `Shadhin` Voice Host broadcasting verified speech updates.
 pub struct VoiceIpcPublisher {
     dir: PathBuf,
     next_seq: u64,

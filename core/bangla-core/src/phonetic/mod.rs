@@ -448,6 +448,12 @@ impl PhoneticTransliterator {
             }
         }
 
+        let single_rule = is_single_phonetic_rule(input);
+        let short_syllable = input.len() <= 3 && ranked_dict.is_empty();
+        let explicit_exact_primary =
+            has_explicit_avro_marker(input) && dict.exact_freq(&primary).is_some();
+        let lock_primary_first = single_rule || short_syllable || explicit_exact_primary;
+
         for (v_idx, variant) in variants.iter().enumerate() {
             if let Some(freq) = dict.exact_freq(variant) {
                 if seen.insert(variant.clone()) {
@@ -463,6 +469,15 @@ impl PhoneticTransliterator {
 
         let mut final_list: Vec<String> = Vec::with_capacity(limit);
         let mut emitted = HashSet::new();
+
+        // Keep direct primary transliteration strictly at #1 for single phonetic keys (`v`, `d`, `T`, `S`, `I`, `rri`),
+        // short syllables (`va`, `vr`, `kI`, `kOI`), and valid words using explicit Avro case markers (`prrithibI`).
+        if lock_primary_first && emitted.insert(primary.clone()) {
+            final_list.push(primary.clone());
+            if final_list.len() >= limit {
+                return final_list;
+            }
+        }
 
         for (word, _) in ranked_dict {
             if emitted.insert(word.clone()) {
@@ -585,6 +600,27 @@ fn normalize_avro_phonetic_case(input: &str) -> String {
     out
 }
 
+fn is_single_phonetic_rule(raw_ascii: &str) -> bool {
+    let normalized = normalize_avro_phonetic_case(raw_ascii);
+    !normalized.is_empty()
+        && matches!(
+            match_longest_rule(&normalized, PrevState::WordStart),
+            Some((_, len)) if len == normalized.len()
+        )
+}
+
+fn has_explicit_avro_marker(raw_ascii: &str) -> bool {
+    raw_ascii.bytes().any(|b| {
+        matches!(
+            b,
+            b'D' | b'I' | b'J' | b'N' | b'O' | b'R' | b'S' | b'T' | b'U' | b'Y' | b'Z' | b'v'
+                | b'V' | b'z' | b'q' | b'Q'
+        )
+    }) || raw_ascii.contains("ee")
+        || raw_ascii.contains("oo")
+        || raw_ascii.contains("rri")
+}
+
 fn match_longest_rule(slice: &str, state: PrevState) -> Option<(&'static Rule, usize)> {
     for rule in PHONETIC_RULES {
         if slice.starts_with(rule.pattern) {
@@ -623,19 +659,20 @@ fn should_auto_conjunct(prev: char, next: char) -> bool {
             | 'প' | 'ফ' | 'ব' | 'ভ' | 'ম' | 'শ' | 'ষ' | 'স' | 'হ',
             'র' | 'য',
         ) => true,
+        ('ছ', 'র') => true,
         ('ঠ' | 'ণ' | 'ন' | 'য' | 'ল', 'য') => true,
         ('ক' | 'গ' | 'প' | 'ফ' | 'ব' | 'ভ' | 'ম' | 'শ' | 'স' | 'হ', 'ল') => true,
         (
-            'ক' | 'গ' | 'চ' | 'ছ' | 'জ' | 'ট' | 'ণ' | 'ত' | 'দ' | 'ধ' | 'ন' | 'প' | 'ব'
-            | 'ম' | 'ল' | 'শ' | 'ষ' | 'স' | 'হ',
+            'ক' | 'গ' | 'চ' | 'ছ' | 'জ' | 'ট' | 'ণ' | 'ত' | 'থ' | 'দ' | 'ধ' | 'ন' | 'প'
+            | 'ব' | 'ম' | 'ল' | 'শ' | 'ষ' | 'স' | 'হ',
             'ব',
         ) => true,
         (
-            'ক' | 'গ' | 'ঙ' | 'ট' | 'ণ' | 'ত' | 'দ' | 'ন' | 'প' | 'ব' | 'ম' | 'ল' | 'শ'
-            | 'ষ' | 'স' | 'হ',
+            'ক' | 'গ' | 'ঙ' | 'ট' | 'ণ' | 'ত' | 'দ' | 'ধ' | 'ন' | 'প' | 'ব' | 'ম' | 'ল'
+            | 'শ' | 'ষ' | 'স' | 'হ',
             'ম',
         ) => true,
-        ('গ' | 'ত' | 'দ' | 'ন' | 'প' | 'ম' | 'শ' | 'স' | 'হ', 'ন') => true,
+        ('গ' | 'ঘ' | 'ত' | 'দ' | 'ধ' | 'ন' | 'প' | 'ম' | 'শ' | 'স' | 'হ', 'ন') => true,
         ('গ' | 'হ', 'ণ') => true,
         // Nasal + homorganic stops
         ('ঙ', 'ক' | 'খ' | 'গ' | 'ঘ') => true,
@@ -757,11 +794,15 @@ fn generate_phonetic_variants(
         ("অউ", "ঔ"),
     ];
 
+    let explicit_v = raw_ascii.bytes().any(|b| b == b'v' || b == b'V');
     let snapshot = out.clone();
     for base in &snapshot {
         for (from, to) in pairs {
             if out.len() >= MAX_VARIANTS {
                 break;
+            }
+            if explicit_v && *from == "ভ" && *to == "ব" {
+                continue;
             }
             if base.contains(from) {
                 push_variant(&mut out, &mut seen, base.replacen(from, to, 1));
@@ -770,18 +811,31 @@ fn generate_phonetic_variants(
                 }
             }
         }
+        // Casual multi-char Banglish `ri`/`rri` recovery (`krishi`->`কৃষি`, `prithibi`->`পৃথিবী`, `ritu`->`ঋতু`).
+        if raw_ascii.len() >= 4 {
+            if base.contains("\u{09CD}রি") && out.len() < MAX_VARIANTS {
+                push_variant(&mut out, &mut seen, base.replacen("\u{09CD}রি", "ৃ", 1));
+            }
+            if base.contains("রি") && out.len() < MAX_VARIANTS {
+                push_variant(&mut out, &mut seen, base.replacen("রি", "ঋ", 1));
+            }
+        }
     }
 
     // Second bounded pass for vowel-length & sibilant disambiguation on already-mutated
-    // consonant/cluster stems (e.g., `স্বাধিনতা` -> `স্বাধীনতা`, `জ্বিবন` -> `জীবন`).
+    // consonant/cluster stems (e.g., `স্বাধিনতা` -> `স্বাধীনতা`, `জ্বিবন` -> `জীবন`, `কৃষি`).
     let refine_pairs: &[(&str, &str)] = &[
         ("ি", "ী"),
         ("ী", "ি"),
         ("ু", "ূ"),
         ("ূ", "ু"),
         ("শ", "ষ"),
+        ("ষ", "শ"),
         ("স", "শ"),
         ("শ", "স"),
+        ("স", "ষ"),
+        ("স্ত", "ষ্ট"),
+        ("শ্ত", "ষ্ট"),
     ];
     let stage2_snapshot = out.clone();
     for base in &stage2_snapshot {
@@ -791,6 +845,11 @@ fn generate_phonetic_variants(
             }
             if base.contains(from) {
                 push_variant(&mut out, &mut seen, base.replacen(from, to, 1));
+            }
+        }
+        if let Some(stem) = base.strip_suffix('ি') {
+            if out.len() < MAX_VARIANTS {
+                push_variant(&mut out, &mut seen, format!("{stem}ী"));
             }
         }
     }
@@ -1047,19 +1106,57 @@ mod tests {
         assert_eq!(tr.transliterate("glOb"), "গ্লোব");
         assert_eq!(tr.transliterate("okTOpas"), "অক্টোপাস");
 
-        // Full PDF Table Sample across all cluster groups
+        // Full PDF Table Sample across all cluster groups (pages 14-17)
         for (roman, bn) in [
-            ("kT", "ক্ট"), ("kt", "ক্ত"), ("gg", "জ্ঞ"), ("gN", "গ্ণ"),
-            ("nk", "ঙ্ক"), ("Ngm", "ঙ্ম"), ("cc", "চ্চ"), ("cch", "চ্ছ"),
-            ("cchw", "চ্ছ্ব"), ("cNG", "চ্ঞ"), ("jjw", "জ্জ্ব"), ("jw", "জ্ব"),
+            ("kk", "ক্ক"), ("kT", "ক্ট"), ("kt", "ক্ত"), ("ktr", "ক্ত্র"), ("kw", "ক্ব"),
+            ("km", "ক্ম"), ("ky", "ক্য"), ("kr", "ক্র"), ("kl", "ক্ল"), ("kkh", "ক্ষ"),
+            ("kx", "ক্ষ"), ("kkhw", "ক্ষ্ব"), ("kkhN", "ক্ষ্ণ"), ("kkhm", "ক্ষ্ম"),
+            ("kkhy", "ক্ষ্য"), ("ks", "ক্স"), ("khy", "খ্য"), ("khr", "খ্র"),
+            ("gN", "গ্ণ"), ("gdh", "গ্ধ"), ("gn", "গ্ন"), ("gny", "গ্ন্য"), ("gw", "গ্ব"),
+            ("gm", "গ্ম"), ("gy", "গ্য"), ("gr", "গ্র"), ("gl", "গ্ল"),
+            ("ghn", "ঘ্ন"), ("ghy", "ঘ্য"), ("ghr", "ঘ্র"),
+            ("nk", "ঙ্ক"), ("Ngk", "ঙ্ক"), ("Ngkkh", "ঙ্ক্ষ"), ("Ngkh", "ঙ্খ"),
+            ("Ngg", "ঙ্গ"), ("Nggy", "ঙ্গ্য"), ("Nggh", "ঙ্ঘ"), ("Ngghr", "ঙ্ঘ্র"),
+            ("Ngm", "ঙ্ম"), ("cc", "চ্চ"), ("cch", "চ্ছ"), ("cchw", "চ্ছ্ব"),
+            ("cchr", "চ্ছ্র"), ("cNG", "চ্ঞ"), ("cy", "চ্য"),
+            ("jj", "জ্জ"), ("jjw", "জ্জ্ব"), ("jjh", "জ্ঝ"), ("gg", "জ্ঞ"),
+            ("jNG", "জ্ঞ"), ("jw", "জ্ব"), ("jy", "জ্য"), ("jr", "জ্র"),
             ("nc", "ঞ্চ"), ("nch", "ঞ্ছ"), ("nj", "ঞ্জ"), ("njh", "ঞ্ঝ"),
-            ("Tm", "ট্ম"), ("Tw", "ট্ব"), ("Dhy", "ঢ্য"), ("Dhr", "ঢ্র"),
+            ("TT", "ট্ট"), ("Tw", "ট্ব"), ("Tm", "ট্ম"), ("Ty", "ট্য"), ("Tr", "ট্র"),
+            ("DD", "ড্ড"), ("Dy", "ড্য"), ("Dr", "ড্র"), ("Dhy", "ঢ্য"), ("Dhr", "ঢ্র"),
+            ("NT", "ণ্ট"), ("NTh", "ণ্ঠ"), ("ND", "ণ্ড"), ("NDr", "ণ্ড্র"), ("NDh", "ণ্ঢ"),
             ("Nn", "ণ্ণ"), ("Nw", "ণ্ব"), ("Nm", "ণ্ম"), ("Ny", "ণ্য"),
-            ("nTh", "ন্ঠ"), ("ny", "ন্য"), ("mth", "ম্থ"), ("zy", "য্য"),
-            ("ldh", "ল্ধ"), ("lv", "ল্ভ"), ("ly", "ল্য"),
-            ("shc", "শ্চ"), ("Sc", "শ্চ"), ("shch", "শ্ছ"), ("Sch", "শ্ছ"),
-            ("sht", "শ্ত"), ("ShThy", "ষ্ঠ্য"), ("Shw", "ষ্ব"), ("skl", "স্ক্ল"),
-            ("hN", "হ্ণ"), ("hrri", "হৃ"), ("rrky", "র্ক্য"),
+            ("tt", "ত্ত"), ("ttw", "ত্ত্ব"), ("tth", "ত্থ"), ("tn", "ত্ন"), ("tw", "ত্ব"),
+            ("tm", "ত্ম"), ("tmy", "ত্ম্য"), ("ty", "ত্য"), ("tr", "ত্র"),
+            ("thw", "থ্ব"), ("thy", "থ্য"), ("thr", "থ্র"),
+            ("dg", "দ্গ"), ("dgh", "দ্ঘ"), ("dd", "দ্দ"), ("ddw", "দ্দ্ব"), ("ddh", "দ্ধ"),
+            ("dw", "দ্ব"), ("dv", "দ্ভ"), ("dbh", "দ্ভ"), ("dm", "দ্ম"), ("dy", "দ্য"), ("dr", "দ্র"),
+            ("dhn", "ধ্ন"), ("dhw", "ধ্ব"), ("dhm", "ধ্ম"), ("dhy", "ধ্য"), ("dhr", "ধ্র"),
+            ("nT", "ন্ট"), ("nTh", "ন্ঠ"), ("nD", "ন্ড"), ("nt", "ন্ত"), ("ntw", "ন্ত্ব"),
+            ("ntr", "ন্ত্র"), ("nth", "ন্থ"), ("nd", "ন্দ"), ("ndw", "ন্দ্ব"), ("ndr", "ন্দ্র"),
+            ("ndh", "ন্ধ"), ("ndhr", "ন্ধ্র"), ("nn", "ন্ন"), ("nw", "ন্ব"), ("nm", "ন্ম"),
+            ("ny", "ন্য"), ("ns", "ন্স"),
+            ("pT", "প্ট"), ("pt", "প্ত"), ("pn", "প্ন"), ("pp", "প্প"), ("py", "প্য"),
+            ("pr", "প্র"), ("pl", "প্ল"), ("ps", "প্স"), ("fr", "ফ্র"), ("fl", "ফ্ল"),
+            ("bj", "ব্জ"), ("bd", "ব্দ"), ("bdh", "ব্ধ"), ("bb", "ব্ব"), ("by", "ব্য"),
+            ("br", "ব্র"), ("bl", "ব্ল"), ("vy", "ভ্য"), ("vr", "ভ্র"), ("vl", "ভ্ল"),
+            ("mth", "ম্থ"), ("mn", "ম্ন"), ("mp", "ম্প"), ("mpr", "ম্প্র"), ("mf", "ম্ফ"),
+            ("mb", "ম্ব"), ("mv", "ম্ভ"), ("mvr", "ম্ভ্র"), ("mm", "ম্ম"), ("my", "ম্য"),
+            ("mr", "ম্র"), ("ml", "ম্ল"), ("zy", "য্য"),
+            ("lk", "ল্ক"), ("lg", "ল্গ"), ("lT", "ল্ট"), ("lD", "ল্ড"), ("ldh", "ল্ধ"),
+            ("lp", "ল্প"), ("lb", "ল্ব"), ("lv", "ল্ভ"), ("lm", "ল্ম"), ("ly", "ল্য"), ("ll", "ল্ল"),
+            ("shc", "শ্চ"), ("Sc", "শ্চ"), ("shch", "শ্ছ"), ("Sch", "শ্ছ"), ("sht", "শ্ত"),
+            ("shn", "শ্ন"), ("shw", "শ্ব"), ("shm", "শ্ম"), ("shy", "শ্য"), ("shr", "শ্র"), ("shl", "শ্ল"),
+            ("Shk", "ষ্ক"), ("Shkr", "ষ্ক্র"), ("ShT", "ষ্ট"), ("ShTr", "ষ্ট্র"), ("ShTh", "ষ্ঠ"),
+            ("ShThy", "ষ্ঠ্য"), ("ShN", "ষ্ণ"), ("Shp", "ষ্প"), ("Shpr", "ষ্প্র"), ("Shph", "ষ্ফ"),
+            ("Shw", "ষ্ব"), ("Shm", "ষ্ম"),
+            ("sk", "স্ক"), ("skr", "স্ক্র"), ("sT", "স্ট"), ("sTr", "স্ট্র"), ("skh", "স্খ"),
+            ("st", "স্ত"), ("stw", "স্ত্ব"), ("sty", "স্ত্য"), ("sth", "স্থ"), ("sthy", "স্থ্য"),
+            ("sn", "স্ন"), ("sp", "স্প"), ("sf", "স্ফ"), ("sw", "স্ব"), ("sm", "স্ম"),
+            ("sy", "স্য"), ("sr", "স্র"), ("sl", "স্ল"), ("skl", "স্ক্ল"),
+            ("hN", "হ্ণ"), ("hn", "হ্ন"), ("hw", "হ্ব"), ("hm", "হ্ম"), ("hy", "হ্য"),
+            ("hr", "হ্র"), ("hl", "হ্ল"), ("hrri", "হৃ"), ("rrky", "র্ক্য"),
+            ("ucchrito", "উচ্ছ্রিত"), ("bighno", "বিঘ্ন"), ("prrithwI", "পৃথ্বী"),
         ] {
             assert_eq!(tr.transliterate(roman), bn, "failed for cluster `{roman}`");
         }

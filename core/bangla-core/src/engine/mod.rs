@@ -7,8 +7,9 @@ use bitflags::bitflags;
 use unicode_normalization::UnicodeNormalization;
 
 use crate::config::{
-    config_dir_mtime, default_config_dir, load_config_dir, AppConfig, FixedLayoutOptions,
-    HotkeyBinding, LocaleVariant, PhoneticOptions, MAX_AUTOCORRECT_RULES,
+    config_dir_mtime, default_config_dir, load_config_dir, migrate_legacy_config_if_needed,
+    AppConfig, FixedLayoutOptions, HotkeyBinding, LocaleVariant, PhoneticOptions,
+    MAX_AUTOCORRECT_RULES,
 };
 use crate::dict::{fold_bengali_key, Dict};
 use crate::error::BanglaError;
@@ -245,6 +246,7 @@ impl Engine {
             return;
         }
         self.sync_live_ipc = true;
+        migrate_legacy_config_if_needed();
         let cfg = default_config_dir()
             .map(|d| load_config_dir(&d))
             .unwrap_or_default();
@@ -831,11 +833,14 @@ impl Engine {
                 } else {
                     1.0
                 };
-                self.record_committed_word_with_weight(&chosen, false, weight);
+                let ends_sentence = chosen.ends_with(['।', '!', '?']);
+                self.record_committed_word_with_weight(&chosen, ends_sentence, weight);
                 let mut commit = chosen;
                 commit.push(' ');
                 self.reset();
-                self.populate_next_word_standby();
+                if !ends_sentence {
+                    self.populate_next_word_standby();
+                }
                 EngineAction {
                     consume: true,
                     commit,
@@ -1151,6 +1156,16 @@ impl Engine {
         // Avro PDF Tip (p. 8): Numpad decimal `.` always emits a literal ASCII dot `.` cleanly.
         if modifiers.contains(Modifiers::KEYPAD) && ch == '.' {
             return self.flush_phonetic_with_suffix(".", true);
+        }
+
+        // Preserve explicitly picked non-default candidate when typing trailing `.` or `,`.
+        if self.selected_candidate > 0 && matches!(ch, '.' | ',') && !self.raw_buffer.is_empty() {
+            let prefix = self.flush_phonetic_with_suffix("", false).commit;
+            let mut next = self.push_phonetic_char(ch);
+            if !prefix.is_empty() {
+                next.commit = format!("{prefix}{}", next.commit);
+            }
+            return next;
         }
 
         // Handle pending trailing `.` (`।` vs `.` vs `...`) cleanly in preedit.

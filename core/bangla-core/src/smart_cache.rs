@@ -1,4 +1,4 @@
-//! Bounded, privacy-filtered persistent word/context cache (`BNWC0001`) using
+//! Bounded, privacy-filtered persistent word/context cache (`BNWC0002`) using
 //! exponential time-decay ("frecency") and atomic `0o600` cross-process merging.
 
 use std::cmp::Ordering;
@@ -14,7 +14,7 @@ use crate::dict::fold_bengali_key;
 use crate::error::BanglaError;
 
 /// Binary magic header for the persistent Bengali smart word cache.
-pub const SMART_CACHE_MAGIC: &[u8; 8] = b"BNWC0001";
+pub const SMART_CACHE_MAGIC: &[u8; 8] = b"BNWC0002";
 
 /// File name stored inside the per-user configuration directory.
 pub const SMART_CACHE_FILENAME: &str = "learned_cache.bin";

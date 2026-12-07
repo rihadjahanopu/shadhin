@@ -1,13 +1,13 @@
 use bangla_core::{CloseAction, LayoutKind};
-use gpui::{div, prelude::*, Context, Entity, MouseButton, SharedString, Window};
+use gpui::{div, prelude::*, px, Context, Entity, MouseButton, SharedString, Window};
 use xgpui_shader::painted;
 
 use crate::app_state::{open_layout_viewer, open_or_focus_settings, AppState, SettingsTab};
-use bangla_gui_support::gpu_surface::make_gpu_paint;
-use crate::ui_widgets::action_button;
+use bangla_gui_support::gpu_surface::make_gpu_paint_dynamic;
+use crate::ui_widgets::{action_button, shadhin_svg_logo};
 
-/// Floating Avro Top Bar window featuring GPU frosted WGSL backdrop, focus opacity fade,
-/// instant Mode toggle (`বাংলা` / `English`), layout selector, Viewer/Avro Mouse launchers,
+/// Floating Shadhin Top Bar window featuring GPU frosted WGSL backdrop, focus opacity fade,
+/// instant Mode toggle (`বাংলা` / `English`), layout selector, Viewer/Virtual Keypad launchers,
 /// Settings trigger, and `Jump to System Tray` action.
 pub struct TopBarWindow {
     state: Entity<AppState>,
@@ -49,6 +49,7 @@ impl gpui::Render for TopBarWindow {
         let confirm_exit = st.draft.confirm_on_exit;
         let close_action = st.draft.close_action;
         let shader = st.shader_surface.clone();
+        let ui_phase = st.ui_phase;
         let inactive_alpha = f32::from(st.draft.top_bar_opacity_pct) / 100.0;
         let alpha = if !st.draft.fade_when_inactive || self.hovered || window.is_window_active() {
             0.98
@@ -75,13 +76,26 @@ impl gpui::Render for TopBarWindow {
         } else {
             0.85
         };
+        let voice_pulse = if voice_listening {
+            voice_rms.clamp(0.2, 1.0)
+        } else if bangla {
+            0.45
+        } else {
+            0.15
+        };
+        let shadow = shader
+            .as_ref()
+            .and_then(|s| s.shadow_layer(&palette, bangla || voice_listening).ok());
+        let blur = shader.as_ref().map(|s| s.backdrop_blur());
 
         painted()
             .size_full()
             .rounded_full()
             .border_1()
             .border_color(palette.border_strong)
-            .bg_paint(make_gpu_paint(
+            .when_some(shadow, |el, sh| el.shadow_paint(sh))
+            .when_some(blur, |el, b| el.backdrop_blur(b))
+            .bg_paint(make_gpu_paint_dynamic(
                 shader.as_ref(),
                 &palette,
                 if voice_listening {
@@ -94,11 +108,15 @@ impl gpui::Render for TopBarWindow {
                 shader_glow,
                 22.0,
                 Some(alpha),
+                ui_phase,
+                voice_pulse,
             ))
             .child(
                 div()
-                    .id("avro-top-bar")
+                    .id("shadhin-top-bar")
                     .size_full()
+                    .min_w_0()
+                    .overflow_hidden()
                     .px_2p5()
                     .flex()
                     .items_center()
@@ -113,11 +131,15 @@ impl gpui::Render for TopBarWindow {
                     })
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
                             .flex()
                             .items_center()
                             .gap_1p5()
                             .child(
                                 div()
+                                    .flex_shrink_0()
                                     .px_2()
                                     .py_1()
                                     .rounded_full()
@@ -125,7 +147,11 @@ impl gpui::Render for TopBarWindow {
                                     .text_xs()
                                     .font_weight(gpui::FontWeight::BOLD)
                                     .text_color(palette.accent)
-                                    .child("Avro"),
+                                    .flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .child(shadhin_svg_logo(18.0))
+                                    .child("Shadhin"),
                             )
                             .child(
                                 div()
@@ -159,6 +185,8 @@ impl gpui::Render for TopBarWindow {
                             .when_some(voice_pill, |el, (pill_text, is_warn)| {
                                 el.child(
                                     div()
+                                        .max_w(px(110.))
+                                        .overflow_hidden()
                                         .px_2()
                                         .py_1()
                                         .rounded_full()
@@ -174,6 +202,7 @@ impl gpui::Render for TopBarWindow {
                     )
                     .child(
                         div()
+                            .flex_shrink_0()
                             .flex()
                             .items_center()
                             .gap_1()

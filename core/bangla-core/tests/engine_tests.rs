@@ -639,3 +639,77 @@ fn cycle_layout_hotkey_cycles_enabled_layouts() {
     assert!(a2.consume);
     assert_eq!(engine.layout(), LayoutKind::Phonetic);
 }
+
+#[test]
+fn trailing_dot_and_comma_preserve_explicit_candidate_pick() {
+    let mut engine = Engine::new();
+    for ch in "bhasha".chars() {
+        engine.process_key(press_char(ch));
+    }
+    let idx = engine
+        .candidates()
+        .iter()
+        .position(|c| c == "বাসা")
+        .expect("বাসা alternative");
+    for _ in 0..idx {
+        engine.process_key(press_code(KeyCode::Down));
+    }
+    let after_dot = engine.process_key(press_char('.'));
+    assert!(after_dot.consume);
+    assert_eq!(after_dot.commit, "বাসা");
+    assert_eq!(after_dot.preedit, "।");
+    let end = engine.process_key(press_code(KeyCode::Space));
+    assert_eq!(end.commit, "। ");
+    assert!(end.candidates.is_empty());
+}
+
+#[test]
+fn single_keys_case_sensitive_kars_and_rikar_never_get_hijacked() {
+    let mut engine = Engine::new();
+    for (roman, expected) in [
+        ("v", "ভ"),
+        ("V", "ভ"),
+        ("bh", "ভ"),
+        ("va", "ভা"),
+        ("vr", "ভ্র"),
+        ("d", "দ"),
+        ("T", "ট"),
+        ("S", "শ"),
+        ("Sh", "ষ"),
+        ("N", "ণ"),
+        ("z", "য"),
+        ("ch", "ছ"),
+        ("Dh", "ঢ"),
+        ("Th", "ঠ"),
+        ("o", "অ"),
+        ("R", "ড\u{09BC}"),
+        ("J", "\u{099C}\u{09BC}"),
+        ("Z", "\u{09CD}য"),
+        ("x", "ক্স"),
+        ("I", "ঈ"),
+        ("kI", "কী"),
+        ("vI", "ভী"),
+        ("rI", "রী"),
+        ("nI", "নী"),
+        ("tI", "তী"),
+        ("kee", "কী"),
+        ("kOI", "কৈ"),
+        ("dU", "দূ"),
+        ("rri", "ঋ"),
+        ("rri`", "ৃ"),
+        ("krri", "কৃ"),
+        ("grriho", "গৃহ"),
+        ("hrri", "হৃ"),
+        ("vrri", "ভৃ"),
+        ("gyan", "জ্ঞান"),
+        ("krishi", "কৃষি"),
+        ("krisok", "কৃষক"),
+        ("prithibi", "পৃথিবী"),
+        ("bristi", "বৃষ্টি"),
+        ("hridoy", "হৃদয়"),
+    ] {
+        engine.reset();
+        let got = type_str(&mut engine, roman);
+        assert_eq!(got, expected, "expected `{roman}` -> `{expected}`, got `{got}`");
+    }
+}

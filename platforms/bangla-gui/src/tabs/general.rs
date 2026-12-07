@@ -14,12 +14,12 @@ pub fn render_general_tab(
 
     let startup_card = section_card(
         "Startup & System Integration",
-        Some("Controls Avro Keyboard startup, tray minimization, and background update preferences."),
+        Some("Controls Shadhin startup, tray minimization, and background update preferences."),
         palette,
     )
     .child(toggle_row(
         "gen-run-startup",
-        "Run Bangla IME at OS startup",
+        "Run Shadhin at OS startup",
         "Registers per-user autostart entry (XDG Desktop / Win32 HKCU Run / macOS LaunchAgent).",
         draft.run_at_startup,
         palette,
@@ -31,7 +31,7 @@ pub fn render_general_tab(
     .child(toggle_row(
         "gen-start-in-tray",
         "Start minimized to System Tray",
-        "Keep the floating Avro Top Bar hidden on launch and run quietly in the system tray.",
+        "Keep the floating Shadhin Top Bar hidden on launch and run quietly in the system tray.",
         draft.start_in_tray,
         palette,
         {
@@ -64,7 +64,7 @@ pub fn render_general_tab(
 
     let mode_card = section_card(
         "Default Keyboard Mode & Application Tracking",
-        Some("Choose default state on launch matching Avro Keyboard General Options."),
+        Some("Choose default state on launch for Shadhin General Options."),
         palette,
     )
     .child(radio_row(
@@ -126,6 +126,8 @@ pub fn render_general_tab(
     )
     .child(
         div()
+            .w_full()
+            .min_w_0()
             .flex()
             .flex_col()
             .gap_1()
@@ -134,7 +136,7 @@ pub fn render_general_tab(
     )
     .child(toggle_row(
         "gen-en-phonetic",
-        "Avro Phonetic (English -> Bangla)",
+        "Shadhin Phonetic (English -> Bangla)",
         "Contextual transliteration + 99k offline dictionary + inflectional suffix synthesis.",
         draft.enabled_phonetic,
         palette,
@@ -167,6 +169,8 @@ pub fn render_general_tab(
     ));
 
     div()
+        .w_full()
+        .min_w_0()
         .flex()
         .flex_col()
         .gap_4()

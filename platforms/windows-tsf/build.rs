@@ -4,7 +4,7 @@ use std::process::Command;
 
 fn main() {
     println!("cargo:rerun-if-changed=res/bangla_tsf.rc");
-    println!("cargo:rerun-if-changed=res/bangla.ico");
+    println!("cargo:rerun-if-changed=res/shadhin.ico");
 
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;

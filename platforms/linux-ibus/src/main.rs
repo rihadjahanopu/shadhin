@@ -58,14 +58,14 @@ async fn run() -> Result<(), Box<dyn Error>> {
 
     let conn = if let Some(addr) = resolve_ibus_address() {
         Builder::address(addr.as_str())?
-            .name("org.freedesktop.IBus.Bangla")?
+            .name("org.freedesktop.IBus.Shadhin")?
             .serve_at("/org/freedesktop/IBus/Factory", factory)?
             .serve_at("/org/freedesktop/IBus/Engine/1", BanglaIbusEngine::new())?
             .build()
             .await?
     } else {
         Builder::session()?
-            .name("org.freedesktop.IBus.Bangla")?
+            .name("org.freedesktop.IBus.Shadhin")?
             .serve_at("/org/freedesktop/IBus/Factory", factory)?
             .serve_at("/org/freedesktop/IBus/Engine/1", BanglaIbusEngine::new())?
             .build()

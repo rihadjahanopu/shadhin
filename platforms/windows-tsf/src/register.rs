@@ -102,12 +102,12 @@ pub fn register_server(hmodule: HMODULE) -> windows::core::Result<()> {
     let inproc_key = format!("CLSID\\{clsid}\\InprocServer32");
     let dll_path_w = current_module_path_wide(hmodule)?;
 
-    set_reg_sz(&base_key, None, &to_wide_nul("Bangla IME (Offline Phonetic)"))?;
+    set_reg_sz(&base_key, None, &to_wide_nul("Shadhin (Offline Phonetic)"))?;
     set_reg_sz(&inproc_key, None, &dll_path_w)?;
     set_reg_sz(&inproc_key, Some("ThreadingModel"), &to_wide_nul("Apartment"))?;
 
     let dll_no_nul = &dll_path_w[..dll_path_w.len().saturating_sub(1)];
-    let desc_w: Vec<u16> = "Bangla (Phonetic)".encode_utf16().collect();
+    let desc_w: Vec<u16> = "Shadhin".encode_utf16().collect();
 
     unsafe {
         let profile_mgr: ITfInputProcessorProfileMgr = CoCreateInstance(

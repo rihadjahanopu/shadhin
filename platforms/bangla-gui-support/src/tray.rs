@@ -73,7 +73,7 @@ impl TrayController {
             None,
         );
         let phonetic_item = CheckMenuItem::new(
-            "Avro Phonetic (English -> Bangla)",
+            "Shadhin Phonetic (English -> Bangla)",
             true,
             layout == LayoutKind::Phonetic,
             None,
@@ -98,7 +98,7 @@ impl TrayController {
         .ok();
 
         let layout_viewer_item = MenuItem::new("Show Active Keyboard Layout...", true, None);
-        let avro_mouse_item = MenuItem::new("Avro Mouse (Virtual Keypad)...", true, None);
+        let avro_mouse_item = MenuItem::new("Click-to-Type Pad (Virtual Keys)...", true, None);
 
         let autocorrect_item = CheckMenuItem::new(
             "Enable Auto Correct",
@@ -123,7 +123,7 @@ impl TrayController {
             None,
         );
         let settings_item = MenuItem::new("Options / Settings...", true, None);
-        let about_item = MenuItem::new("About Bangla IME...", true, None);
+        let about_item = MenuItem::new("About Shadhin...", true, None);
         let exit_item = MenuItem::new("Exit", true, None);
 
         let _ = menu.append(&toggle_mode_item);
@@ -301,90 +301,25 @@ fn format_topbar_label(visible: bool) -> &'static str {
     if visible {
         "Jump to System Tray (Hide Top Bar)"
     } else {
-        "Restore Avro Top Bar"
+        "Restore Shadhin Top Bar"
     }
 }
 
 fn format_tooltip(bangla: bool, layout: LayoutKind) -> String {
     let mode = if bangla { "Bangla" } else { "English" };
-    format!("Bangla IME — {mode} ({})", layout.display_name())
+    format!("Shadhin — {mode} ({})", layout.display_name())
 }
 
-/// Generates a crisp 32x32 RGBA rounded pill icon (`বা` vs `En`) with zero external assets.
+/// Rasterizes the shared `shadhin.svg` logo into a crisp 32x32 RGBA system tray icon
+/// with an emerald (`বা`) or cobalt (`EN`) mode indicator badge.
 pub fn build_badge_icon(bangla: bool) -> Icon {
     let rgba = generate_badge_rgba(bangla);
     Icon::from_rgba(rgba, 32, 32).expect("32x32 icon buffer length is exact")
 }
 
 pub fn generate_badge_rgba(bangla: bool) -> Vec<u8> {
-    const W: usize = 32;
-    const H: usize = 32;
-    let mut buf = vec![0u8; W * H * 4];
-
-    // Emerald green for Bangla active; Slate/Blue for English System Default.
-    let (r0, g0, b0) = if bangla { (16, 185, 129) } else { (59, 130, 246) };
-
-    for y in 0..H {
-        for x in 0..W {
-            let fx = x as f32 + 0.5 - (W as f32 / 2.0);
-            let fy = y as f32 + 0.5 - (H as f32 / 2.0);
-            let qx = fx.abs() - 10.0;
-            let qy = fy.abs() - 10.0;
-            let dist = qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - 5.0;
-            let alpha = (0.5 - dist).clamp(0.0, 1.0);
-            let grad = 1.0 - (y as f32 / H as f32) * 0.22;
-            let idx = (y * W + x) * 4;
-            buf[idx] = (r0 as f32 * grad) as u8;
-            buf[idx + 1] = (g0 as f32 * grad) as u8;
-            buf[idx + 2] = (b0 as f32 * grad) as u8;
-            buf[idx + 3] = (alpha * 255.0) as u8;
-        }
-    }
-
-    // Crisp minimalist monogram glyphs inside the pill: `BN` vs `EN`.
-    let bitmap: &[&str] = if bangla {
-        &[
-            "####   #   #",
-            "#   #  ##  #",
-            "####   # # #",
-            "#   #  #  ##",
-            "#   #  #   #",
-            "####   #   #",
-        ]
-    } else {
-        &[
-            "#####  #   #",
-            "#      ##  #",
-            "####   # # #",
-            "#      #  ##",
-            "#      #   #",
-            "#####  #   #",
-        ]
-    };
-
-    let start_x = 6usize;
-    let start_y = 10usize;
-    for (row_idx, row) in bitmap.iter().enumerate() {
-        for (col_idx, ch) in row.chars().enumerate() {
-            if ch == '#' {
-                for dy in 0..2 {
-                    for dx in 0..2 {
-                        let px = start_x + col_idx + dx;
-                        let py = start_y + row_idx * 2 + dy;
-                        if px < W && py < H {
-                            let idx = (py * W + px) * 4;
-                            buf[idx] = 255;
-                            buf[idx + 1] = 255;
-                            buf[idx + 2] = 255;
-                            buf[idx + 3] = 255;
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    buf
+    crate::logo::render_shadhin_rgba(32, Some(bangla))
+        .unwrap_or_else(|_| vec![0u8; 32 * 32 * 4])
 }
 
 #[cfg(test)]

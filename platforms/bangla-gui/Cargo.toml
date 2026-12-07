@@ -4,10 +4,10 @@ version.workspace = true
 edition = "2024"
 license.workspace = true
 authors.workspace = true
-description = "Cross-platform GPUI + wgpu Settings, Floating Top Bar, System Tray, and Layout Viewer for Bangla IME"
+description = "Cross-platform GPUI + wgpu Settings, Floating Top Bar, System Tray, and Layout Viewer for Shadhin"
 
 [[bin]]
-name = "bangla-gui"
+name = "shadhin"
 path = "src/main.rs"
 
 [dependencies]
@@ -17,4 +17,5 @@ bangla-gui-support = { path = "../bangla-gui-support" }
 bangla-voice = { path = "../../engine/bangla-voice" }
 gpui = { package = "xgpui", version = "6.0.0", default-features = false, features = ["wayland", "x11", "windows-manifest"] }
 gpui_platform = { package = "xgpui-platform", version = "5.0.0", default-features = false, features = ["wayland", "x11", "gpui_wgpu"] }
+resvg = { version = "0.49.0", default-features = false }
 xgpui-shader = { version = "0.7.0", features = ["portable-shaders", "wgpu"] }

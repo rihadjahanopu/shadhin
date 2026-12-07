@@ -130,9 +130,9 @@ final class BanglaSessionPool {
 
     func syncConfig(session: BanglaSession) {
         session.bridge.reloadDefaultConfig()
-        let bundleId = Bundle.main.bundleIdentifier ?? "dev.bangla.inputmethod.Bangla"
+        let bundleId = Bundle.main.bundleIdentifier ?? "dev.shadhin.inputmethod.Shadhin"
         if let defaults = UserDefaults(suiteName: bundleId),
-           let ini = defaults.string(forKey: "BanglaIMEConfigINI"),
+           let ini = defaults.string(forKey: "ShadhinConfigINI") ?? defaults.string(forKey: "BanglaIMEConfigINI"),
            !ini.isEmpty,
            ini != lastAppliedSuiteIni
         {

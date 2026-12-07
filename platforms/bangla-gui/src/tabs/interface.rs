@@ -114,7 +114,7 @@ pub fn render_interface_tab(
     .child(radio_row(
         "ui-close-tray",
         "Jump to System Tray on close",
-        "Keeps Bangla IME running cleanly in the notification tray (Avro default).",
+        "Keeps Shadhin running cleanly in the notification tray.",
         draft.close_action == CloseAction::JumpToTray,
         palette,
         {
@@ -135,7 +135,7 @@ pub fn render_interface_tab(
     ))
     .child(toggle_row(
         "ui-confirm-exit",
-        "Confirm before exiting Bangla IME",
+        "Confirm before exiting Shadhin",
         "Shows a safeguard prompt when Exit is triggered from the Top Bar.",
         draft.confirm_on_exit,
         palette,
@@ -145,7 +145,7 @@ pub fn render_interface_tab(
         },
     ));
 
-    let mut scale_chips = div().flex().gap_2().pt_1();
+    let mut scale_chips = div().w_full().min_w_0().flex().flex_wrap().gap_2().pt_1();
     for &sc in CandidateScale::ALL {
         let active = draft.candidate_scale == sc;
         let st = state.clone();
@@ -178,12 +178,14 @@ pub fn render_interface_tab(
     )
     .child(
         div()
+            .w_full()
+            .min_w_0()
             .flex()
             .flex_col()
             .gap_1()
             .pt_1()
             .child(div().text_xs().text_color(palette.text_secondary).child("Preferred Bengali UI Font Family"))
-            .child(div().w(px(320.)).child(render_text_field(
+            .child(div().w_full().max_w(px(320.)).child(render_text_field(
                 ui_font_field,
                 "ui-font-input",
                 palette,
@@ -193,6 +195,8 @@ pub fn render_interface_tab(
     );
 
     div()
+        .w_full()
+        .min_w_0()
         .flex()
         .flex_col()
         .gap_4()

@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 
 use bangla_core::{
@@ -18,7 +19,8 @@ use gpui::{
 };
 
 use bangla_gui_support::autostart::apply_run_at_startup;
-use bangla_gui_support::gpu_surface::{AvroShaderSurface, WgpuAdapterSummary};
+use bangla_gui_support::gpu_surface::{ShadhinShaderSurface, WgpuAdapterSummary};
+use bangla_gui_support::logo::shadhin_window_icon_64;
 use crate::layout_viewer::LayoutViewerWindow;
 use crate::settings_window::SettingsWindow;
 use bangla_gui_support::theme::ThemePalette;
@@ -56,7 +58,7 @@ impl SettingsTab {
             Self::General => "General",
             Self::Interface => "Interface & Skins",
             Self::Hotkeys => "Global Hotkeys",
-            Self::Phonetic => "Avro Phonetic",
+            Self::Phonetic => "Phonetic",
             Self::FixedLayouts => "Fixed Layouts",
             Self::AutoCorrect => "Auto Correct & Dict",
             Self::Voice => "Voice Typing (99%)",
@@ -90,8 +92,10 @@ pub struct AppState {
     pub avro_mouse_mode: bool,
     pub status_message: Option<String>,
     pub playground_engine: Engine,
-    pub shader_surface: Option<AvroShaderSurface>,
+    pub shader_surface: Option<ShadhinShaderSurface>,
     pub gpu_info: WgpuAdapterSummary,
+    pub ui_phase: f32,
+    pub im_watchdog_ticks: u16,
     pub tray: Option<TrayController>,
     pub settings_window: Option<WindowHandle<SettingsWindow>>,
     pub top_bar_window: Option<WindowHandle<TopBarWindow>>,
@@ -113,7 +117,7 @@ pub struct AppState {
 impl AppState {
     pub fn bootstrap() -> Self {
         let config_dir = default_config_dir()
-            .unwrap_or_else(|| std::env::temp_dir().join("bangla-ime-config"));
+            .unwrap_or_else(|| std::env::temp_dir().join("shadhin-config"));
         let mut saved = load_config_dir(&config_dir);
         let mut draft = saved.clone();
         let mut bangla_mode = saved.start_bangla_mode;
@@ -141,7 +145,7 @@ impl AppState {
         let voice_ipc = VoiceIpcPublisher::bind_default();
         let voice_devices = list_input_devices();
 
-        let shader_surface = AvroShaderSurface::compile().ok();
+        let shader_surface = ShadhinShaderSurface::compile().ok();
         let gpu_info = WgpuAdapterSummary::probe();
 
         Self {
@@ -157,6 +161,8 @@ impl AppState {
             playground_engine,
             shader_surface,
             gpu_info,
+            ui_phase: 0.0,
+            im_watchdog_ticks: 0,
             tray: None,
             settings_window: None,
             top_bar_window: None,
@@ -235,7 +241,7 @@ impl AppState {
         self.draft = AppConfig::default();
         self.playground_engine.apply_config(&self.draft);
         self.status_message = Some(
-            "Restored Avro Keyboard defaults cleanly. Click Apply or OK to save.".to_owned(),
+            "Restored Shadhin defaults cleanly. Click Apply or OK to save.".to_owned(),
         );
         self.sync_tray();
         cx.notify();
@@ -390,6 +396,7 @@ impl AppState {
         }
 
         if self.voice_listening {
+            self.ui_phase = (self.ui_phase + 0.014).rem_euclid(1.0);
             let chunks = self
                 .voice_capture
                 .as_ref()
@@ -408,7 +415,15 @@ impl AppState {
                     self.dispatch_voice_events(collected);
                     changed = true;
                 }
+            } else {
+                changed = true;
             }
+        }
+
+        self.im_watchdog_ticks = self.im_watchdog_ticks.saturating_add(1);
+        if self.im_watchdog_ticks >= 333 {
+            self.im_watchdog_ticks = 0;
+            ensure_linux_im_configured_async(self.bangla_mode);
         }
 
         if changed {
@@ -582,8 +597,8 @@ pub fn sync_platform_preferences(cfg: &AppConfig) {
         let _ = std::process::Command::new("defaults")
             .args([
                 "write",
-                "dev.bangla.inputmethod.Bangla",
-                "BanglaIMEConfigINI",
+                "dev.shadhin.inputmethod.Shadhin",
+                "ShadhinConfigINI",
                 "-string",
                 &ini,
             ])
@@ -591,6 +606,50 @@ pub fn sync_platform_preferences(cfg: &AppConfig) {
     }
     #[cfg(not(target_os = "macos"))]
     let _ = cfg;
+}
+
+static IM_WATCHDOG_RUNNING: AtomicBool = AtomicBool::new(false);
+
+/// Non-blocking Linux IM registration health check so desktop updates or resets never leave
+/// Fcitx5/IBus without `shadhin` active in the user's session.
+pub fn ensure_linux_im_configured_async(activate_now: bool) {
+    #[cfg(target_os = "linux")]
+    {
+        if cfg!(test) {
+            return;
+        }
+        if IM_WATCHDOG_RUNNING
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return;
+        }
+        std::thread::spawn(move || {
+            struct Guard;
+            impl Drop for Guard {
+                fn drop(&mut self) {
+                    IM_WATCHDOG_RUNNING.store(false, Ordering::SeqCst);
+                }
+            }
+            let _guard = Guard;
+            for helper in [
+                "/usr/bin/shadhin-enable-input",
+                "/usr/local/bin/shadhin-enable-input",
+            ] {
+                if std::path::Path::new(helper).is_file() {
+                    let mut cmd = std::process::Command::new(helper);
+                    cmd.arg("--ensure-only");
+                    if activate_now {
+                        cmd.arg("--activate");
+                    }
+                    let _ = cmd.status();
+                    break;
+                }
+            }
+        });
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = activate_now;
 }
 
 /// Best-effort non-blocking Linux OS IME activation so clicking `Bangla Mode` in Tray/TopBar
@@ -624,7 +683,7 @@ fn sync_linux_im_bangla_active(layout: LayoutKind) {
                     "/controller",
                     "--method",
                     "org.fcitx.Fcitx.Controller1.SetCurrentIM",
-                    "bangla",
+                    "shadhin",
                 ])
                 .status();
             let _ = Command::new("gdbus")
@@ -639,13 +698,14 @@ fn sync_linux_im_bangla_active(layout: LayoutKind) {
                     "org.fcitx.Fcitx.Controller1.Activate",
                 ])
                 .status();
+            ensure_linux_im_configured_async(true);
             return;
         }
 
         let engine_name = match layout {
-            LayoutKind::Phonetic => "bangla-phonetic",
-            LayoutKind::Probhat => "bangla-probhat",
-            LayoutKind::Jatiya => "bangla-jatiya",
+            LayoutKind::Phonetic => "shadhin-phonetic",
+            LayoutKind::Probhat => "shadhin-probhat",
+            LayoutKind::Jatiya => "shadhin-jatiya",
         };
         if Command::new("pgrep")
             .args(["-x", "ibus-daemon"])
@@ -679,11 +739,13 @@ pub fn open_or_focus_settings(state: &Entity<AppState>, tab: Option<SettingsTab>
     }
     let state_clone = state.clone();
     let opts = WindowOptions {
-        window_bounds: Some(WindowBounds::centered(size(px(980.), px(680.)), cx)),
-        window_min_size: Some(size(px(840.), px(560.))),
+        window_bounds: Some(WindowBounds::centered(size(px(960.), px(660.)), cx)),
+        window_min_size: Some(size(px(680.), px(500.))),
         kind: WindowKind::Normal,
+        app_id: Some("shadhin".to_owned()),
+        icon: shadhin_window_icon_64(),
         titlebar: Some(gpui::TitlebarOptions {
-            title: Some("Bangla IME — Avro Settings".into()),
+            title: Some("Shadhin".into()),
             appears_transparent: false,
             traffic_light_position: None,
         }),
@@ -696,7 +758,7 @@ pub fn open_or_focus_settings(state: &Entity<AppState>, tab: Option<SettingsTab>
     }
 }
 
-/// Opens, shows, or hides the semi-transparent Floating Avro Top Bar window cleanly.
+/// Opens, shows, or hides the semi-transparent Floating Shadhin Top Bar window cleanly.
 pub fn toggle_top_bar_window(state: &Entity<AppState>, show_only: bool, cx: &mut App) {
     let existing = state.read(cx).top_bar_window;
     if let Some(handle) = existing {
@@ -729,10 +791,10 @@ pub fn toggle_top_bar_window(state: &Entity<AppState>, show_only: bool, cx: &mut
     let bounds = if x >= 0 && y >= 0 {
         Bounds::new(
             gpui::point(px(x as f32), px(y as f32)),
-            size(px(640.), px(48.)),
+            size(px(660.), px(48.)),
         )
     } else {
-        Bounds::new(gpui::point(px(280.), px(14.)), size(px(640.), px(48.)))
+        Bounds::new(gpui::point(px(280.), px(14.)), size(px(660.), px(48.)))
     };
 
     let state_clone = state.clone();
@@ -743,6 +805,8 @@ pub fn toggle_top_bar_window(state: &Entity<AppState>, show_only: bool, cx: &mut
         } else {
             WindowKind::Normal
         },
+        app_id: Some("shadhin".to_owned()),
+        icon: shadhin_window_icon_64(),
         titlebar: None,
         focus: false,
         show: true,
@@ -763,7 +827,7 @@ pub fn toggle_top_bar_window(state: &Entity<AppState>, show_only: bool, cx: &mut
     }
 }
 
-/// Opens or brings to front the `wgpu`-accelerated Interactive Keyboard Layout Viewer / Avro Mouse.
+/// Opens or brings to front the `wgpu`-accelerated Interactive Keyboard Layout Viewer / Click-to-Type Pad.
 pub fn open_layout_viewer(state: &Entity<AppState>, avro_mouse: bool, cx: &mut App) {
     state.update(cx, |st, cx| {
         st.avro_mouse_mode = avro_mouse;
@@ -781,11 +845,13 @@ pub fn open_layout_viewer(state: &Entity<AppState>, avro_mouse: bool, cx: &mut A
     }
     let state_clone = state.clone();
     let opts = WindowOptions {
-        window_bounds: Some(WindowBounds::centered(size(px(940.), px(510.)), cx)),
-        window_min_size: Some(size(px(820.), px(440.))),
+        window_bounds: Some(WindowBounds::centered(size(px(940.), px(520.)), cx)),
+        window_min_size: Some(size(px(660.), px(440.))),
         kind: WindowKind::Normal,
+        app_id: Some("shadhin".to_owned()),
+        icon: shadhin_window_icon_64(),
         titlebar: Some(gpui::TitlebarOptions {
-            title: Some("Bangla IME — Keyboard Layout Viewer & Avro Mouse".into()),
+            title: Some("Shadhin — Keyboard Layout".into()),
             appears_transparent: false,
             traffic_light_position: None,
         }),

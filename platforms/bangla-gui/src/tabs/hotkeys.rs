@@ -104,7 +104,7 @@ pub fn render_hotkeys_tab(
 
     let mode_card = section_card(
         "Keyboard Mode Switch Key (English <-> Bangla)",
-        Some("Avro classic default is F12 or Ctrl+Space. Stored for OS IME & input switcher profiles."),
+        Some("Configure Keyboard Mode switch hotkey (default F12 or Ctrl+Space). Stored for OS IME & input switcher profiles."),
         palette,
     )
     .child(toggle_row(
@@ -176,6 +176,8 @@ pub fn render_hotkeys_tab(
     };
 
     div()
+        .w_full()
+        .min_w_0()
         .flex()
         .flex_col()
         .gap_4()

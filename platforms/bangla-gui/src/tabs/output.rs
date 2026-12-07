@@ -1,12 +1,12 @@
 use bangla_core::{LocaleVariant, OutputEncoding};
-use gpui::{div, prelude::*, AnyElement, ClipboardItem, Entity, SharedString, Window};
+use gpui::{div, prelude::*, px, AnyElement, ClipboardItem, Entity, SharedString, Window};
 
 use bangla_gui_support::ansi_converter::{bijoy_ansi_to_unicode, unicode_to_bijoy_ansi};
 use crate::app_state::AppState;
 use crate::text_field::{render_text_field, TextField};
 use bangla_gui_support::theme::ThemePalette;
 use crate::ui_widgets::{
-    action_button, info_banner, pill_chip, radio_row, section_card,
+    action_button, info_banner, pill_chip, radio_row, section_card, shadhin_svg_logo,
 };
 
 pub fn render_output_tab(
@@ -57,7 +57,10 @@ pub fn render_output_tab(
     ))
     .child(
         div()
+            .w_full()
+            .min_w_0()
             .flex()
+            .flex_wrap()
             .items_center()
             .gap_2()
             .pt_2()
@@ -83,7 +86,10 @@ pub fn render_output_tab(
     )
     .child(
         div()
+            .w_full()
+            .min_w_0()
             .flex()
+            .flex_wrap()
             .gap_2()
             .child(pill_chip(
                 "conv-u2b",
@@ -103,12 +109,15 @@ pub fn render_output_tab(
     .child(render_text_field(ansi_source, "ansi-src-input", palette, window, cx))
     .child(
         div()
+            .w_full()
+            .min_w_0()
             .p_3()
             .rounded_md()
             .bg(palette.bg_input)
             .border_1()
             .border_color(palette.border)
             .flex()
+            .flex_wrap()
             .items_center()
             .justify_between()
             .gap_2()
@@ -118,6 +127,7 @@ pub fn render_output_tab(
                     .font_family(ui_font)
                     .text_color(palette.text_primary)
                     .flex_1()
+                    .min_w(px(160.))
                     .child(if converted.is_empty() {
                         "Converted output appears here...".to_owned()
                     } else {
@@ -144,9 +154,45 @@ pub fn render_output_tab(
     );
 
     let diag_card = section_card(
-        "Engine Diagnostics, `wgpu` Adapter & About Bangla IME",
+        "Engine Diagnostics, `wgpu` Adapter & About Shadhin",
         Some("Offline-first Rust IME + GPUI / wgpu Settings & Tray companion."),
         palette,
+    )
+    .child(
+        div()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_3()
+            .p_2p5()
+            .rounded_md()
+            .bg(palette.bg_elevated)
+            .border_1()
+            .border_color(palette.border)
+            .child(shadhin_svg_logo(28.0))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(180.))
+                    .flex()
+                    .flex_col()
+                    .gap_0p5()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .text_color(palette.text_primary)
+                            .child("Shadhin — Offline Bengali IME & Voice"),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(palette.text_secondary)
+                            .child("Pure-Rust Phonetic, Probhat, Jatiya & Voice Engine (MIT / Apache-2.0)"),
+                    ),
+            ),
     )
     .child(info_banner(
         format!(
@@ -166,7 +212,7 @@ pub fn render_output_tab(
             .pt_1()
             .child(action_button(
                 "out-restore-all",
-                "Restore All Avro Settings Defaults",
+                "Restore All Shadhin Settings Defaults",
                 false,
                 palette,
                 {
@@ -177,6 +223,8 @@ pub fn render_output_tab(
     );
 
     div()
+        .w_full()
+        .min_w_0()
         .flex()
         .flex_col()
         .gap_4()

@@ -1,43 +1,46 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component>
-  <name>org.freedesktop.IBus.Bangla</name>
-  <description>Bangla Offline-First Input Method Engine</description>
+  <name>org.freedesktop.IBus.Shadhin</name>
+  <description>Shadhin Offline-First Bengali Input Method Engine</description>
   <version>0.1.0</version>
   <license>MIT OR Apache-2.0</license>
-  <author>Bangla IME Contributors</author>
-  <exec>/usr/lib/bangla-ime/bangla-ibus --ibus</exec>
-  <textdomain>bangla</textdomain>
+  <author>Shadhin Contributors</author>
+  <exec>/usr/lib/shadhin/bangla-ibus --ibus</exec>
+  <textdomain>shadhin</textdomain>
   <engines>
     <engine>
-      <name>bangla-phonetic</name>
+      <name>shadhin-phonetic</name>
       <language>bn</language>
       <license>MIT OR Apache-2.0</license>
-      <author>Bangla IME Contributors</author>
+      <author>Shadhin Contributors</author>
       <layout>us</layout>
-      <longname>Bangla (Phonetic)</longname>
-      <description>Avro-compatible clean-room Bengali phonetic layout</description>
+      <longname>Shadhin (Phonetic)</longname>
+      <description>Clean-room Bengali phonetic transliteration engine</description>
+      <icon>shadhin</icon>
       <symbol>বাং</symbol>
       <rank>99</rank>
     </engine>
     <engine>
-      <name>bangla-probhat</name>
+      <name>shadhin-probhat</name>
       <language>bn</language>
       <license>MIT OR Apache-2.0</license>
-      <author>Bangla IME Contributors</author>
+      <author>Shadhin Contributors</author>
       <layout>us</layout>
-      <longname>Bangla (Probhat)</longname>
+      <longname>Shadhin (Probhat)</longname>
       <description>Probhat fixed Bengali keyboard layout</description>
+      <icon>shadhin</icon>
       <symbol>প্র</symbol>
       <rank>50</rank>
     </engine>
     <engine>
-      <name>bangla-jatiya</name>
+      <name>shadhin-jatiya</name>
       <language>bn</language>
       <license>MIT OR Apache-2.0</license>
-      <author>Bangla IME Contributors</author>
+      <author>Shadhin Contributors</author>
       <layout>us</layout>
-      <longname>Bangla (Jatiya)</longname>
+      <longname>Shadhin (Jatiya)</longname>
       <description>Jatiya fixed Bengali keyboard layout</description>
+      <icon>shadhin</icon>
       <symbol>জা</symbol>
       <rank>40</rank>
     </engine>
