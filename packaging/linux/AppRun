@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+export APPDIR="${APPDIR:-$HERE}"
+export SHADHIN_APPDIR="$APPDIR"
+export SHADHIN_DATA_DIR="$APPDIR/usr/share/shadhin"
+export PATH="$APPDIR/usr/bin:${PATH:-}"
+export XDG_DATA_DIRS="$APPDIR/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+
+if [[ ! -f /usr/share/ibus/component/shadhin.xml && -f "$APPDIR/usr/share/ibus/component/shadhin.xml" ]]; then
+  if [[ -z "${IBUS_COMPONENT_PATH:-}" ]]; then
+    export IBUS_COMPONENT_PATH="/usr/share/ibus/component:$APPDIR/usr/share/ibus/component"
+  elif [[ ":${IBUS_COMPONENT_PATH}:" != *":$APPDIR/usr/share/ibus/component:"* ]]; then
+    export IBUS_COMPONENT_PATH="${IBUS_COMPONENT_PATH}:$APPDIR/usr/share/ibus/component"
+  fi
+fi
+
+invoked="$(basename "${ARGV0:-$0}")"
+case "$invoked" in
+  bangla-ibus)
+    exec "$APPDIR/usr/bin/bangla-ibus" "$@"
+    ;;
+  bangla-wayland)
+    exec "$APPDIR/usr/bin/bangla-wayland" "$@"
+    ;;
+  bangla-voice-cli)
+    exec "$APPDIR/usr/bin/bangla-voice-cli" "$@"
+    ;;
+  shadhin-enable-input)
+    exec "$APPDIR/usr/bin/shadhin-enable-input" "$@"
+    ;;
+esac
+
+case "${1:-}" in
+  --ibus)
+    shift
+    exec "$APPDIR/usr/bin/bangla-ibus" "$@"
+    ;;
+  --wayland)
+    shift
+    exec "$APPDIR/usr/bin/bangla-wayland" "$@"
+    ;;
+  --voice-cli)
+    shift
+    exec "$APPDIR/usr/bin/bangla-voice-cli" "$@"
+    ;;
+  --enable-input)
+    shift
+    exec "$APPDIR/usr/bin/shadhin-enable-input" "$@"
+    ;;
+esac
+
+exec "$APPDIR/usr/bin/shadhin" "$@"

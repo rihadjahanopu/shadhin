@@ -9,7 +9,8 @@
 param(
     [string]$DllPath = "$PSScriptRoot\..\..\..\target\release\bangla_windows_tsf.dll",
     [switch]$UserActivationOnly,
-    [switch]$SkipGuiLaunch
+    [switch]$SkipGuiLaunch,
+    [switch]$SkipRunKey
 )
 
 $ErrorActionPreference = "Stop"
@@ -112,12 +113,14 @@ $GuiCandidates = @(
 )
 $GuiExe = $GuiCandidates | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
 if ($GuiExe) {
-    $RunKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
-    if (-not (Test-Path $RunKey)) {
-        New-Item -Path $RunKey -Force | Out-Null
+    if (-not $SkipRunKey) {
+        $RunKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
+        if (-not (Test-Path $RunKey)) {
+            New-Item -Path $RunKey -Force | Out-Null
+        }
+        Remove-ItemProperty -Path $RunKey -Name "BanglaIME" -ErrorAction SilentlyContinue
+        Set-ItemProperty -Path $RunKey -Name "Shadhin" -Value "`"$GuiExe`" --tray"
     }
-    Remove-ItemProperty -Path $RunKey -Name "BanglaIME" -ErrorAction SilentlyContinue
-    Set-ItemProperty -Path $RunKey -Name "Shadhin" -Value "`"$GuiExe`" --tray"
     if (-not $SkipGuiLaunch) {
         Start-Process -FilePath $GuiExe -ArgumentList "--tray" | Out-Null
     }

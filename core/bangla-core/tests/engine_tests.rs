@@ -713,3 +713,125 @@ fn single_keys_case_sensitive_kars_and_rikar_never_get_hijacked() {
         assert_eq!(got, expected, "expected `{roman}` -> `{expected}`, got `{got}`");
     }
 }
+
+#[test]
+fn avro_pdf_bare_conjuncts_omor_byakti_and_preview_modes_work() {
+    use bangla_core::{
+        compile_clean_wordlists_to_fst, sanitize_lexicon_token, AppConfig, USER_OVERLAY_FST_FILENAME,
+    };
+    use std::fs;
+    use std::time::SystemTime;
+
+    // 1. Dictionary First mode (default): preserves bare conjuncts, lowercase-o `অমর`, and Avro shortcuts.
+    let mut dict_eng = Engine::new();
+    for (roman, expected) in [
+        ("omor", "অমর"),
+        ("Omor", "ওমর"),
+        ("kkhw", "ক্ষ্ব"),
+        ("kkhN", "ক্ষ্ণ"),
+        ("kkhm", "ক্ষ্ম"),
+        ("ndhr", "ন্ধ্র"),
+        ("byakti", "ব্যক্তি"),
+        ("lokkhmi", "লক্ষ্মী"),
+        ("cOUdhuri", "চৌধুরী"),
+        ("aZromeTik", "অ্যারোমেটিক"),
+        ("aZDmin", "অ্যাডমিন"),
+        ("sof`t`OyZar", "সফটওয়্যার"),
+        ("sof`T`OyZar", "সফটওয়্যার"),
+        ("samia", "সামিয়া"),
+        ("yahoo", "ইয়াহু"),
+        ("t``", "ৎ"),
+        ("bishwo", "বিশ্ব"),
+        ("udwayI", "উদ্বায়ী"),
+        ("ambia", "আম্বিয়া"),
+        ("balb", "বাল্ব"),
+        ("orrko", "অর্ক"),
+        ("arrtonad", "আর্তনাদ"),
+        ("orrthohIn", "অর্থহীন"),
+        ("brahmoN", "ব্রাহ্মণ"),
+        ("glOb", "গ্লোব"),
+        ("okTOpas", "অক্টোপাস"),
+        ("am`ra", "আমরা"),
+        ("ek`Ta", "একটা"),
+    ] {
+        dict_eng.reset();
+        let got = type_str(&mut dict_eng, roman);
+        assert_eq!(got, expected, "Dict-mode PDF parity failed for `{roman}`: got `{got}`");
+    }
+
+    // 2. Character First mode: preview shows dict hints while locking raw transliteration #1.
+    let mut char_cfg = AppConfig::default();
+    char_cfg.phonetic.show_preview = true;
+    char_cfg.phonetic.dictionary_prediction = true;
+    char_cfg.phonetic.character_mode_default = true;
+    let mut char_eng = Engine::new();
+    char_eng.apply_config(&char_cfg);
+    for (roman, raw_expected, dict_hint) in [
+        ("byakti", "ব্যাক্তি", "ব্যক্তি"),
+        ("kosto", "কস্ত", "কষ্ট"),
+        ("bhasha", "ভাশা", "ভাষা"),
+    ] {
+        char_eng.reset();
+        for ch in roman.chars() {
+            char_eng.process_key(press_char(ch));
+        }
+        assert_eq!(
+            char_eng.preedit(),
+            raw_expected,
+            "Character-mode preedit must stay raw phonetic for `{roman}`"
+        );
+        assert!(
+            char_eng.candidates().iter().any(|c| c == dict_hint),
+            "Character-mode popup for `{roman}` should still suggest `{dict_hint}`, got {:?}",
+            char_eng.candidates()
+        );
+        let committed = char_eng.commit_preedit();
+        assert_eq!(committed.commit, raw_expected);
+    }
+
+    // 3. Classic Phonetic mode (No Suggestion Popup): hides popup and never rewrites raw preedit.
+    let mut classic_cfg = AppConfig::default();
+    classic_cfg.phonetic.show_preview = false;
+    classic_cfg.phonetic.dictionary_prediction = true;
+    let mut classic_eng = Engine::new();
+    classic_eng.apply_config(&classic_cfg);
+    classic_eng.reset();
+    let classic_out = type_str(&mut classic_eng, "kosto");
+    assert_eq!(classic_out, "কস্ত");
+    assert!(classic_eng.candidates().is_empty());
+
+    // 4. Local overlay FST sanitization, consensus filtering, and hot reload.
+    assert_eq!(sanitize_lexicon_token("অকস্মাত্\u{200C}").as_deref(), Some("অকস্মাৎ"));
+    assert_eq!(sanitize_lexicon_token("অংশুমান্\u{200C}"), None);
+    assert_eq!(sanitize_lexicon_token("  |abandon|ত্যাগ করা  "), None);
+    assert_eq!(sanitize_lexicon_token("eba.n"), None);
+    assert_eq!(sanitize_lexicon_token("অই-১"), None);
+    assert_eq!(sanitize_lexicon_token("ক্"), None);
+    assert_eq!(sanitize_lexicon_token("অনায়াসে").as_deref(), Some("অনায়াসে"));
+
+    let dir = std::env::temp_dir().join(format!("shadhin_overlay_test_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("mkdir temp");
+    let f1 = dir.join("list1.txt");
+    let f2 = dir.join("list2.txt");
+    fs::write(&f1, "অনায়াসে\nঅনতিবিলম্বে\nnoise-123\neba.n\nঅকস্মাত্\u{200C}\n").expect("f1");
+    fs::write(&f2, "অনায়াসে\nকেবলফাইল২\nক্\n").expect("f2");
+
+    let overlay_fst = dir.join(USER_OVERLAY_FST_FILENAME);
+    let stats = compile_clean_wordlists_to_fst(&[f1.as_path(), f2.as_path()], &overlay_fst, 50, 2)
+        .expect("consensus overlay build");
+    assert_eq!(stats.written_words, 1);
+
+    let mut ov_eng = Engine::new();
+    let mut last_mtime: Option<SystemTime> = None;
+    assert!(ov_eng.reload_from_dir_if_changed(&dir, &mut last_mtime));
+    let (seed_n, ov_n) = ov_eng.dict_stats();
+    assert!(seed_n > 90_000 && ov_n == 1);
+
+    // Ensure common missing word `অনায়াসে` resolves cleanly once loaded via overlay FST.
+    ov_eng.reset();
+    let got_ov = type_str(&mut ov_eng, "onayase");
+    assert_eq!(got_ov, "অনায়াসে");
+
+    let _ = fs::remove_dir_all(&dir);
+}

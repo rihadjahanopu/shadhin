@@ -4,6 +4,7 @@ pub mod config;
 pub mod dict;
 pub mod engine;
 pub mod error;
+pub(crate) mod fs_util;
 pub mod layout;
 pub mod phonetic;
 pub mod predict;
@@ -19,8 +20,9 @@ pub use config::{
     MAX_CONFIG_BYTES,
 };
 pub use dict::{
-    fold_bengali_key, Dict, DictCandidate, FST_MAGIC, MAX_LEVENSHTEIN_DISTANCE,
-    MAX_LEVENSHTEIN_QUERY_BYTES, MAX_LEVENSHTEIN_STATES,
+    compile_clean_wordlists_to_fst, fold_bengali_key, sanitize_lexicon_token, Dict,
+    DictCandidate, LexiconBuildStats, FST_MAGIC, MAX_LEVENSHTEIN_DISTANCE,
+    MAX_LEVENSHTEIN_QUERY_BYTES, MAX_LEVENSHTEIN_STATES, USER_OVERLAY_FST_FILENAME,
 };
 pub use engine::{
     Engine, EngineAction, EngineConfig, KeyCode, KeyEvent, Modifiers, MAX_CANDIDATES,

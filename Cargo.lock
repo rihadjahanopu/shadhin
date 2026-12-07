@@ -595,6 +595,7 @@ dependencies = [
 name = "bangla-dict-builder"
 version = "0.1.0"
 dependencies = [
+ "bangla-core",
  "fst",
  "thiserror 2.0.21",
  "unicode-normalization",

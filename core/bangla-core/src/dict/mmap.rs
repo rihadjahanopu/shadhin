@@ -1,4 +1,5 @@
-use std::fs::File;
+use std::fs::{self, File};
+use std::io;
 use std::path::Path;
 
 use memmap2::Mmap;
@@ -11,9 +12,22 @@ use crate::error::BanglaError;
 /// never modify or truncate the underlying file while a `Dict` instance is live.
 #[allow(unsafe_code)]
 pub(super) fn map_readonly_file(path: &Path) -> Result<Mmap, BanglaError> {
+    let meta = fs::metadata(path)?;
+    if !meta.is_file() {
+        return Err(BanglaError::Io(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "dictionary path is not a regular file",
+        )));
+    }
     let file = File::open(path)?;
-    // SAFETY: `file` is opened read-only and `.fst` dictionary files are static,
-    // immutable assets packaged alongside the IME or built offline prior to load.
+    if !file.metadata()?.is_file() {
+        return Err(BanglaError::Io(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "opened dictionary path is not a regular file",
+        )));
+    }
+    // SAFETY: `file` is verified to be a regular file opened read-only and `.fst`
+    // dictionary files are immutable assets packaged alongside or compiled offline for the IME.
     let mmap = unsafe { Mmap::map(&file)? };
     Ok(mmap)
 }

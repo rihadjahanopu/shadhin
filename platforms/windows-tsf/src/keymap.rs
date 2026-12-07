@@ -257,7 +257,17 @@ mod tests {
     fn formats_clsid_registry_guid_and_shortcut_filter() {
         assert_eq!(clsid_registry_path(), "{A3B7E840-6D4B-4E91-9A2D-5F1B0C8D4E10}");
         assert!(is_non_intercepted_modifier_combo(false, true, false, false, true, 0x43)); // Ctrl+C
-        assert!(!is_non_intercepted_modifier_combo(false, false, true, false, true, 0x31)); // Alt+1 composing
+        assert!(!is_non_intercepted_modifier_combo(false, false, true, false, true, 0x31)); // Alt+1 composing/standby
         assert!(is_non_intercepted_modifier_combo(false, false, true, false, false, 0x31)); // Alt+1 idle
+
+        // Comma and F7+Shift key translation parity.
+        let comma = vk_to_key_event(VK_OEM_COMMA, false, false, false, false, false, true).unwrap();
+        assert_eq!(comma.ascii, b',');
+        let dollar = vk_to_key_event(0x34, true, false, false, false, false, true).unwrap();
+        assert_eq!(dollar.ascii, b'$');
+        let shift_f7 = vk_to_key_event(0x76, true, false, false, false, false, true).unwrap();
+        assert_eq!(shift_f7.code, KeyCode::Function);
+        assert_eq!(shift_f7.ascii, 7);
+        assert!(shift_f7.modifiers.contains(Modifiers::SHIFT));
     }
 }

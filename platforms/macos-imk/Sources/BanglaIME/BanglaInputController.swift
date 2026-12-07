@@ -38,16 +38,24 @@ final class BanglaInputController: IMKInputController {
     override func handle(_ event: NSEvent!, client sender: Any!) -> Bool {
         guard let event else { return false }
         return MainActor.assumeIsolated {
-            if KeyTranslator.isVoiceToggleHotkey(event: event) {
-                BanglaSessionPool.shared.toggleVoiceListening()
-                return true
-            }
             guard let banglaEvent = KeyTranslator.translate(event: event) else {
+                if KeyTranslator.isVoiceToggleHotkey(event: event) {
+                    BanglaSessionPool.shared.toggleVoiceListening()
+                    return true
+                }
                 return false
             }
 
             let resolvedClient = sender ?? self.client()
             let session = BanglaSessionPool.shared.adopt(controller: self, client: resolvedClient)
+            BanglaSessionPool.shared.syncLiveOverrides(session: session)
+
+            let hostCmd = session.bridge.matchHostCommand(banglaEvent)
+            if hostCmd != BANGLA_CMD_NONE.rawValue {
+                BanglaSessionPool.shared.sendHostCommand(hostCmd)
+                return true
+            }
+            session.lastVoiceUtf16Len = 0
             guard let result = session.bridge.processKey(banglaEvent) else {
                 return false
             }
@@ -141,7 +149,9 @@ final class BanglaInputController: IMKInputController {
 
     @MainActor
     func applyVoiceEvent(_ ev: VoiceEvent) {
-        guard let textInput = self.client() as? IMKTextInput else { return }
+        let resolvedClient = self.client()
+        guard let textInput = resolvedClient as? IMKTextInput else { return }
+        let session = BanglaSessionPool.shared.adopt(controller: self, client: resolvedClient)
         if ev.op == UInt8(BANGLA_VOICE_PREEDIT.rawValue) {
             let utf16Len = ev.text.utf16.count
             textInput.setMarkedText(
@@ -163,6 +173,17 @@ final class BanglaInputController: IMKInputController {
             )
             if !ev.text.isEmpty {
                 textInput.insertText(ev.text, replacementRange: NSRange(location: NSNotFound, length: 0))
+                session.lastVoiceUtf16Len = ev.text.utf16.count
+            }
+        } else if ev.op == UInt8(BANGLA_VOICE_UNDO_LAST.rawValue) {
+            let n = session.lastVoiceUtf16Len
+            session.lastVoiceUtf16Len = 0
+            if n > 0 {
+                let sel = textInput.selectedRange()
+                if sel.location != NSNotFound && sel.location >= n {
+                    let undoRange = NSRange(location: sel.location - n, length: n)
+                    textInput.insertText("", replacementRange: undoRange)
+                }
             }
         }
     }
@@ -212,7 +233,7 @@ final class BanglaInputController: IMKInputController {
 
         session.activePreedit = result.preedit
         if !result.preedit.isEmpty {
-            let utf16Len = result.preedit.utf16.count
+            let utf16Len = result.preedit.prefix(max(0, result.cursorChars)).utf16.count
             let selRange = NSRange(location: utf16Len, length: 0)
             textInput.setMarkedText(
                 result.preedit,

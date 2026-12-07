@@ -31,5 +31,10 @@ let package = Package(
                 .unsafeFlags(["-L../../target/universal-apple-darwin", "-lbangla_ffi"]),
             ]
         ),
+        .testTarget(
+            name: "BanglaIMETests",
+            dependencies: ["BanglaIME", "BanglaCBridge"],
+            path: "Tests/BanglaIMETests"
+        ),
     ]
 )

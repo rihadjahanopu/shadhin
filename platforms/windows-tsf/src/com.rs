@@ -35,7 +35,7 @@ use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 
 use crate::candidate_ui::CandidateWindow;
 use crate::edit_session::{
-    acquire_focus_document_mgr, ApplyActionEditSession, CompositionTracker,
+    acquire_focus_document_mgr, ApplyActionEditSession, CompositionTracker, UndoLastVoiceEditSession,
 };
 use crate::keymap::{
     is_non_intercepted_modifier_combo, vk_to_key_event, GUID_BANGLA_DISPLAY_ATTR_BYTES,
@@ -64,23 +64,22 @@ struct TextServiceState {
     voice_sub: VoiceIpcSubscriber,
     voice_timer_id: usize,
     voice_alive: Rc<Cell<bool>>,
+    last_voice_utf16_len: usize,
 }
 
-type VoicePollerSlot = Option<(usize, Rc<Cell<bool>>, usize)>;
+type VoicePollerSlot = Vec<(usize, Rc<Cell<bool>>, usize)>;
 
 thread_local! {
-    static ACTIVE_VOICE_POLLER: RefCell<VoicePollerSlot> = const { RefCell::new(None) };
+    static ACTIVE_VOICE_POLLER: RefCell<VoicePollerSlot> = const { RefCell::new(Vec::new()) };
 }
 
 unsafe extern "system" fn voice_poll_timer_proc(_hwnd: HWND, _msg: u32, timer_id: usize, _time: u32) {
     let target = ACTIVE_VOICE_POLLER.with(|slot| {
-        let borrow = slot.borrow();
-        if let Some((registered_id, alive, ptr_addr)) = &*borrow {
-            if *registered_id == timer_id && alive.get() {
-                return Some(*ptr_addr);
-            }
-        }
-        None
+        let mut list = slot.borrow_mut();
+        list.retain(|(_, alive, _)| alive.get());
+        list.iter()
+            .find(|(registered_id, alive, _)| *registered_id == timer_id && alive.get())
+            .map(|(_, _, ptr_addr)| *ptr_addr)
     });
     if let Some(addr) = target {
         let svc = unsafe { &*(addr as *const BanglaTextService_Impl) };
@@ -107,6 +106,7 @@ impl TextServiceState {
             voice_sub: VoiceIpcSubscriber::new(),
             voice_timer_id: 0,
             voice_alive: Rc::new(Cell::new(true)),
+            last_voice_utf16_len: 0,
         }
     }
 
@@ -158,10 +158,7 @@ impl Drop for BanglaTextService {
                 }
                 let tid = st.voice_timer_id;
                 ACTIVE_VOICE_POLLER.with(|slot| {
-                    let mut borrow = slot.borrow_mut();
-                    if borrow.as_ref().is_some_and(|(id, _, _)| *id == tid) {
-                        *borrow = None;
-                    }
+                    slot.borrow_mut().retain(|(id, alive, _)| *id != tid && alive.get());
                 });
                 st.voice_timer_id = 0;
             }
@@ -195,6 +192,30 @@ impl BanglaTextService_Impl {
 
         let comp_sink = self.to_interface::<ITfCompositionSink>();
         for frame in events {
+            if frame.op == VoiceIpcOp::UndoLast {
+                let n_u16 = self
+                    .inner
+                    .try_borrow_mut()
+                    .map(|mut st| core::mem::take(&mut st.last_voice_utf16_len))
+                    .unwrap_or(0);
+                if n_u16 > 0 {
+                    let session: ITfEditSession = UndoLastVoiceEditSession::new(
+                        context.clone(),
+                        n_u16,
+                        Rc::clone(&tracker),
+                    )
+                    .into();
+                    let _ = unsafe {
+                        context.RequestEditSession(client_id, &session, TF_ES_SYNC | TF_ES_READWRITE)
+                    };
+                }
+                continue;
+            }
+            if frame.op == VoiceIpcOp::Commit {
+                if let Ok(mut st) = self.inner.try_borrow_mut() {
+                    st.last_voice_utf16_len = frame.text.encode_utf16().count();
+                }
+            }
             let action = match frame.op {
                 VoiceIpcOp::Preedit => EngineAction {
                     consume: true,
@@ -282,7 +303,9 @@ impl BanglaTextService_Impl {
                 let addr = self as *const Self as usize;
                 let alive = Rc::clone(&st.voice_alive);
                 ACTIVE_VOICE_POLLER.with(|slot| {
-                    *slot.borrow_mut() = Some((tid, alive, addr));
+                    let mut list = slot.borrow_mut();
+                    list.retain(|(_, a, _)| a.get());
+                    list.push((tid, alive, addr));
                 });
             }
         }
@@ -292,6 +315,7 @@ impl BanglaTextService_Impl {
     fn clear_composition_on_focus_change(&self) {
         if let Ok(mut st) = self.inner.try_borrow_mut() {
             st.engine.reset();
+            st.last_voice_utf16_len = 0;
             if let Ok(mut t) = st.tracker.try_borrow_mut() {
                 t.active = None;
             }
@@ -321,10 +345,7 @@ impl ITfTextInputProcessor_Impl for BanglaTextService_Impl {
             }
             let tid = st.voice_timer_id;
             ACTIVE_VOICE_POLLER.with(|slot| {
-                let mut borrow = slot.borrow_mut();
-                if borrow.as_ref().is_some_and(|(id, _, _)| *id == tid) {
-                    *borrow = None;
-                }
+                slot.borrow_mut().retain(|(id, alive, _)| *id != tid && alive.get());
             });
             st.voice_timer_id = 0;
         }
@@ -382,15 +403,12 @@ impl ITfKeyEventSink_Impl for BanglaTextService_Impl {
         st.engine.sync_live_mode_if_changed();
         let vk = wparam.0 as u32;
         let (shift, ctrl, alt, win, caps) = TextServiceState::key_modifiers_snapshot();
-        let voice_hk = st.engine.config().voice_hotkey;
-        if let Some(fn_idx) = voice_hk.fn_key_number() {
-            if vk == 0x70 + u32::from(fn_idx - 1) && !ctrl && !alt && !win {
-                return Ok(BOOL(1));
-            }
-        }
         if let Some(ev_hk) = vk_to_key_event(vk, shift, ctrl, alt, win, caps, true) {
             let cfg = st.engine.config();
-            if voice_hk.matches_combo(ev_hk.ascii, ctrl, alt, shift, win)
+            if st
+                .engine
+                .match_host_command(ev_hk.code, ev_hk.ascii, ev_hk.modifiers)
+                .is_some()
                 || (cfg.enable_mode_hotkey
                     && cfg
                         .mode_hotkey
@@ -405,7 +423,14 @@ impl ITfKeyEventSink_Impl for BanglaTextService_Impl {
         if !st.engine.bangla_mode() {
             return Ok(BOOL(0));
         }
-        if is_non_intercepted_modifier_combo(shift, ctrl, alt, win, st.engine.is_composing(), vk) {
+        if is_non_intercepted_modifier_combo(
+            shift,
+            ctrl,
+            alt,
+            win,
+            st.engine.is_composing() || st.engine.has_candidates(),
+            vk,
+        ) {
             return Ok(BOOL(0));
         }
         let Some(ev) = vk_to_key_event(vk, shift, ctrl, alt, win, caps, true) else {
@@ -419,7 +444,7 @@ impl ITfKeyEventSink_Impl for BanglaTextService_Impl {
                     true
                 } else {
                     ch.is_ascii_alphanumeric()
-                        || matches!(ch, '.' | '`' | '^' | ':' | '\'')
+                        || matches!(ch, '.' | ',' | '$' | '`' | '^' | ':' | '\'')
                         || (ch == '|' && st.engine.config().phonetic.pipe_to_dot)
                 }
             }
@@ -429,7 +454,9 @@ impl ITfKeyEventSink_Impl for BanglaTextService_Impl {
             }
             bangla_core::KeyCode::Escape
             | bangla_core::KeyCode::Up
-            | bangla_core::KeyCode::Down => st.engine.is_composing() || st.engine.has_candidates(),
+            | bangla_core::KeyCode::Down
+            | bangla_core::KeyCode::PageUp
+            | bangla_core::KeyCode::PageDown => st.engine.is_composing() || st.engine.has_candidates(),
             bangla_core::KeyCode::Tab => {
                 (st.engine.is_composing() || st.engine.has_candidates())
                     && st.engine.config().phonetic.tab_browses_candidates
@@ -459,26 +486,17 @@ impl ITfKeyEventSink_Impl for BanglaTextService_Impl {
         };
         let vk = wparam.0 as u32;
         let (shift, ctrl, alt, win, caps) = TextServiceState::key_modifiers_snapshot();
-        {
-            if let Ok(mut st) = self.inner.try_borrow_mut() {
-                let voice_hk = st.engine.config().voice_hotkey;
-                if let Some(fn_idx) = voice_hk.fn_key_number() {
-                    if vk == 0x70 + u32::from(fn_idx - 1) && !ctrl && !alt && !win {
-                        st.voice_sub.request_toggle_listening();
-                        return Ok(BOOL(1));
-                    }
-                }
-            }
-        }
         let Some(ev) = vk_to_key_event(vk, shift, ctrl, alt, win, caps, true) else {
             return Ok(BOOL(0));
         };
-        {
-            if let Ok(mut st) = self.inner.try_borrow_mut() {
-                if st.engine.config().voice_hotkey.matches_combo(ev.ascii, ctrl, alt, shift, win) {
-                    st.voice_sub.request_toggle_listening();
-                    return Ok(BOOL(1));
-                }
+        if let Ok(mut st) = self.inner.try_borrow_mut() {
+            st.last_voice_utf16_len = 0;
+            if let Some(cmd) = st
+                .engine
+                .match_host_command(ev.code, ev.ascii, ev.modifiers)
+            {
+                st.voice_sub.request_command(cmd);
+                return Ok(BOOL(1));
             }
         }
 
@@ -585,7 +603,20 @@ impl ITfCompositionSink_Impl for BanglaTextService_Impl {
         _ecwrite: u32,
         _pcomposition: Ref<ITfComposition>,
     ) -> Result<()> {
-        self.clear_composition_on_focus_change();
+        let suppressed = self
+            .inner
+            .try_borrow()
+            .ok()
+            .and_then(|st| {
+                st.tracker
+                    .try_borrow()
+                    .ok()
+                    .map(|t| t.suppress_terminated_reset)
+            })
+            .unwrap_or(false);
+        if !suppressed {
+            self.clear_composition_on_focus_change();
+        }
         Ok(())
     }
 }

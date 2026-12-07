@@ -452,7 +452,15 @@ impl PhoneticTransliterator {
         let short_syllable = input.len() <= 3 && ranked_dict.is_empty();
         let explicit_exact_primary =
             has_explicit_avro_marker(input) && dict.exact_freq(&primary).is_some();
-        let lock_primary_first = single_rule || short_syllable || explicit_exact_primary;
+        let pure_conjunct_stem = is_pure_conjunct_stem(&primary);
+        let explicit_initial_o =
+            input.starts_with('o') && primary.starts_with('অ') && dict.exact_freq(&primary).is_some();
+        let lock_primary_first = opts.character_mode_default
+            || single_rule
+            || short_syllable
+            || explicit_exact_primary
+            || pure_conjunct_stem
+            || explicit_initial_o;
 
         for (v_idx, variant) in variants.iter().enumerate() {
             if let Some(freq) = dict.exact_freq(variant) {
@@ -471,7 +479,8 @@ impl PhoneticTransliterator {
         let mut emitted = HashSet::new();
 
         // Keep direct primary transliteration strictly at #1 for single phonetic keys (`v`, `d`, `T`, `S`, `I`, `rri`),
-        // short syllables (`va`, `vr`, `kI`, `kOI`), and valid words using explicit Avro case markers (`prrithibI`).
+        // short syllables (`va`, `vr`, `kI`, `kOI`), bare conjunct clusters (`kkhw`, `kkhN`, `kkhm`, `ndhr`),
+        // explicit lowercase `o` (`omor` -> `অমর`), Character mode, and valid words with explicit Avro markers.
         if lock_primary_first && emitted.insert(primary.clone()) {
             final_list.push(primary.clone());
             if final_list.len() >= limit {
@@ -488,10 +497,11 @@ impl PhoneticTransliterator {
             }
         }
 
-        // If whole word missed exact dict hits, synthesize stem + productive inflectional suffix
-        // (e.g., `somossagulo` -> `সমস্যা` + `গুলো` = `সমস্যাগুলো`).
+        // If whole word missed exact dict hits, promote unambiguous multi-char inflection synthesis
+        // (`-gulo`, `-der`, etc., length >= 3) ahead of raw primary (e.g., `somossagulo` -> `সমস্যাগুলো`),
+        // while keeping ambiguous 2-char suffix splits (`-ti`, `-er`) below primary.
         if final_list.is_empty() && opts.enable_suffix_synthesis {
-            for inflected in suffix::synthesize_inflected_candidates(input, dict, self, limit) {
+            for inflected in suffix::synthesize_inflected_candidates(input, dict, self, limit, 3) {
                 if emitted.insert(inflected.clone()) {
                     final_list.push(inflected);
                 }
@@ -536,7 +546,7 @@ impl PhoneticTransliterator {
         }
 
         if opts.enable_suffix_synthesis {
-            for inflected in suffix::synthesize_inflected_candidates(input, dict, self, limit) {
+            for inflected in suffix::synthesize_inflected_candidates(input, dict, self, limit, 1) {
                 if emitted.insert(inflected.clone()) {
                     final_list.push(inflected);
                 }
@@ -934,6 +944,13 @@ fn generate_phonetic_variants(
 
 fn is_consonant(ch: char) -> bool {
     matches!(ch, 'ক'..='হ' | '\u{09DC}' | '\u{09DD}' | '\u{09DF}')
+}
+
+fn is_pure_conjunct_stem(word: &str) -> bool {
+    word.contains(HASANTA)
+        && word
+            .chars()
+            .all(|ch| ch == HASANTA || ch == '\u{09BC}' || is_consonant(ch))
 }
 
 #[cfg(test)]

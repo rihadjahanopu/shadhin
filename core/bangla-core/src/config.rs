@@ -431,6 +431,7 @@ pub struct PhoneticOptions {
     pub next_word_prediction: bool,
     pub fuzzy_max_distance: u8,
     pub case_sensitive_shortcuts: bool,
+    pub character_mode_default: bool,
 }
 
 impl Default for PhoneticOptions {
@@ -450,6 +451,7 @@ impl Default for PhoneticOptions {
             next_word_prediction: true,
             fuzzy_max_distance: 1,
             case_sensitive_shortcuts: false,
+            character_mode_default: false,
         }
     }
 }
@@ -682,6 +684,10 @@ impl AppConfig {
             "phonetic.case_sensitive_shortcuts={}\n",
             self.phonetic.case_sensitive_shortcuts
         ));
+        out.push_str(&format!(
+            "phonetic.character_mode_default={}\n",
+            self.phonetic.character_mode_default
+        ));
 
         out.push_str(&format!(
             "fixed.modern_kar_reorder={}\n",
@@ -863,6 +869,10 @@ impl AppConfig {
                 "phonetic.case_sensitive_shortcuts" => {
                     cfg.phonetic.case_sensitive_shortcuts =
                         parse_bool(val, cfg.phonetic.case_sensitive_shortcuts)
+                }
+                "phonetic.character_mode_default" => {
+                    cfg.phonetic.character_mode_default =
+                        parse_bool(val, cfg.phonetic.character_mode_default)
                 }
                 "fixed.modern_kar_reorder" => {
                     cfg.fixed.modern_kar_reorder = parse_bool(val, cfg.fixed.modern_kar_reorder)
@@ -1108,7 +1118,13 @@ pub fn migrate_legacy_config_if_needed() {
 /// Returns newest modification timestamp across config files in `dir`, if any exist.
 pub fn config_dir_mtime(dir: &Path) -> Option<SystemTime> {
     let mut latest: Option<SystemTime> = None;
-    for file in ["settings.ini", "config.ini", "autocorrect.tsv", "user_words.tsv"] {
+    for file in [
+        "settings.ini",
+        "config.ini",
+        "autocorrect.tsv",
+        "user_words.tsv",
+        crate::dict::USER_OVERLAY_FST_FILENAME,
+    ] {
         if let Ok(meta) = fs::metadata(dir.join(file)) {
             if let Ok(modified) = meta.modified() {
                 latest = Some(match latest {
@@ -1154,22 +1170,11 @@ pub fn save_config_dir(dir: &Path, cfg: &AppConfig) -> std::io::Result<()> {
 }
 
 fn read_bounded(path: &Path) -> Option<String> {
-    let meta = fs::metadata(path).ok()?;
-    if meta.len() as usize > MAX_CONFIG_BYTES {
-        return None;
-    }
-    fs::read_to_string(path).ok()
+    crate::fs_util::read_bounded_regular_string(path, MAX_CONFIG_BYTES).ok()
 }
 
 fn atomic_write(path: &Path, data: &[u8]) -> std::io::Result<()> {
-    let file_name = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("config");
-    let tmp_path = path.with_file_name(format!(".{file_name}.tmp.{}", std::process::id()));
-    fs::write(&tmp_path, data)?;
-    fs::rename(&tmp_path, path)?;
-    Ok(())
+    crate::fs_util::write_bytes_atomic_unique(path, "config", data, true)
 }
 
 fn parse_bool(val: &str, fallback: bool) -> bool {

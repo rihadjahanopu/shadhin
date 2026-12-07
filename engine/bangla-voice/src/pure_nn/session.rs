@@ -8,6 +8,8 @@ use crate::pure_nn::ops_shape::exec_shape_op;
 use crate::pure_nn::proto::{OnnxGraphProto, OnnxModelProto, OnnxNode, OnnxValueInfo};
 use crate::pure_nn::tensor::NnTensor;
 
+const MAX_SUBGRAPH_DEPTH: usize = 16;
+
 struct PreparedNode {
     raw: OnnxNode,
     then_branch: Option<Box<PreparedGraph>>,
@@ -34,7 +36,7 @@ impl PureSession {
         let model = OnnxModelProto::from_file(path)?;
         let inputs = model.graph.inputs.clone();
         let outputs = model.graph.outputs.clone();
-        let prepared = prepare_graph(&model.graph)?;
+        let prepared = prepare_graph_depth(&model.graph, 0)?;
         Ok(Self {
             prepared,
             inputs,
@@ -56,7 +58,7 @@ impl PureSession {
     }
 
     pub fn run(&self, feed: Vec<(String, NnTensor)>) -> Result<Vec<(String, NnTensor)>, VoiceError> {
-        let outs = run_prepared(&self.prepared, feed, None)?;
+        let outs = run_prepared_depth(&self.prepared, feed, None, 0)?;
         Ok(outs
             .into_iter()
             .map(|(k, v)| (k, Arc::unwrap_or_clone(v)))
@@ -64,7 +66,12 @@ impl PureSession {
     }
 }
 
-fn prepare_graph(graph: &OnnxGraphProto) -> Result<PreparedGraph, VoiceError> {
+fn prepare_graph_depth(graph: &OnnxGraphProto, depth: usize) -> Result<PreparedGraph, VoiceError> {
+    if depth > MAX_SUBGRAPH_DEPTH {
+        return Err(VoiceError::Inference(
+            "Subgraph prepare depth limit exceeded".to_owned(),
+        ));
+    }
     let mut constants = HashMap::with_capacity(graph.initializers.len());
     for init in &graph.initializers {
         constants.insert(init.name.clone(), Arc::new(NnTensor::from_proto(init)?));
@@ -83,7 +90,7 @@ fn prepare_graph(graph: &OnnxGraphProto) -> Result<PreparedGraph, VoiceError> {
             node.attrs
                 .get("then_branch")
                 .and_then(|a| a.g.as_ref())
-                .map(prepare_graph)
+                .map(|g| prepare_graph_depth(g, depth + 1))
                 .transpose()?
                 .map(Box::new)
         } else {
@@ -93,7 +100,7 @@ fn prepare_graph(graph: &OnnxGraphProto) -> Result<PreparedGraph, VoiceError> {
             node.attrs
                 .get("else_branch")
                 .and_then(|a| a.g.as_ref())
-                .map(prepare_graph)
+                .map(|g| prepare_graph_depth(g, depth + 1))
                 .transpose()?
                 .map(Box::new)
         } else {
@@ -126,11 +133,17 @@ fn prepare_graph(graph: &OnnxGraphProto) -> Result<PreparedGraph, VoiceError> {
     })
 }
 
-fn run_prepared(
+fn run_prepared_depth(
     graph: &PreparedGraph,
     feed: Vec<(String, NnTensor)>,
     outer_scope: Option<&[&HashMap<String, Arc<NnTensor>>]>,
+    depth: usize,
 ) -> Result<Vec<(String, Arc<NnTensor>)>, VoiceError> {
+    if depth > MAX_SUBGRAPH_DEPTH {
+        return Err(VoiceError::Inference(
+            "Subgraph execution depth limit exceeded".to_owned(),
+        ));
+    }
     let mut dynamic: HashMap<String, Arc<NnTensor>> = HashMap::with_capacity(feed.len() + 64);
     for (k, v) in feed {
         dynamic.insert(k, Arc::new(v));
@@ -180,7 +193,7 @@ fn run_prepared(
             chain.push(&graph.constants);
             chain.push(&dynamic);
 
-            let sub_outs = run_prepared(branch, Vec::new(), Some(&chain))?;
+            let sub_outs = run_prepared_depth(branch, Vec::new(), Some(&chain), depth + 1)?;
             for (out_name, val) in node.outputs.iter().zip(sub_outs) {
                 if !out_name.is_empty() {
                     dynamic.insert(out_name.clone(), val.1);

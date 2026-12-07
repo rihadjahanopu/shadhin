@@ -10,7 +10,7 @@ In-process Windows 10/11 Text Services Framework (TSF) COM DLL built in pure Rus
   - Safe `GetFocus` -> `CreateDocumentMgr` probe fallback without leaking `ITfDocumentMgr` references.
   - Zero runtime writes to `HKLM`, `Program Files`, or user config outside the sandbox.
   - Per-Monitor DPI v2 non-activating candidate popup (`WS_EX_NOACTIVATE`) anchored via `ITfContextView::GetTextExt`.
-- **PE Icon Resource ID `1`**: Embedded via `res/bangla_tsf.rc` and `res/bangla.ico`.
+- **PE Icon Resource ID `1`**: Embedded via `res/bangla_tsf.rc` and `res/shadhin.ico`.
 
 ## Build & Verify
 

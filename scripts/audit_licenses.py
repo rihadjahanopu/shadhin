@@ -30,13 +30,111 @@ ALLOWED_TOKENS = {
 
 FORBIDDEN_SUBSTRINGS = ("GPL-3.0", "AGPL-3.0", "GPL-2.0", "LGPL-")
 GUI_ISOLATED_MPL_CRATES = {"dwrote", "option-ext"}
+BUILD_DEV_EXTRA_TOKENS = {"NCSA"}
 
 
-def normalize_expr(expr: str) -> list[str]:
-    cleaned = expr.replace("(", " ").replace(")", " ")
-    for sep in (" AND ", " OR ", "/"):
-        cleaned = cleaned.replace(sep, "|")
-    return [tok.strip() for tok in cleaned.split("|") if tok.strip()]
+def tokenize_spdx(expr: str) -> list[str]:
+    raw_tokens: list[str] = []
+    i = 0
+    n = len(expr)
+    while i < n:
+        ch = expr[i]
+        if ch.isspace():
+            i += 1
+        elif ch in ("(", ")", "/"):
+            raw_tokens.append("OR" if ch == "/" else ch)
+            i += 1
+        else:
+            j = i
+            while j < n and not expr[j].isspace() and expr[j] not in ("(", ")", "/"):
+                j += 1
+            raw_tokens.append(expr[i:j])
+            i = j
+
+    tokens: list[str] = []
+    idx = 0
+    while idx < len(raw_tokens):
+        if idx + 2 < len(raw_tokens) and raw_tokens[idx + 1] == "WITH":
+            tokens.append(f"{raw_tokens[idx]} WITH {raw_tokens[idx + 2]}")
+            idx += 3
+        else:
+            tokens.append(raw_tokens[idx])
+            idx += 1
+    return tokens
+
+
+def evaluate_spdx_expression(
+    expr: str,
+    pid: str,
+    name: str,
+    strict_runtime: set[str],
+    gui_runtime: set[str],
+) -> tuple[bool, str | None]:
+    tokens = tokenize_spdx(expr)
+    if not tokens:
+        return False, "empty SPDX expression"
+    pos = 0
+
+    def peek() -> str | None:
+        return tokens[pos] if pos < len(tokens) else None
+
+    def leaf_allowed(tok: str) -> bool:
+        if tok in ("(", ")", "AND", "OR", "WITH"):
+            raise ValueError(f"unexpected SPDX syntax token `{tok}`")
+        if any(bad in tok for bad in FORBIDDEN_SUBSTRINGS):
+            return False
+        if tok in ALLOWED_TOKENS:
+            return True
+        if tok in BUILD_DEV_EXTRA_TOKENS and pid not in strict_runtime and pid not in gui_runtime:
+            return True
+        if tok == "MPL-2.0":
+            if pid in strict_runtime:
+                return False
+            if pid in gui_runtime and name not in GUI_ISOLATED_MPL_CRATES:
+                return False
+            return True
+        return False
+
+    def parse_atom() -> bool:
+        nonlocal pos
+        tok = peek()
+        if tok is None:
+            raise ValueError("unexpected end of SPDX expression")
+        if tok == "(":
+            pos += 1
+            val = parse_or()
+            if peek() != ")":
+                raise ValueError("missing closing `)` in SPDX expression")
+            pos += 1
+            return val
+        pos += 1
+        return leaf_allowed(tok)
+
+    def parse_and() -> bool:
+        nonlocal pos
+        val = parse_atom()
+        while peek() == "AND":
+            pos += 1
+            rhs = parse_atom()
+            val = val and rhs
+        return val
+
+    def parse_or() -> bool:
+        nonlocal pos
+        val = parse_and()
+        while peek() == "OR":
+            pos += 1
+            rhs = parse_and()
+            val = val or rhs
+        return val
+
+    try:
+        ok = parse_or()
+        if pos != len(tokens):
+            return False, f"unexpected trailing SPDX token `{tokens[pos]}`"
+        return ok, None
+    except ValueError as exc:
+        return False, str(exc)
 
 
 def collect_reachable_kinds(meta: dict) -> tuple[set[str], set[str], set[str]]:
@@ -60,9 +158,12 @@ def collect_reachable_kinds(meta: dict) -> tuple[set[str], set[str], set[str]]:
             else:
                 build_or_dev.add(nid)
             for dep in nodes[nid].get("deps", []):
-                dkinds = [dk.get("kind") or "normal" for dk in dep.get("dep_kinds", [{"kind": None}])]
+                dkinds = dep.get("dep_kinds") or [{"kind": None}]
                 for dk in dkinds:
-                    next_kind = "normal" if (kind == "normal" and dk == "normal") else "build_dev"
+                    if dk.get("target") == "cfg(fuzzing)":
+                        continue
+                    dkind = dk.get("kind") or "normal"
+                    next_kind = "normal" if (kind == "normal" and dkind == "normal") else "build_dev"
                     stack.append((dep["pkg"], next_kind))
 
     for wid in meta.get("workspace_members", []):
@@ -103,30 +204,22 @@ def main() -> int:
             failures.append(f"External crate {name} {version} has empty license field")
             continue
 
-        tokens = normalize_expr(lic)
-        if " OR " in lic:
-            if not any(tok in ALLOWED_TOKENS for tok in tokens):
-                failures.append(f"Unapproved OR license `{lic}` in {name} {version}")
-            continue
-
-        for bad in FORBIDDEN_SUBSTRINGS:
-            if bad in lic:
-                failures.append(f"Forbidden license `{lic}` in {name} {version}")
-
-        unknown = [tok for tok in tokens if tok not in ALLOWED_TOKENS]
-        if unknown:
-            if unknown == ["MPL-2.0"]:
-                if pid in strict_runtime:
-                    failures.append(
-                        f"MPL-2.0 runtime dependency `{name} {version}` is forbidden in core/IME crates"
-                    )
-                elif pid in gui_runtime and name not in GUI_ISOLATED_MPL_CRATES:
-                    failures.append(
-                        f"Undocumented MPL-2.0 runtime dependency `{name} {version}` in bangla-gui"
-                    )
-                # Build-only MPL-2.0 (`cbindgen`) and documented `bangla-gui` font-kit wrappers pass cleanly.
+        ok, parse_err = evaluate_spdx_expression(
+            lic, pid, name, strict_runtime, gui_runtime
+        )
+        if not ok:
+            if parse_err:
+                failures.append(f"Invalid SPDX license `{lic}` ({parse_err}) in {name} {version}")
+            elif "MPL-2.0" in lic and pid in strict_runtime:
+                failures.append(
+                    f"MPL-2.0 runtime dependency `{name} {version}` is forbidden in core/IME crates"
+                )
+            elif "MPL-2.0" in lic and pid in gui_runtime and name not in GUI_ISOLATED_MPL_CRATES:
+                failures.append(
+                    f"Undocumented MPL-2.0 runtime dependency `{name} {version}` in bangla-gui"
+                )
             else:
-                failures.append(f"Unapproved license token(s) {unknown} (`{lic}`) in {name} {version}")
+                failures.append(f"Unapproved or forbidden license `{lic}` in {name} {version}")
 
     if failures:
         print("LICENSE AUDIT FAILED:")

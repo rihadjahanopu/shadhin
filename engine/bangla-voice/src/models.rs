@@ -118,6 +118,23 @@ pub fn inspect_all_packs(models_dir: &Path) -> Vec<ModelPackStatus> {
         .collect()
 }
 
+fn matches_pack_file(path: &Path, target_name: &str) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    let Some(fname) = path.file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    if fname == target_name {
+        return true;
+    }
+    // Handle quantized/epoch suffix conventions like `encoder-epoch-99-avg-1.int8.onnx` matching `encoder.onnx`.
+    if let Some(stem) = target_name.strip_suffix(".onnx") {
+        return fname.starts_with(stem) && fname.ends_with(".onnx");
+    }
+    false
+}
+
 /// Locates a named model file either directly inside `pack_dir` or one directory level nested
 /// (e.g. extracted `.tar.bz2` archive folders from `sherpa-onnx` releases).
 pub fn find_file_in_pack_dir(pack_dir: &Path, file_name: &str) -> Option<PathBuf> {
@@ -128,22 +145,27 @@ pub fn find_file_in_pack_dir(pack_dir: &Path, file_name: &str) -> Option<PathBuf
     let Ok(entries) = fs::read_dir(pack_dir) else {
         return None;
     };
+    let mut subdirs = Vec::new();
     for entry in entries.flatten() {
         let path = entry.path();
         if path.is_dir() {
-            let nested = path.join(file_name);
-            if nested.is_file() {
-                return Some(nested);
-            }
-        }
-        // Handle quantized suffix conventions like `encoder-epoch-99-avg-1.int8.onnx` matching `encoder.onnx`.
-        if let Some(stem) = file_name.strip_suffix(".onnx")
-            && let Some(fname) = path.file_name().and_then(|n| n.to_str())
-            && fname.starts_with(stem)
-            && fname.ends_with(".onnx")
-            && path.is_file()
-        {
+            subdirs.push(path);
+        } else if matches_pack_file(&path, file_name) {
             return Some(path);
+        }
+    }
+    for sub in subdirs {
+        let nested_direct = sub.join(file_name);
+        if nested_direct.is_file() {
+            return Some(nested_direct);
+        }
+        if let Ok(inner_entries) = fs::read_dir(&sub) {
+            for inner in inner_entries.flatten() {
+                let p = inner.path();
+                if matches_pack_file(&p, file_name) {
+                    return Some(p);
+                }
+            }
         }
     }
     None

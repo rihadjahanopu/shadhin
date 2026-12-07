@@ -12,7 +12,7 @@ pub mod keymap;
 use std::collections::HashSet;
 use std::time::SystemTime;
 
-use bangla_core::{Engine, EngineAction, Modifiers, VoiceIpcFrame, VoiceIpcOp, VoiceIpcSubscriber};
+use bangla_core::{Engine, EngineAction, VoiceIpcFrame, VoiceIpcOp, VoiceIpcSubscriber};
 
 use crate::keymap::evdev_to_key_event;
 
@@ -197,25 +197,11 @@ impl WaylandImeState {
             }];
         }
 
-        let voice_hk = self.engine.config().voice_hotkey;
         let mods = crate::keymap::xkb_mods_to_modifiers(
             self.mods_depressed,
             self.mods_latched,
             self.mods_locked,
         );
-        if let Some(fn_idx) = voice_hk.fn_key_number() {
-            let expected_evdev = match fn_idx {
-                1..=10 => 58 + u32::from(fn_idx),
-                11 => 87,
-                12 => 88,
-                _ => 0,
-            };
-            if key == expected_evdev {
-                self.voice_sub.request_toggle_listening();
-                self.consumed_keys.insert(key);
-                return Vec::new();
-            }
-        }
 
         let Some(ev) = evdev_to_key_event(
             key,
@@ -231,14 +217,11 @@ impl WaylandImeState {
             }];
         };
 
-        if voice_hk.matches_combo(
-            ev.ascii,
-            mods.contains(Modifiers::CTRL),
-            mods.contains(Modifiers::ALT),
-            mods.contains(Modifiers::SHIFT),
-            mods.contains(Modifiers::SUPER),
-        ) {
-            self.voice_sub.request_toggle_listening();
+        if let Some(cmd) = self
+            .engine
+            .match_host_command(ev.code, ev.ascii, mods)
+        {
+            self.voice_sub.request_command(cmd);
             self.consumed_keys.insert(key);
             return Vec::new();
         }
@@ -582,5 +565,13 @@ mod tests {
 
         let bn = ime.on_key(3, 37, true); // 'k' in Bangla mode
         assert!(bn.iter().any(|c| matches!(c, WaylandCommand::SetPreedit { text, .. } if text == "ক")));
+
+        // Shift+F7 (evdev 65 with Shift mask 1) forwards rather than triggering F7 voice hotkey.
+        ime.on_modifiers(1, 0, 0);
+        let shift_f7 = ime.on_key(4, 65, true);
+        assert!(shift_f7.iter().any(|c| matches!(
+            c,
+            WaylandCommand::ForwardVirtualKey { key: 65, pressed: true, .. }
+        )));
     }
 }

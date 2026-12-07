@@ -24,7 +24,7 @@ cargo build --release -p bangla-dict-builder -p bangla-voice -p bangla-ibus -p b
 
 GUI_BUILT=0
 if echo 'int main(void){return 0;}' | cc -x c - -lxcb -lxkbcommon -lxkbcommon-x11 -o /dev/null 2>/dev/null \
-  || python3 -c 'import pathlib; dirs=[pathlib.Path(p) for p in ["/usr/lib/x86_64-linux-gnu","/lib/x86_64-linux-gnu","/usr/lib/aarch64-linux-gnu","/lib/aarch64-linux-gnu","/usr/lib64","/lib64","/usr/lib","/lib"]]; has=lambda *ns: any((d/n).exists() for d in dirs for n in ns); raise SystemExit(0 if (has("libxcb.so.1","libxcb.so") and has("libxkbcommon.so.0","libxkbcommon.so") and has("libxkbcommon-x11.so.0","libxkbcommon-x11.so")) else 1)'; then
+  || python3 -c 'import os, pathlib; dirs=[pathlib.Path(p) for v in ("LIBRARY_PATH","LD_LIBRARY_PATH") for p in os.environ.get(v,"").split(":") if p] + [pathlib.Path(p) for p in ["/usr/lib/x86_64-linux-gnu","/lib/x86_64-linux-gnu","/usr/lib/aarch64-linux-gnu","/lib/aarch64-linux-gnu","/usr/lib/x86_64-linux-musl","/usr/lib/aarch64-linux-musl","/usr/lib64","/lib64","/usr/lib","/lib","/usr/local/lib64","/usr/local/lib","/run/current-system/sw/lib"]]; has=lambda *ns: any((d/n).exists() for d in dirs for n in ns); raise SystemExit(0 if (has("libxcb.so.1","libxcb.so") and has("libxkbcommon.so.0","libxkbcommon.so") and has("libxkbcommon-x11.so.0","libxkbcommon-x11.so")) else 1)'; then
   echo "==> Building Shadhin GPUI control center & tray..."
   cargo build --release -p bangla-gui
   GUI_BUILT=1
@@ -52,6 +52,7 @@ install -m 755 scripts/shadhin-enable-input.sh "$XDG_BIN_HOME/shadhin-enable-inp
 install -m 644 target/bn_seed.fst "$XDG_DATA_HOME/shadhin/bn_seed.fst"
 install -m 644 data/icons/shadhin.svg "$XDG_DATA_HOME/icons/hicolor/scalable/apps/shadhin.svg"
 install -m 644 data/icons/shadhin.svg "$XDG_DATA_HOME/icons/hicolor/scalable/status/shadhin.svg"
+install -m 644 data/icons/shadhin.svg "$XDG_DATA_HOME/icons/hicolor/scalable/apps/fcitx-shadhin.svg"
 
 sed "s|/usr/lib/shadhin/bangla-ibus|$XDG_BIN_HOME/bangla-ibus|g" \
   platforms/linux-ibus/data/shadhin.xml > "$XDG_DATA_HOME/ibus/component/shadhin.xml"
@@ -68,7 +69,7 @@ Comment=Offline Bengali Input Method & Voice
 Exec=$XDG_BIN_HOME/shadhin
 Icon=shadhin
 Terminal=false
-Categories=Utility;Settings;
+Categories=Utility;
 StartupWMClass=shadhin
 EOF
   sed "s|^Exec=.*|Exec=$XDG_BIN_HOME/shadhin --tray|" "$XDG_DATA_HOME/applications/shadhin.desktop" \
@@ -78,6 +79,13 @@ fi
 if [[ "$WITH_VOICE" -eq 1 ]]; then
   echo "==> Downloading offline voice models (~86 MB)..."
   "$XDG_BIN_HOME/bangla-voice-cli" setup || echo "  [warn] Offline voice download failed; typing IME works offline."
+fi
+
+if command -v update-desktop-database >/dev/null 2>&1; then
+  update-desktop-database -q "$XDG_DATA_HOME/applications" 2>/dev/null || true
+fi
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+  gtk-update-icon-cache -q -t -f "$XDG_DATA_HOME/icons/hicolor" 2>/dev/null || true
 fi
 
 echo "==> [4/4] Activating zero-setup F12 typing in your desktop session..."

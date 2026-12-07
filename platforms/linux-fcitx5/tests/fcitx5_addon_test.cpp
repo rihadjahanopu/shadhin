@@ -1,0 +1,82 @@
+/* SPDX-License-Identifier: LGPL-2.1-or-later */
+#include "../src/bangla_fcitx5_util.h"
+
+extern "C" {
+#include "bangla_core.h"
+}
+
+#include <cassert>
+#include <cstring>
+#include <iostream>
+#include <string>
+
+int main() {
+    using bangla_fcitx5::countUtf8Chars;
+    using bangla_fcitx5::utf8ByteOffsetForChars;
+
+    // 1. UTF-8 Unicode scalar counting for Bengali conjuncts & Voice undo_last.
+    const std::string bengali = "\xe0\xa6\x86\xe0\xa6\xae\xe0\xa6\xbf"; // "আমি" (9 bytes, 3 scalars)
+    assert(bengali.size() == 9);
+    assert(countUtf8Chars(bengali) == 3);
+    assert(utf8ByteOffsetForChars(bengali, 0) == 0);
+    assert(utf8ByteOffsetForChars(bengali, 1) == 3);
+    assert(utf8ByteOffsetForChars(bengali, 2) == 6);
+    assert(utf8ByteOffsetForChars(bengali, 3) == 9);
+    assert(utf8ByteOffsetForChars(bengali, 99) == 9);
+
+    const std::string mixed = "a\xf0\x9f\x98\x80\xe0\xa6\x95"; // 1-byte + 4-byte emoji + 3-byte 'ক'
+    assert(countUtf8Chars(mixed) == 3);
+    assert(utf8ByteOffsetForChars(mixed, 1) == 1);
+    assert(utf8ByteOffsetForChars(mixed, 2) == 5);
+
+    // 2. Live FFI integration parity for Fcitx5 host hotkeys & preedit flush on mode switch.
+    BanglaEngine* engine = bangla_engine_new();
+    assert(engine != nullptr);
+
+    BanglaKeyEvent f7{};
+    f7.keyval = BANGLA_KEY_FUNCTION;
+    f7.ascii = 7;
+    f7.is_press = 1;
+    assert(bangla_engine_match_host_command(engine, f7) == BANGLA_CMD_TOGGLE_VOICE);
+
+    BanglaKeyEvent shiftF7 = f7;
+    shiftF7.modifiers = BANGLA_MOD_SHIFT;
+    assert(bangla_engine_match_host_command(engine, shiftF7) == BANGLA_CMD_NONE);
+
+    BanglaKeyEvent f8{};
+    f8.keyval = BANGLA_KEY_FUNCTION;
+    f8.ascii = 8;
+    f8.is_press = 1;
+    assert(bangla_engine_match_host_command(engine, f8) == BANGLA_CMD_TOGGLE_TOPBAR);
+
+    BanglaKeyEvent f9{};
+    f9.keyval = BANGLA_KEY_FUNCTION;
+    f9.ascii = 9;
+    f9.is_press = 1;
+    assert(bangla_engine_match_host_command(engine, f9) == BANGLA_CMD_OPEN_LAYOUT_VIEWER);
+
+    BanglaKeyEvent f12{};
+    f12.keyval = BANGLA_KEY_FUNCTION;
+    f12.ascii = 12;
+    f12.is_press = 1;
+    assert(bangla_engine_match_host_command(engine, f12) == BANGLA_CMD_NONE);
+
+    // Type 'a' then turn off Bangla mode -> preedit flushes cleanly via output.
+    BanglaKeyEvent typeA{};
+    typeA.keyval = BANGLA_KEY_CHAR;
+    typeA.ascii = 'a';
+    typeA.is_press = 1;
+    BanglaOutput out = bangla_engine_process_key(engine, typeA);
+    assert(out.status == BANGLA_OK && out.consume == 1);
+    assert(out.cursor_chars == 1);
+    const std::string pre(reinterpret_cast<const char*>(out.preedit_utf8), out.preedit_len);
+    assert(utf8ByteOffsetForChars(pre, out.cursor_chars) == static_cast<int>(pre.size()));
+
+    BanglaOutput off = bangla_engine_set_bangla_mode_with_output(engine, 0);
+    assert(off.status == BANGLA_OK && off.consume == 1 && off.commit_len > 0);
+    assert(bangla_engine_get_bangla_mode(engine) == 0);
+
+    bangla_engine_free(engine);
+    std::cout << "Fcitx5 C++ addon & FFI helper tests passed.\n";
+    return 0;
+}

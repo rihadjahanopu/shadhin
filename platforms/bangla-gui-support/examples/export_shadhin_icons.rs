@@ -19,6 +19,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     if let Some(preview_png) = args.get(2) {
         let png = render_shadhin_png(128)?;
+        if let Some(parent) = PathBuf::from(preview_png).parent() {
+            fs::create_dir_all(parent)?;
+        }
         fs::write(preview_png, png)?;
         let tray_rgba = render_shadhin_rgba(32, Some(true))?;
         let tray_path = format!("{preview_png}.tray32.png");
@@ -31,6 +34,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         )?;
         fs::write(&tray_path, tray_bytes)?;
         println!("Wrote previews {preview_png} & {tray_path}");
+    } else if args.get(1).is_none() {
+        let macos_png = PathBuf::from("platforms/macos-imk/Resources/Shadhin.png");
+        if let Some(parent) = macos_png.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(&macos_png, render_shadhin_png(128)?)?;
+        println!("Wrote {}", macos_png.display());
     }
     Ok(())
 }

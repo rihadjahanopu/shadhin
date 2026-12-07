@@ -7,6 +7,8 @@ use std::os::unix::net::{UnixListener, UnixStream};
 #[cfg(windows)]
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
+#[cfg(windows)]
+use std::time::{SystemTime, UNIX_EPOCH};
 use std::time::Duration;
 
 /// Commands delivered from secondary `shadhin` launches to the active primary tray instance.
@@ -54,6 +56,8 @@ pub struct SingleInstanceGuard {
     port_path: PathBuf,
     #[cfg(windows)]
     listener: TcpListener,
+    #[cfg(windows)]
+    auth_token: u64,
 }
 
 impl Drop for SingleInstanceGuard {
@@ -139,13 +143,18 @@ impl SingleInstanceGuard {
             let port_path = dir.join("gui.port");
             let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
             let port = listener.local_addr().map_err(|e| e.to_string())?.port();
-            fs::write(&port_path, port.to_string()).map_err(|e| e.to_string())?;
+            let now_nanos = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos() as u64);
+            let auth_token = now_nanos ^ (u64::from(std::process::id()).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+            fs::write(&port_path, format!("{port}\t{auth_token}")).map_err(|e| e.to_string())?;
             listener.set_nonblocking(true).map_err(|e| e.to_string())?;
             Ok(InstanceAcquisition::Primary(Self {
                 _lock_file: lock_file,
                 lock_path,
                 port_path,
                 listener,
+                auth_token,
             }))
         }
     }
@@ -157,14 +166,20 @@ impl SingleInstanceGuard {
             match self.listener.accept() {
                 Ok((mut stream, _)) => {
                     let _ = stream.set_read_timeout(Some(Duration::from_millis(50)));
-                    let mut buf = [0u8; 64];
-                    if let Ok(n) = stream.read(&mut buf)
-                        && let Ok(text) = std::str::from_utf8(&buf[..n])
-                    {
-                        for line in text.lines() {
-                            if let Some(cmd) = InstanceCommand::from_wire(line) {
-                                cmds.push(cmd);
-                            }
+                    let text = read_bounded_stream_string(&mut stream, 512);
+                    for line in text.lines() {
+                        #[cfg(windows)]
+                        let cmd_opt = line
+                            .split_once('\t')
+                            .and_then(|(tok, cmd)| {
+                                (tok.trim().parse::<u64>().ok() == Some(self.auth_token))
+                                    .then_some(cmd)
+                            })
+                            .and_then(InstanceCommand::from_wire);
+                        #[cfg(not(windows))]
+                        let cmd_opt = InstanceCommand::from_wire(line);
+                        if let Some(cmd) = cmd_opt {
+                            cmds.push(cmd);
                         }
                     }
                 }
@@ -174,6 +189,25 @@ impl SingleInstanceGuard {
         }
         cmds
     }
+}
+
+fn read_bounded_stream_string(stream: &mut impl Read, max_bytes: usize) -> String {
+    let mut raw = Vec::new();
+    let mut chunk = [0u8; 128];
+    while raw.len() < max_bytes {
+        match stream.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => {
+                let take = n.min(max_bytes - raw.len());
+                raw.extend_from_slice(&chunk[..take]);
+                if raw.contains(&b'\n') {
+                    break;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    String::from_utf8_lossy(&raw).into_owned()
 }
 
 fn notify_existing_instance(dir: &Path, cmd: InstanceCommand) {
@@ -195,10 +229,14 @@ fn notify_existing_instance(dir: &Path, cmd: InstanceCommand) {
         let port_path = dir.join("gui.port");
         for _ in 0..10 {
             if let Ok(raw) = fs::read_to_string(&port_path)
-                && let Ok(port) = raw.trim().parse::<u16>()
+                && let Some((port_str, tok_str)) = raw.trim().split_once('\t')
+                && let Ok(port) = port_str.parse::<u16>()
+                && let Ok(token) = tok_str.parse::<u64>()
                 && let Ok(mut stream) = TcpStream::connect(("127.0.0.1", port))
             {
-                let _ = stream.write_all(cmd.as_wire());
+                let wire = std::str::from_utf8(cmd.as_wire()).unwrap_or("PING\n");
+                let msg = format!("{token}\t{wire}");
+                let _ = stream.write_all(msg.as_bytes());
                 let _ = stream.flush();
                 return;
             }
@@ -235,6 +273,17 @@ mod tests {
 
         let cmds = primary.poll_commands();
         assert_eq!(cmds, vec![InstanceCommand::OpenSettings]);
+
+        // Verify chunked / partial stream writes parse cleanly without truncation.
+        let mut cursor = std::io::Cursor::new(b"PING\nSHOW_TOPBAR\n");
+        let parsed = read_bounded_stream_string(&mut cursor, 512);
+        assert_eq!(
+            parsed
+                .lines()
+                .filter_map(InstanceCommand::from_wire)
+                .collect::<Vec<_>>(),
+            vec![InstanceCommand::Ping, InstanceCommand::ShowTopBar]
+        );
 
         drop(primary);
         let _ = fs::remove_dir_all(&dir);

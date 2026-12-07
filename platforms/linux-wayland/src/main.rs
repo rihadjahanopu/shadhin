@@ -28,6 +28,7 @@ struct App {
     shared: Arc<Mutex<SharedWaylandState>>,
     keyboard_grab: Option<zwp_input_method_keyboard_grab_v2::ZwpInputMethodKeyboardGrabV2>,
     virtual_keyboard: Option<zwp_virtual_keyboard_v1::ZwpVirtualKeyboardV1>,
+    keymap_sent: bool,
 }
 
 fn dispatch_wayland_commands(
@@ -82,16 +83,18 @@ impl App {
             shared,
             keyboard_grab: None,
             virtual_keyboard: None,
+            keymap_sent: false,
         }
     }
 
     fn execute_commands(&self, cmds: Vec<WaylandCommand>) {
         if let Ok(guard) = self.shared.lock() {
-            dispatch_wayland_commands(
-                guard.input_method.as_ref(),
-                self.virtual_keyboard.as_ref(),
-                cmds,
-            );
+            let vk = if self.keymap_sent {
+                self.virtual_keyboard.as_ref()
+            } else {
+                None
+            };
+            dispatch_wayland_commands(guard.input_method.as_ref(), vk, cmds);
         }
     }
 }
@@ -187,6 +190,7 @@ impl Dispatch<zwp_input_method_keyboard_grab_v2::ZwpInputMethodKeyboardGrabV2, (
             zwp_input_method_keyboard_grab_v2::Event::Keymap { format, fd, size } => {
                 if let Some(vk) = &state.virtual_keyboard {
                     vk.keymap(u32::from(format), fd.as_fd(), size);
+                    state.keymap_sent = true;
                 }
             }
             zwp_input_method_keyboard_grab_v2::Event::Modifiers {
@@ -199,8 +203,10 @@ impl Dispatch<zwp_input_method_keyboard_grab_v2::ZwpInputMethodKeyboardGrabV2, (
                 if let Ok(mut g) = state.shared.lock() {
                     g.ime.on_modifiers(mods_depressed, mods_latched, mods_locked);
                 }
-                if let Some(vk) = &state.virtual_keyboard {
-                    vk.modifiers(mods_depressed, mods_latched, mods_locked, group);
+                if state.keymap_sent {
+                    if let Some(vk) = &state.virtual_keyboard {
+                        vk.modifiers(mods_depressed, mods_latched, mods_locked, group);
+                    }
                 }
             }
             zwp_input_method_keyboard_grab_v2::Event::Key {

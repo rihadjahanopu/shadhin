@@ -195,26 +195,43 @@ impl VoiceResampler {
     }
 }
 
+/// Maximum decoded interleaved WAV samples (~30 minutes @ 48 kHz) to block OOM bombs.
+const MAX_WAV_SAMPLES: usize = 96_000_000;
+
 /// Loads any WAV file (`16/24/32-bit PCM` or `float32`, mono or multi-channel),
 /// downmixes cleanly to mono `f32`, and returns `(samples, sample_rate_hz)`.
 pub fn load_wav_mono_f32(path: &Path) -> Result<(Vec<f32>, usize), VoiceError> {
     let mut reader = hound::WavReader::open(path)
         .map_err(|e| VoiceError::Audio(format!("Failed opening WAV {}: {e}", path.display())))?;
     let spec = reader.spec();
+    let _ch = spec.channels.max(1) as usize;
+    let est_samples = reader.len() as usize;
+    if est_samples > MAX_WAV_SAMPLES {
+        return Err(VoiceError::Audio(format!(
+            "WAV file {} exceeds 30-minute safety cap",
+            path.display()
+        )));
+    }
     let ch = spec.channels.max(1) as usize;
     let interleaved: Vec<f32> = match (spec.sample_format, spec.bits_per_sample) {
         (hound::SampleFormat::Float, _) => reader
             .samples::<f32>()
-            .map(|r| r.unwrap_or(0.0).clamp(-1.0, 1.0))
+            .take(MAX_WAV_SAMPLES)
+            .map(|r| {
+                let v = r.unwrap_or(0.0);
+                if v.is_finite() { v.clamp(-1.0, 1.0) } else { 0.0 }
+            })
             .collect(),
         (hound::SampleFormat::Int, 16) => reader
             .samples::<i16>()
+            .take(MAX_WAV_SAMPLES)
             .map(|r| f32::from(r.unwrap_or(0)) / 32768.0)
             .collect(),
         (hound::SampleFormat::Int, bits) => {
             let max_val = (1_i64 << (bits.saturating_sub(1).clamp(1, 31))) as f32;
             reader
                 .samples::<i32>()
+                .take(MAX_WAV_SAMPLES)
                 .map(|r| (r.unwrap_or(0) as f32 / max_val).clamp(-1.0, 1.0))
                 .collect()
         }
@@ -238,7 +255,9 @@ pub fn list_input_devices() -> Vec<String> {
         use cpal::traits::{DeviceTrait, HostTrait};
         let host = cpal::default_host();
         if let Ok(devs) = host.input_devices() {
-            let names: Vec<String> = devs.filter_map(|d| d.name().ok()).collect();
+            let names: Vec<String> = devs
+                .filter_map(|d| d.description().ok().map(|desc| desc.name().to_owned()))
+                .collect();
             if !names.is_empty() {
                 return names;
             }
@@ -274,18 +293,16 @@ impl AudioCaptureHandle {
 
         #[cfg(any(target_os = "windows", target_os = "macos"))]
         {
-            return Self::start_cpal(device_hint, stop_flag);
+            Self::start_cpal(device_hint, stop_flag)
         }
 
-        #[cfg(all(feature = "native-audio", unix, not(target_os = "macos")))]
+        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
         {
+            #[cfg(feature = "native-audio")]
             if let Ok(handle) = Self::start_cpal(device_hint, stop_flag.clone()) {
                 return Ok(handle);
             }
-        }
 
-        #[cfg(all(unix, not(target_os = "macos")))]
-        {
             let (tx, rx) = mpsc::sync_channel::<Vec<f32>>(64);
             let worker =
                 crate::pulse_wire::spawn_pulse_capture(device_hint, stop_flag.clone(), tx)?;
@@ -332,7 +349,13 @@ impl AudioCaptureHandle {
         let device = if !device_hint.is_empty() && device_hint != "System Default Microphone" {
             host.input_devices()
                 .ok()
-                .and_then(|mut it| it.find(|d| d.name().ok().as_deref() == Some(device_hint)))
+                .and_then(|mut it| {
+                    it.find(|d| {
+                        d.description()
+                            .ok()
+                            .is_some_and(|desc| desc.name() == device_hint)
+                    })
+                })
                 .or_else(|| host.default_input_device())
         } else {
             host.default_input_device()
@@ -346,21 +369,29 @@ impl AudioCaptureHandle {
         let sample_rate = supported.sample_rate() as usize;
         let config: cpal::StreamConfig = supported.into();
         let stop_cb = stop_flag.clone();
+        let err_stop = stop_flag.clone();
         let stream = device
             .build_input_stream(
-                &config,
+                config,
                 move |data: &[f32], _| {
                     if stop_cb.load(Ordering::Acquire) {
                         return;
                     }
                     let mut mono = Vec::with_capacity(data.len() / channels.max(1) + 1);
                     for frame in data.chunks(channels.max(1)) {
-                        let sum: f32 = frame.iter().copied().sum();
+                        let sum: f32 = frame
+                            .iter()
+                            .copied()
+                            .map(|s| if s.is_finite() { s } else { 0.0 })
+                            .sum();
                         mono.push((sum / frame.len() as f32).clamp(-1.0, 1.0));
                     }
                     let _ = tx.try_send(mono);
                 },
-                |_| {},
+                move |err| {
+                    eprintln!("[bangla-voice] Audio capture stream error: {err}");
+                    err_stop.store(true, Ordering::Release);
+                },
                 None,
             )
             .map_err(|e| VoiceError::Audio(e.to_string()))?;

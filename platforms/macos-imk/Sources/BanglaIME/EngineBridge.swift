@@ -93,6 +93,11 @@ final class EngineBridge {
         return materialize(out, engine: engine)
     }
 
+    func matchHostCommand(_ event: BanglaKeyEvent) -> Int32 {
+        guard let engine = handle else { return BANGLA_CMD_NONE.rawValue }
+        return bangla_engine_match_host_command(engine, event)
+    }
+
     func selectCandidate(at index: Int) -> EngineResult? {
         guard let engine = handle, index >= 0 else { return nil }
         let out = bangla_engine_select_candidate(engine, index)
@@ -164,6 +169,11 @@ final class VoiceBridge {
     func requestToggle() {
         guard let client = handle else { return }
         _ = bangla_voice_client_request_toggle(client)
+    }
+
+    func sendCommand(_ cmd: Int32) {
+        guard let client = handle, cmd > 0 else { return }
+        _ = bangla_voice_client_send_command(client, UInt8(cmd))
     }
 
     func poll() -> VoiceEvent? {

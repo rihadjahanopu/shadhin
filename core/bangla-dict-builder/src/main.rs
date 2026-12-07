@@ -20,10 +20,26 @@ enum BuildError {
     Args(String),
 }
 
-fn parse_args() -> Result<(PathBuf, PathBuf), BuildError> {
+enum CliMode {
+    RawTsv {
+        input: PathBuf,
+        output: PathBuf,
+    },
+    SanitizeOverlay {
+        inputs: Vec<PathBuf>,
+        output: PathBuf,
+        min_consensus: usize,
+        default_freq: u64,
+    },
+}
+
+fn parse_args() -> Result<CliMode, BuildError> {
     let mut args = env::args().skip(1);
     let mut input: Option<PathBuf> = None;
+    let mut sanitize_inputs: Vec<PathBuf> = Vec::new();
     let mut output: Option<PathBuf> = None;
+    let mut min_consensus: usize = 1;
+    let mut default_freq: u64 = 50;
 
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -32,6 +48,30 @@ fn parse_args() -> Result<(PathBuf, PathBuf), BuildError> {
                     .next()
                     .ok_or_else(|| BuildError::Args("missing path after --input".into()))?;
                 input = Some(PathBuf::from(val));
+            }
+            "--sanitize-list" | "-s" => {
+                let val = args
+                    .next()
+                    .ok_or_else(|| BuildError::Args("missing path after --sanitize-list".into()))?;
+                sanitize_inputs.push(PathBuf::from(val));
+            }
+            "--min-consensus" => {
+                let val = args
+                    .next()
+                    .ok_or_else(|| BuildError::Args("missing number after --min-consensus".into()))?;
+                min_consensus = val
+                    .parse::<usize>()
+                    .map_err(|_| BuildError::Args(format!("invalid --min-consensus `{val}`")))?
+                    .max(1);
+            }
+            "--default-freq" => {
+                let val = args
+                    .next()
+                    .ok_or_else(|| BuildError::Args("missing number after --default-freq".into()))?;
+                default_freq = val
+                    .parse::<u64>()
+                    .map_err(|_| BuildError::Args(format!("invalid --default-freq `{val}`")))?
+                    .max(1);
             }
             "--output" | "-o" => {
                 let val = args
@@ -45,10 +85,16 @@ fn parse_args() -> Result<(PathBuf, PathBuf), BuildError> {
         }
     }
 
-    match (input, output) {
-        (Some(i), Some(o)) => Ok((i, o)),
+    match (input, sanitize_inputs.is_empty(), output) {
+        (Some(i), true, Some(o)) => Ok(CliMode::RawTsv { input: i, output: o }),
+        (None, false, Some(o)) => Ok(CliMode::SanitizeOverlay {
+            inputs: sanitize_inputs,
+            output: o,
+            min_consensus,
+            default_freq,
+        }),
         _ => Err(BuildError::Args(
-            "usage: bangla-dict-builder --input <words.tsv> --output <out.fst>".into(),
+            "usage: bangla-dict-builder (--input <words.tsv> | --sanitize-list <words.txt>...) --output <out.fst> [--min-consensus <n>] [--default-freq <f>]".into(),
         )),
     }
 }
@@ -103,9 +149,37 @@ fn compile_tsv_to_fst(input: &Path, output: &Path) -> Result<usize, BuildError> 
     Ok(count)
 }
 
+fn run() -> Result<String, BuildError> {
+    match parse_args()? {
+        CliMode::RawTsv { input, output } => {
+            let count = compile_tsv_to_fst(&input, &output)?;
+            Ok(format!("Compiled {count} entries into FST dictionary."))
+        }
+        CliMode::SanitizeOverlay {
+            inputs,
+            output,
+            min_consensus,
+            default_freq,
+        } => {
+            let refs: Vec<&Path> = inputs.iter().map(PathBuf::as_path).collect();
+            let stats = bangla_core::compile_clean_wordlists_to_fst(
+                &refs,
+                &output,
+                default_freq,
+                min_consensus,
+            )
+            .map_err(|e| BuildError::Args(e.to_string()))?;
+            Ok(format!(
+                "Sanitized {} lines -> {} unique valid words -> wrote {} entries into overlay FST.",
+                stats.scanned_lines, stats.unique_valid_words, stats.written_words
+            ))
+        }
+    }
+}
+
 fn main() {
-    match parse_args().and_then(|(i, o)| compile_tsv_to_fst(&i, &o)) {
-        Ok(count) => println!("Compiled {count} entries into FST dictionary."),
+    match run() {
+        Ok(msg) => println!("{msg}"),
         Err(err) => {
             eprintln!("bangla-dict-builder error: {err}");
             std::process::exit(1);
@@ -133,6 +207,21 @@ mod tests {
         let map = fst::Map::new(&bytes[8..]).expect("open fst");
         assert_eq!(map.get("আমি"), Some(900));
         assert_eq!(map.get("বাংলা"), Some(800));
+
+        // Also test `--sanitize-list` multi-file consensus FST build cleanly.
+        let txt1 = dir.join("raw1.txt");
+        let txt2 = dir.join("raw2.txt");
+        let ov_fst = dir.join("overlay.fst");
+        fs::write(&txt1, "অনায়াসে\neba.n\nঅকস্মাত্\u{200C}\n").expect("write txt1");
+        fs::write(&txt2, "অনায়াসে\nঅনতিবিলম্বে\n").expect("write txt2");
+        let stats = bangla_core::compile_clean_wordlists_to_fst(
+            &[txt1.as_path(), txt2.as_path()],
+            &ov_fst,
+            50,
+            2,
+        )
+        .expect("consensus sanitize");
+        assert_eq!(stats.written_words, 1);
 
         let _ = fs::remove_dir_all(&dir);
     }

@@ -1,11 +1,12 @@
 use std::path::PathBuf;
+#[cfg(target_os = "linux")]
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 
 use bangla_core::{
-    default_config_dir, load_config_dir, publish_live_ime_status, read_live_ime_status,
-    save_config_dir, AppConfig, Dict, Engine, LayoutKind, VoiceInboundCommand, VoiceIpcOp,
-    VoiceIpcPublisher,
+    compile_clean_wordlists_to_fst, default_config_dir, load_config_dir, publish_live_ime_status,
+    read_live_ime_status, save_config_dir, AppConfig, Dict, Engine, LayoutKind, VoiceInboundCommand,
+    VoiceIpcOp, VoiceIpcPublisher, USER_OVERLAY_FST_FILENAME,
 };
 use bangla_voice::audio::{list_input_devices, AudioCaptureHandle};
 use bangla_voice::commands::VoiceCommand;
@@ -24,7 +25,7 @@ use bangla_gui_support::logo::shadhin_window_icon_64;
 use crate::layout_viewer::LayoutViewerWindow;
 use crate::settings_window::SettingsWindow;
 use bangla_gui_support::theme::ThemePalette;
-use crate::top_bar::TopBarWindow;
+use crate::top_bar::{TopBarTooltipWindow, TopBarWindow};
 use bangla_gui_support::tray::{TrayAction, TrayController};
 
 /// Settings sidebar navigation tabs providing 100% Avro Keyboard v5 Options parity.
@@ -99,6 +100,9 @@ pub struct AppState {
     pub tray: Option<TrayController>,
     pub settings_window: Option<WindowHandle<SettingsWindow>>,
     pub top_bar_window: Option<WindowHandle<TopBarWindow>>,
+    pub top_bar_tooltip_window: Option<WindowHandle<TopBarTooltipWindow>>,
+    pub top_bar_pos_dirty: bool,
+    pub top_bar_pos_save_ticks: u8,
     pub layout_viewer_window: Option<WindowHandle<LayoutViewerWindow>>,
     pub voice_pipeline: Option<VoicePipeline>,
     pub voice_capture: Option<AudioCaptureHandle>,
@@ -123,7 +127,7 @@ impl AppState {
         let mut bangla_mode = saved.start_bangla_mode;
         let top_bar_visible = !saved.start_in_tray;
 
-        let dict = Arc::new(Dict::embedded());
+        let dict = load_dict_with_overlay(&config_dir);
         let mut playground_engine = Engine::with_dict(dict.clone(), Default::default());
         playground_engine.apply_config(&saved);
         playground_engine.attach_cache_dir(&config_dir);
@@ -148,6 +152,8 @@ impl AppState {
         let shader_surface = ShadhinShaderSurface::compile().ok();
         let gpu_info = WgpuAdapterSummary::probe();
 
+        sync_platform_preferences(bangla_mode, last_live_mode_seq, &saved);
+
         Self {
             config_dir,
             saved,
@@ -166,6 +172,9 @@ impl AppState {
             tray: None,
             settings_window: None,
             top_bar_window: None,
+            top_bar_tooltip_window: None,
+            top_bar_pos_dirty: false,
+            top_bar_pos_save_ticks: 0,
             layout_viewer_window: None,
             voice_pipeline,
             voice_capture: None,
@@ -213,7 +222,7 @@ impl AppState {
         if let Err(err) = save_config_dir(&self.config_dir, &self.saved) {
             self.status_message = Some(format!("Failed saving config: {err}"));
         } else {
-            sync_platform_preferences(&self.saved);
+            sync_platform_preferences(self.bangla_mode, self.last_live_mode_seq, &self.saved);
             self.status_message = Some(format!(
                 "Applied & synced settings to {}",
                 self.config_dir.display()
@@ -253,7 +262,7 @@ impl AppState {
         self.playground_engine.set_layout(layout);
         self.last_live_mode_seq = publish_live_ime_status(self.bangla_mode, layout);
         let _ = save_config_dir(&self.config_dir, &self.saved);
-        sync_platform_preferences(&self.saved);
+        sync_platform_preferences(self.bangla_mode, self.last_live_mode_seq, &self.saved);
         if self.bangla_mode {
             sync_linux_im_bangla_active(layout);
         }
@@ -265,6 +274,7 @@ impl AppState {
         self.bangla_mode = !self.bangla_mode;
         let _ = self.playground_engine.set_bangla_mode(self.bangla_mode);
         self.last_live_mode_seq = publish_live_ime_status(self.bangla_mode, self.draft.layout);
+        sync_platform_preferences(self.bangla_mode, self.last_live_mode_seq, &self.saved);
         if self.bangla_mode {
             sync_linux_im_bangla_active(self.draft.layout);
         }
@@ -278,7 +288,7 @@ impl AppState {
         self.saved.phonetic.auto_correct = next;
         self.playground_engine.set_phonetic_options(self.saved.phonetic);
         let _ = save_config_dir(&self.config_dir, &self.saved);
-        sync_platform_preferences(&self.saved);
+        sync_platform_preferences(self.bangla_mode, self.last_live_mode_seq, &self.saved);
         self.sync_tray();
         cx.notify();
     }
@@ -293,6 +303,54 @@ impl AppState {
             "Cleared persistent learned word cache (learned_cache.bin), bigrams, and user words."
                 .to_owned(),
         );
+        cx.notify();
+    }
+
+    pub fn build_local_overlay_fst(
+        &mut self,
+        paths_spec: &str,
+        min_consensus: usize,
+        cx: &mut Context<Self>,
+    ) {
+        let paths: Vec<PathBuf> = paths_spec
+            .split([',', ';', '\n'])
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+            .collect();
+        if paths.is_empty() {
+            self.status_message = Some(
+                "Enter one or more local .txt / .tsv wordlist paths first.".to_owned(),
+            );
+            cx.notify();
+            return;
+        }
+        let path_refs: Vec<&std::path::Path> = paths.iter().map(PathBuf::as_path).collect();
+        let out_fst = self.config_dir.join(USER_OVERLAY_FST_FILENAME);
+        match compile_clean_wordlists_to_fst(&path_refs, &out_fst, 50, min_consensus) {
+            Ok(stats) => {
+                if let Err(err) = self.playground_engine.load_overlay_fst_path(&out_fst) {
+                    self.status_message = Some(format!("Built overlay FST, load failed: {err}"));
+                } else {
+                    self.status_message = Some(format!(
+                        "Loaded local overlay FST ({} clean words from {} lines) into {}.",
+                        stats.written_words,
+                        stats.scanned_lines,
+                        out_fst.display()
+                    ));
+                }
+            }
+            Err(err) => {
+                self.status_message = Some(format!("Failed building local overlay FST: {err}"));
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn clear_local_overlay_fst(&mut self, cx: &mut Context<Self>) {
+        self.playground_engine.clear_overlay_fst();
+        let _ = std::fs::remove_file(self.config_dir.join(USER_OVERLAY_FST_FILENAME));
+        self.status_message = Some("Removed local user_dict.fst overlay dictionary.".to_owned());
         cx.notify();
     }
 
@@ -343,8 +401,10 @@ impl AppState {
     }
 
     /// Pumps OS IME IPC commands, microphone chunks, and model download progress non-blockingly.
-    pub fn pump_voice_tick(&mut self, cx: &mut Context<Self>) {
+    /// Returns any UI navigation commands requested by a focused IME adapter (`F8`/`F9`).
+    pub fn pump_voice_tick(&mut self, cx: &mut Context<Self>) -> Vec<VoiceInboundCommand> {
         let mut changed = false;
+        let mut ui_cmds = Vec::new();
 
         if let Some((seq, mode, layout)) = read_live_ime_status()
             && seq > self.last_live_mode_seq
@@ -372,27 +432,42 @@ impl AppState {
             Vec::new()
         };
         for cmd in inbound {
-            if cmd == VoiceInboundCommand::ToggleListening {
-                self.toggle_voice_listening(cx);
-                return;
+            match cmd {
+                VoiceInboundCommand::ToggleListening => {
+                    self.toggle_voice_listening(cx);
+                }
+                VoiceInboundCommand::ToggleTopBar | VoiceInboundCommand::OpenLayoutViewer => {
+                    ui_cmds.push(cmd);
+                }
             }
         }
 
-        if let Some(rx) = self.voice_download_rx.as_ref()
-            && let Ok(res) = rx.try_recv()
-        {
-            self.voice_download_active = None;
-            self.voice_download_rx = None;
-            match res {
-                Ok(msg) => {
-                    self.status_message = Some(msg);
-                    self.voice_pipeline = VoicePipeline::new(&self.draft, Arc::new(Dict::embedded())).ok();
+        if let Some(rx) = self.voice_download_rx.as_ref() {
+            match rx.try_recv() {
+                Ok(res) => {
+                    self.voice_download_active = None;
+                    self.voice_download_rx = None;
+                    match res {
+                        Ok(msg) => {
+                            self.status_message = Some(msg);
+                            let dict = load_dict_with_overlay(&self.config_dir);
+                            self.voice_pipeline = VoicePipeline::new(&self.draft, dict).ok();
+                        }
+                        Err(err) => {
+                            self.status_message = Some(format!("Model download error: {err}"));
+                        }
+                    }
+                    changed = true;
                 }
-                Err(err) => {
-                    self.status_message = Some(format!("Model download error: {err}"));
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.voice_download_active = None;
+                    self.voice_download_rx = None;
+                    self.status_message =
+                        Some("Model download interrupted before completion.".to_owned());
+                    changed = true;
                 }
+                Err(mpsc::TryRecvError::Empty) => {}
             }
-            changed = true;
         }
 
         if self.voice_listening {
@@ -426,9 +501,36 @@ impl AppState {
             ensure_linux_im_configured_async(self.bangla_mode);
         }
 
+        if self.top_bar_pos_dirty {
+            self.top_bar_pos_save_ticks = self.top_bar_pos_save_ticks.saturating_add(1);
+            if self.top_bar_pos_save_ticks >= 15 {
+                self.top_bar_pos_dirty = false;
+                self.top_bar_pos_save_ticks = 0;
+                if self.saved.remember_top_bar_pos {
+                    let _ = save_config_dir(&self.config_dir, &self.saved);
+                }
+            }
+        }
+
         if changed {
             cx.notify();
         }
+        ui_cmds
+    }
+
+    pub fn record_top_bar_position(&mut self, x: i32, y: i32) {
+        if !self.draft.remember_top_bar_pos || (x < 0 && y < 0) {
+            return;
+        }
+        if self.saved.top_bar_x == x && self.saved.top_bar_y == y {
+            return;
+        }
+        self.draft.top_bar_x = x;
+        self.draft.top_bar_y = y;
+        self.saved.top_bar_x = x;
+        self.saved.top_bar_y = y;
+        self.top_bar_pos_dirty = true;
+        self.top_bar_pos_save_ticks = 0;
     }
 
     pub fn run_voice_self_eval(&mut self, cx: &mut Context<Self>) {
@@ -589,26 +691,124 @@ impl AppState {
     }
 }
 
-/// Syncs sandboxed platform preference stores where native OS IMEs look for instant updates.
-pub fn sync_platform_preferences(cfg: &AppConfig) {
-    #[cfg(target_os = "macos")]
-    {
-        let ini = cfg.to_ini();
-        let _ = std::process::Command::new("defaults")
-            .args([
-                "write",
-                "dev.shadhin.inputmethod.Shadhin",
-                "ShadhinConfigINI",
-                "-string",
-                &ini,
-            ])
-            .status();
+/// Closes any floating tooltip window owned by [`TopBarWindow`] cleanly.
+pub fn dismiss_top_bar_tooltip(state: &Entity<AppState>, cx: &mut App) {
+    let tip = state.update(cx, |st, _| st.top_bar_tooltip_window.take());
+    if let Some(handle) = tip {
+        let _ = handle.update(cx, |_, win, _| win.remove_window());
     }
-    #[cfg(not(target_os = "macos"))]
-    let _ = cfg;
 }
 
+/// Syncs sandboxed platform preference stores where native OS IMEs look for instant updates.
+pub fn sync_platform_preferences(bangla_mode: bool, live_seq: u64, cfg: &AppConfig) {
+    #[cfg(target_os = "macos")]
+    {
+        use std::sync::OnceLock;
+        static MACOS_DEFAULTS_TX: OnceLock<mpsc::Sender<(bool, u8, u64, String)>> = OnceLock::new();
+        let tx = MACOS_DEFAULTS_TX.get_or_init(|| {
+            let (tx, rx) = mpsc::channel::<(bool, u8, u64, String)>();
+            std::thread::Builder::new()
+                .name("shadhin-macos-defaults".to_owned())
+                .spawn(move || {
+                    while let Ok((mut mode, mut layout_num, mut seq, mut ini)) = rx.recv() {
+                        while let Ok(newer) = rx.try_recv() {
+                            (mode, layout_num, seq, ini) = newer;
+                        }
+                        let mode_arg = if mode { "YES" } else { "NO" };
+                        let layout_arg = layout_num.to_string();
+                        let seq_arg = seq.to_string();
+                        let _ = std::process::Command::new("defaults")
+                            .args([
+                                "write",
+                                "dev.shadhin.inputmethod.Shadhin",
+                                "ShadhinConfigINI",
+                                "-string",
+                                &ini,
+                            ])
+                            .status();
+                        let _ = std::process::Command::new("defaults")
+                            .args([
+                                "write",
+                                "dev.shadhin.inputmethod.Shadhin",
+                                "ShadhinLiveMode",
+                                "-bool",
+                                mode_arg,
+                            ])
+                            .status();
+                        let _ = std::process::Command::new("defaults")
+                            .args([
+                                "write",
+                                "dev.shadhin.inputmethod.Shadhin",
+                                "ShadhinLiveLayout",
+                                "-int",
+                                &layout_arg,
+                            ])
+                            .status();
+                        let _ = std::process::Command::new("defaults")
+                            .args([
+                                "write",
+                                "dev.shadhin.inputmethod.Shadhin",
+                                "ShadhinLiveSeq",
+                                "-int",
+                                &seq_arg,
+                            ])
+                            .status();
+                    }
+                })
+                .ok();
+            tx
+        });
+        let _ = tx.send((bangla_mode, cfg.layout as u8, live_seq, cfg.to_ini()));
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (bangla_mode, live_seq, cfg);
+}
+
+fn load_dict_with_overlay(config_dir: &std::path::Path) -> Arc<Dict> {
+    let mut base_dict = Dict::embedded();
+    let overlay_path = config_dir.join(USER_OVERLAY_FST_FILENAME);
+    if overlay_path.is_file()
+        && let Ok(with_overlay) = base_dict.with_overlay_path(&overlay_path)
+    {
+        base_dict = with_overlay;
+    }
+    Arc::new(base_dict)
+}
+
+#[cfg(target_os = "linux")]
 static IM_WATCHDOG_RUNNING: AtomicBool = AtomicBool::new(false);
+
+#[cfg(target_os = "linux")]
+fn find_linux_enable_input_helper() -> Option<PathBuf> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        candidates.push(dir.join("shadhin-enable-input"));
+    }
+    if let Some(appdir) = std::env::var_os("APPDIR").filter(|v| !v.is_empty()) {
+        candidates.push(PathBuf::from(appdir).join("usr/bin/shadhin-enable-input"));
+    }
+    if let Some(bin_home) = std::env::var_os("XDG_BIN_HOME").filter(|v| !v.is_empty()) {
+        candidates.push(PathBuf::from(bin_home).join("shadhin-enable-input"));
+    }
+    if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
+        candidates.push(PathBuf::from(home).join(".local/bin/shadhin-enable-input"));
+    }
+    for sys in [
+        "/usr/bin/shadhin-enable-input",
+        "/usr/local/bin/shadhin-enable-input",
+        "/run/current-system/sw/bin/shadhin-enable-input",
+    ] {
+        candidates.push(PathBuf::from(sys));
+    }
+    if let Some(path_var) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            candidates.push(dir.join("shadhin-enable-input"));
+        }
+    }
+    candidates.into_iter().find(|p| p.is_file())
+}
 
 /// Non-blocking Linux IM registration health check so desktop updates or resets never leave
 /// Fcitx5/IBus without `shadhin` active in the user's session.
@@ -632,19 +832,13 @@ pub fn ensure_linux_im_configured_async(activate_now: bool) {
                 }
             }
             let _guard = Guard;
-            for helper in [
-                "/usr/bin/shadhin-enable-input",
-                "/usr/local/bin/shadhin-enable-input",
-            ] {
-                if std::path::Path::new(helper).is_file() {
-                    let mut cmd = std::process::Command::new(helper);
-                    cmd.arg("--ensure-only");
-                    if activate_now {
-                        cmd.arg("--activate");
-                    }
-                    let _ = cmd.status();
-                    break;
+            if let Some(helper) = find_linux_enable_input_helper() {
+                let mut cmd = std::process::Command::new(helper);
+                cmd.arg("--ensure-only");
+                if activate_now {
+                    cmd.arg("--activate");
                 }
+                let _ = cmd.status();
             }
         });
     }
@@ -670,10 +864,13 @@ fn sync_linux_im_bangla_active(layout: LayoutKind) {
                 "string:org.fcitx.Fcitx5",
             ])
             .output()
-            .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains("boolean true"));
+            .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains("boolean true"))
+            || Command::new("fcitx5-remote")
+                .output()
+                .is_ok_and(|o| o.status.success());
 
         if fcitx_active {
-            let _ = Command::new("gdbus")
+            let gdbus_ok = Command::new("gdbus")
                 .args([
                     "call",
                     "--session",
@@ -685,19 +882,25 @@ fn sync_linux_im_bangla_active(layout: LayoutKind) {
                     "org.fcitx.Fcitx.Controller1.SetCurrentIM",
                     "shadhin",
                 ])
-                .status();
-            let _ = Command::new("gdbus")
-                .args([
-                    "call",
-                    "--session",
-                    "--dest",
-                    "org.fcitx.Fcitx5",
-                    "--object-path",
-                    "/controller",
-                    "--method",
-                    "org.fcitx.Fcitx.Controller1.Activate",
-                ])
-                .status();
+                .status()
+                .is_ok_and(|s| s.success());
+            if gdbus_ok {
+                let _ = Command::new("gdbus")
+                    .args([
+                        "call",
+                        "--session",
+                        "--dest",
+                        "org.fcitx.Fcitx5",
+                        "--object-path",
+                        "/controller",
+                        "--method",
+                        "org.fcitx.Fcitx.Controller1.Activate",
+                    ])
+                    .status();
+            } else {
+                let _ = Command::new("fcitx5-remote").args(["-s", "shadhin"]).status();
+                let _ = Command::new("fcitx5-remote").arg("-o").status();
+            }
             ensure_linux_im_configured_async(true);
             return;
         }
@@ -707,11 +910,21 @@ fn sync_linux_im_bangla_active(layout: LayoutKind) {
             LayoutKind::Probhat => "shadhin-probhat",
             LayoutKind::Jatiya => "shadhin-jatiya",
         };
-        if Command::new("pgrep")
+        let ibus_active = Command::new("pgrep")
             .args(["-x", "ibus-daemon"])
             .status()
             .is_ok_and(|s| s.success())
-        {
+            || Command::new("ibus")
+                .arg("address")
+                .output()
+                .is_ok_and(|o| {
+                    o.status.success() && {
+                        let s = String::from_utf8_lossy(&o.stdout);
+                        let t = s.trim();
+                        !t.is_empty() && !t.eq_ignore_ascii_case("(null)")
+                    }
+                });
+        if ibus_active {
             let _ = Command::new("ibus").args(["engine", engine_name]).status();
         }
     });
@@ -758,6 +971,25 @@ pub fn open_or_focus_settings(state: &Entity<AppState>, tab: Option<SettingsTab>
     }
 }
 
+/// Hides and closes the Floating Shadhin Top Bar window cleanly without toggling it back open.
+pub fn hide_top_bar_window(state: &Entity<AppState>, cx: &mut App) {
+    let (existing, tip) = state.update(cx, |st, _| {
+        (st.top_bar_window.take(), st.top_bar_tooltip_window.take())
+    });
+    if let Some(tip_handle) = tip {
+        let _ = tip_handle.update(cx, |_, win, _| win.remove_window());
+    }
+    if let Some(handle) = existing {
+        let _ = handle.update(cx, |_, win, _| win.remove_window());
+    }
+    state.update(cx, |st, cx| {
+        st.top_bar_window = None;
+        st.top_bar_visible = false;
+        st.sync_tray();
+        cx.notify();
+    });
+}
+
 /// Opens, shows, or hides the semi-transparent Floating Shadhin Top Bar window cleanly.
 pub fn toggle_top_bar_window(state: &Entity<AppState>, show_only: bool, cx: &mut App) {
     let existing = state.read(cx).top_bar_window;
@@ -766,19 +998,12 @@ pub fn toggle_top_bar_window(state: &Entity<AppState>, show_only: bool, cx: &mut
             .update(cx, |_, window, _| {
                 if show_only {
                     window.activate_window();
-                } else {
-                    window.remove_window();
                 }
             })
             .is_ok();
         if is_open {
             if !show_only {
-                state.update(cx, |st, cx| {
-                    st.top_bar_window = None;
-                    st.top_bar_visible = false;
-                    st.sync_tray();
-                    cx.notify();
-                });
+                hide_top_bar_window(state, cx);
             }
             return;
         }
@@ -791,17 +1016,23 @@ pub fn toggle_top_bar_window(state: &Entity<AppState>, show_only: bool, cx: &mut
     let bounds = if x >= 0 && y >= 0 {
         Bounds::new(
             gpui::point(px(x as f32), px(y as f32)),
-            size(px(660.), px(48.)),
+            size(px(384.), px(56.)),
         )
     } else {
-        Bounds::new(gpui::point(px(280.), px(14.)), size(px(660.), px(48.)))
+        Bounds::new(gpui::point(px(280.), px(14.)), size(px(384.), px(56.)))
     };
 
     let state_clone = state.clone();
     let opts = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
+        // Use WindowKind::Floating on Linux so X11/Wayland WMs allow smooth window dragging
+        // via `start_window_move()` (X11 PopUp maps to non-movable NOTIFICATION type).
         kind: if always_on_top {
-            WindowKind::PopUp
+            if cfg!(target_os = "linux") {
+                WindowKind::Floating
+            } else {
+                WindowKind::PopUp
+            }
         } else {
             WindowKind::Normal
         },
@@ -810,14 +1041,15 @@ pub fn toggle_top_bar_window(state: &Entity<AppState>, show_only: bool, cx: &mut
         titlebar: None,
         focus: false,
         show: true,
+        is_movable: true,
         is_resizable: false,
         window_decorations: Some(WindowDecorations::Client),
         window_background: gpui::WindowBackgroundAppearance::Transparent,
         ..Default::default()
     };
-    if let Ok(handle) =
-        cx.open_window(opts, |_, cx| cx.new(|cx| TopBarWindow::new(state_clone.clone(), cx)))
-    {
+    if let Ok(handle) = cx.open_window(opts, |window, cx| {
+        cx.new(|cx| TopBarWindow::new(state_clone.clone(), window, cx))
+    }) {
         state.update(cx, |st, cx| {
             st.top_bar_window = Some(handle);
             st.top_bar_visible = true;
@@ -845,8 +1077,8 @@ pub fn open_layout_viewer(state: &Entity<AppState>, avro_mouse: bool, cx: &mut A
     }
     let state_clone = state.clone();
     let opts = WindowOptions {
-        window_bounds: Some(WindowBounds::centered(size(px(940.), px(520.)), cx)),
-        window_min_size: Some(size(px(660.), px(440.))),
+        window_bounds: Some(WindowBounds::centered(size(px(960.), px(680.)), cx)),
+        window_min_size: Some(size(px(520.), px(380.))),
         kind: WindowKind::Normal,
         app_id: Some("shadhin".to_owned()),
         icon: shadhin_window_icon_64(),

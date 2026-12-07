@@ -13,6 +13,7 @@ pub struct AutocorrectFields<'a> {
     pub filter: &'a Entity<TextField>,
     pub word: &'a Entity<TextField>,
     pub freq: &'a Entity<TextField>,
+    pub overlay_paths: &'a Entity<TextField>,
 }
 
 pub fn render_autocorrect_tab(
@@ -28,8 +29,16 @@ pub fn render_autocorrect_tab(
         filter: ac_filter,
         word: uw_word,
         freq: uw_freq,
+        overlay_paths,
     } = fields;
-    let draft = &state.read(cx).draft;
+    let st_read = state.read(cx);
+    let draft = &st_read.draft;
+    let (seed_words, overlay_words) = st_read.playground_engine.dict_stats();
+    let overlay_status_msg = if overlay_words > 0 {
+        format!("Active Overlay FST: {overlay_words} sanitized local words paired with {seed_words} seed entries.")
+    } else {
+        format!("No local overlay FST loaded ({seed_words} embedded seed words active).")
+    };
     let query = ac_filter.read(cx).text().to_ascii_lowercase();
     let ui_font: SharedString = draft.ui_font.clone().into();
 
@@ -92,6 +101,15 @@ pub fn render_autocorrect_tab(
                         let bangla = b_ent.read(cx).text().trim().to_owned();
                         if !roman.is_empty() && !bangla.is_empty() {
                             st.update(cx, |s, cx| {
+                                let exists = s.draft.autocorrect_rules.iter().any(|(k, _)| k == &roman);
+                                if !exists && s.draft.autocorrect_rules.len() >= bangla_core::MAX_AUTOCORRECT_RULES {
+                                    s.status_message = Some(format!(
+                                        "AutoCorrect rule limit reached ({}). Remove an entry first.",
+                                        bangla_core::MAX_AUTOCORRECT_RULES
+                                    ));
+                                    cx.notify();
+                                    return;
+                                }
                                 s.draft.autocorrect_rules.retain(|(k, _)| k != &roman);
                                 s.draft.autocorrect_rules.insert(0, (roman, bangla));
                                 s.status_message = Some("Added custom AutoCorrect entry.".to_owned());
@@ -140,11 +158,23 @@ pub fn render_autocorrect_tab(
                                     let count = imported.len();
                                     if count > 0 {
                                         st.update(cx, |s, cx| {
+                                            let mut added = 0usize;
+                                            let mut skipped = 0usize;
                                             for (r, b) in imported {
+                                                let exists = s.draft.autocorrect_rules.iter().any(|(k, _)| k == &r);
+                                                if !exists && s.draft.autocorrect_rules.len() >= bangla_core::MAX_AUTOCORRECT_RULES {
+                                                    skipped += 1;
+                                                    continue;
+                                                }
                                                 s.draft.autocorrect_rules.retain(|(k, _)| k != &r);
                                                 s.draft.autocorrect_rules.push((r, b));
+                                                added += 1;
                                             }
-                                            s.status_message = Some(format!("Imported {count} AutoCorrect entries from clipboard TSV."));
+                                            s.status_message = Some(if skipped > 0 {
+                                                format!("Imported {added} AutoCorrect entries ({skipped} skipped at {} limit).", bangla_core::MAX_AUTOCORRECT_RULES)
+                                            } else {
+                                                format!("Imported {added} AutoCorrect entries from clipboard TSV.")
+                                            });
                                             cx.notify();
                                         });
                                     }
@@ -412,6 +442,15 @@ pub fn render_autocorrect_tab(
                         let freq = f_ent.read(cx).text().trim().parse::<u64>().unwrap_or(50_000).max(1);
                         if !word.is_empty() {
                             st.update(cx, |s, cx| {
+                                let exists = s.draft.user_words.iter().any(|(w, _)| w == &word);
+                                if !exists && s.draft.user_words.len() >= bangla_core::MAX_USER_WORDS {
+                                    s.status_message = Some(format!(
+                                        "Custom word limit reached ({}). Remove a word first.",
+                                        bangla_core::MAX_USER_WORDS
+                                    ));
+                                    cx.notify();
+                                    return;
+                                }
                                 s.draft.user_words.retain(|(w, _)| w != &word);
                                 s.draft.user_words.insert(0, (word, freq));
                                 cx.notify();
@@ -434,11 +473,23 @@ pub fn render_autocorrect_tab(
                             let count = imported.len();
                             if count > 0 {
                                 st.update(cx, |s, cx| {
+                                    let mut added = 0usize;
+                                    let mut skipped = 0usize;
                                     for (w, f) in imported {
+                                        let exists = s.draft.user_words.iter().any(|(prev, _)| prev == &w);
+                                        if !exists && s.draft.user_words.len() >= bangla_core::MAX_USER_WORDS {
+                                            skipped += 1;
+                                            continue;
+                                        }
                                         s.draft.user_words.retain(|(prev, _)| prev != &w);
                                         s.draft.user_words.push((w, f));
+                                        added += 1;
                                     }
-                                    s.status_message = Some(format!("Imported {count} user words from clipboard TSV."));
+                                    s.status_message = Some(if skipped > 0 {
+                                        format!("Imported {added} user words ({skipped} skipped at {} limit).", bangla_core::MAX_USER_WORDS)
+                                    } else {
+                                        format!("Imported {added} user words from clipboard TSV.")
+                                    });
                                     cx.notify();
                                 });
                             }
@@ -468,6 +519,70 @@ pub fn render_autocorrect_tab(
         },
     );
 
+    let overlay_fst_card = section_card(
+        "Local Mmapped Wordlist Overlay (`user_dict.fst`)",
+        Some("Compile any local .txt/.tsv wordlists into a zero-copy personal FST (sanitizes NFC, upgrades legacy ত্‌->ৎ, drops ASCII/noise)."),
+        palette,
+    )
+    .child(info_banner(overlay_status_msg, overlay_words > 0, palette))
+    .child(
+        div()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .flex_wrap()
+            .items_end()
+            .gap_2()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(220.))
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(div().text_xs().text_color(palette.text_secondary).child("Local Wordlist Path(s) (comma-separated for multi-file consensus)"))
+                    .child(render_text_field(overlay_paths, "ov-paths-in", palette, window, cx)),
+            )
+            .child(action_button(
+                "ov-build-union",
+                "Build Overlay (All Clean)",
+                true,
+                palette,
+                {
+                    let st = state.clone();
+                    let p_ent = overlay_paths.clone();
+                    move |_, _, cx| {
+                        let spec = p_ent.read(cx).text().trim().to_owned();
+                        st.update(cx, |s, cx| s.build_local_overlay_fst(&spec, 1, cx));
+                    }
+                },
+            ))
+            .child(action_button(
+                "ov-build-cons",
+                "Build Consensus (2+ Files)",
+                false,
+                palette,
+                {
+                    let st = state.clone();
+                    let p_ent = overlay_paths.clone();
+                    move |_, _, cx| {
+                        let spec = p_ent.read(cx).text().trim().to_owned();
+                        st.update(cx, |s, cx| s.build_local_overlay_fst(&spec, 2, cx));
+                    }
+                },
+            ))
+            .child(action_button(
+                "ov-clear-btn",
+                "Remove Overlay",
+                false,
+                palette,
+                {
+                    let st = state.clone();
+                    move |_, _, cx| st.update(cx, |s, cx| s.clear_local_overlay_fst(cx))
+                },
+            )),
+    );
+
     div()
         .w_full()
         .min_w_0()
@@ -477,5 +592,6 @@ pub fn render_autocorrect_tab(
         .child(master_card)
         .child(table_card)
         .child(user_dict_card)
+        .child(overlay_fst_card)
         .into_any_element()
 }

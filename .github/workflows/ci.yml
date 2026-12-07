@@ -21,7 +21,7 @@ jobs:
       - name: Install C / Fcitx5 & Linux GPUI build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential cmake pkg-config libfcitx5core-dev libfcitx5utils-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev
+          sudo apt-get install -y build-essential cmake pkg-config libfcitx5core-dev libfcitx5utils-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev rpm desktop-file-utils squashfs-tools
 
       - name: Run Rust workspace unit, property & adapter tests
         run: cargo test --workspace --all-targets
@@ -57,14 +57,24 @@ jobs:
       - name: Run dependency license hygiene audit
         run: cargo metadata --format-version=1 | python3 scripts/audit_licenses.py
 
-      - name: Build zero-setup Linux Debian package (.deb)
-        run: make deb REQUIRE_GUI_LINK=1
+      - name: Validate Linux manifests & build .deb, .rpm, AppDir, Arch PKGBUILD & portable tarball
+        run: |
+          make desktop-validate
+          make deb REQUIRE_GUI_LINK=1
+          make rpm REQUIRE_GUI_LINK=1
+          make appdir REQUIRE_GUI_LINK=1
+          make arch-pkg
+          make dist REQUIRE_GUI_LINK=1
 
-      - name: Upload Linux .deb Package Artifact
+      - name: Upload Linux Packages (.deb, .rpm, .tar.gz)
         uses: actions/upload-artifact@v4
         with:
-          name: shadhin-linux-amd64-deb
-          path: target/dist/shadhin_*.deb
+          name: shadhin-linux-packages
+          path: |
+            target/dist/shadhin_*.deb
+            target/dist/shadhin-*.rpm
+            target/dist/shadhin-*.tar.gz
+            target/dist/arch-pkg/PKGBUILD
 
   windows-tsf:
     runs-on: windows-latest
@@ -124,7 +134,9 @@ jobs:
       - name: Build & test macOS Voice, IMK & GUI (`bangla-gui`)
         run: |
           cargo test -p bangla-core -p bangla-ffi -p bangla-voice -p bangla-gui-support -p bangla-gui --lib
-          cargo check -p bangla-gui
+          cargo run --release -p bangla-dict-builder -- --input data/bn_words.tsv --output target/bn_seed.fst
+          cargo build --release -p bangla-gui -p bangla-voice --target aarch64-apple-darwin
+          cargo build --release -p bangla-gui -p bangla-voice --target x86_64-apple-darwin
 
       - name: Build Universal Binary Shadhin.app, verify entitlements & package .pkg
         run: |
@@ -133,6 +145,8 @@ jobs:
           plutil -lint target/Shadhin.app/Contents/Info.plist
           codesign --verify --deep --strict target/Shadhin.app
           ./platforms/macos-imk/scripts/package-macos-pkg.sh
+          plutil -lint target/macos-pkg-stage/Applications/Shadhin.app/Contents/Info.plist
+          codesign --verify --deep --strict target/macos-pkg-stage/Applications/Shadhin.app
           pkgutil --check-signature target/dist/Shadhin-macOS-Universal.pkg || test -f target/dist/Shadhin-macOS-Universal.pkg
 
       - name: Upload macOS Installer Artifact

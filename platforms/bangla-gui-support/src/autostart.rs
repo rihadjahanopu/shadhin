@@ -1,3 +1,4 @@
+#[cfg(unix)]
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -12,7 +13,7 @@ pub fn generate_xdg_desktop_entry(exe_path: &Path) -> String {
          Exec=\"{escaped}\" --tray\n\
          Icon=shadhin\n\
          Terminal=false\n\
-         Categories=Utility;Settings;\n\
+         Categories=Utility;\n\
          StartupWMClass=shadhin\n\
          X-GNOME-Autostart-enabled=true\n"
     )
@@ -45,10 +46,60 @@ pub fn generate_launch_agent_plist(exe_path: &Path) -> String {
     )
 }
 
+/// Resolves the persistent executable path for OS startup registration (respecting AppImage).
+fn resolve_autostart_exe(current_exe: PathBuf, appimage_env: Option<std::ffi::OsString>) -> PathBuf {
+    #[cfg(all(unix, not(target_os = "macos")))]
+    if let Some(appimage) = appimage_env.filter(|v| !v.is_empty()) {
+        let p = PathBuf::from(appimage);
+        if p.is_file() {
+            return p;
+        }
+    }
+    #[cfg(not(all(unix, not(target_os = "macos"))))]
+    let _ = appimage_env;
+    current_exe
+}
+
 /// Enables or disables OS-native per-user startup registration without elevation.
 pub fn apply_run_at_startup(enabled: bool) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    apply_run_at_startup_for_exe(&exe, enabled)
+    let persistent_exe = resolve_autostart_exe(exe, std::env::var_os("APPIMAGE"));
+    apply_run_at_startup_for_exe(&persistent_exe, enabled)
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn apply_xdg_autostart_in_dirs(
+    autostart_dir: &Path,
+    system_autostart_dirs: &[&Path],
+    exe_path: &Path,
+    enabled: bool,
+) -> Result<(), String> {
+    // Clean legacy `bangla-ime.desktop` autostart entry so only one tray host runs per user.
+    let legacy_file = autostart_dir.join("bangla-ime.desktop");
+    if legacy_file.exists() {
+        let _ = fs::remove_file(&legacy_file);
+    }
+    let desktop_file = autostart_dir.join("shadhin.desktop");
+    if enabled {
+        fs::create_dir_all(autostart_dir).map_err(|e| e.to_string())?;
+        fs::write(&desktop_file, generate_xdg_desktop_entry(exe_path))
+            .map_err(|e| e.to_string())?;
+    } else if system_autostart_dirs
+        .iter()
+        .any(|dir| dir.join("shadhin.desktop").is_file())
+    {
+        // Mask `/etc/xdg/autostart/shadhin.desktop` per the XDG Autostart spec when disabling
+        // autostart on packaged (.deb/.rpm/Arch/--system) installs.
+        fs::create_dir_all(autostart_dir).map_err(|e| e.to_string())?;
+        fs::write(
+            &desktop_file,
+            "[Desktop Entry]\nType=Application\nName=Shadhin\nHidden=true\n",
+        )
+        .map_err(|e| e.to_string())?;
+    } else if desktop_file.exists() {
+        fs::remove_file(&desktop_file).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 pub fn apply_run_at_startup_for_exe(exe_path: &Path, enabled: bool) -> Result<(), String> {
@@ -60,20 +111,15 @@ pub fn apply_run_at_startup_for_exe(exe_path: &Path, enabled: bool) -> Result<()
             .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
             .ok_or_else(|| "Unable to determine XDG autostart directory".to_owned())?
             .join("autostart");
-        // Clean legacy `bangla-ime.desktop` autostart entry so only one tray host runs per user.
-        let legacy_file = autostart_dir.join("bangla-ime.desktop");
-        if legacy_file.exists() {
-            let _ = fs::remove_file(&legacy_file);
-        }
-        let desktop_file = autostart_dir.join("shadhin.desktop");
-        if enabled {
-            fs::create_dir_all(&autostart_dir).map_err(|e| e.to_string())?;
-            fs::write(&desktop_file, generate_xdg_desktop_entry(exe_path))
-                .map_err(|e| e.to_string())?;
-        } else if desktop_file.exists() {
-            fs::remove_file(&desktop_file).map_err(|e| e.to_string())?;
-        }
-        Ok(())
+        apply_xdg_autostart_in_dirs(
+            &autostart_dir,
+            &[
+                Path::new("/etc/xdg/autostart"),
+                Path::new("/usr/local/etc/xdg/autostart"),
+            ],
+            exe_path,
+            enabled,
+        )
     }
 
     #[cfg(target_os = "macos")]
@@ -95,8 +141,11 @@ pub fn apply_run_at_startup_for_exe(exe_path: &Path, enabled: bool) -> Result<()
 
     #[cfg(target_os = "windows")]
     {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let _ = std::process::Command::new("reg")
             .args(["delete", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v", "BanglaIME", "/f"])
+            .creation_flags(CREATE_NO_WINDOW)
             .status();
         let exe_str = format!("\"{}\" --tray", exe_path.display());
         let status = if enabled {
@@ -112,6 +161,7 @@ pub fn apply_run_at_startup_for_exe(exe_path: &Path, enabled: bool) -> Result<()
                     &exe_str,
                     "/f",
                 ])
+                .creation_flags(CREATE_NO_WINDOW)
                 .status()
         } else {
             std::process::Command::new("reg")
@@ -122,6 +172,7 @@ pub fn apply_run_at_startup_for_exe(exe_path: &Path, enabled: bool) -> Result<()
                     "Shadhin",
                     "/f",
                 ])
+                .creation_flags(CREATE_NO_WINDOW)
                 .status()
         }
         .map_err(|e| e.to_string())?;
@@ -149,5 +200,30 @@ mod tests {
         assert!(plist.contains("<string>/usr/bin/shadhin</string>"));
         assert!(plist.contains("<string>--tray</string>"));
         assert!(plist.contains("<key>RunAtLoad</key>"));
+
+        let fallback = PathBuf::from("/tmp/.mount_Shadhin/usr/bin/shadhin");
+        assert_eq!(resolve_autostart_exe(fallback.clone(), None), fallback);
+
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            let tmp = std::env::temp_dir().join(format!("shadhin_autostart_{}", std::process::id()));
+            let user_auto = tmp.join("user-autostart");
+            let sys_auto = tmp.join("etc-autostart");
+            let _ = fs::create_dir_all(&sys_auto);
+            fs::write(sys_auto.join("shadhin.desktop"), "[Desktop Entry]\nName=Shadhin\n").expect("sys");
+
+            apply_xdg_autostart_in_dirs(&user_auto, &[sys_auto.as_path()], exe, false)
+                .expect("disable overrides system autostart");
+            let masked = fs::read_to_string(user_auto.join("shadhin.desktop")).expect("masked");
+            assert!(masked.contains("Hidden=true"));
+
+            apply_xdg_autostart_in_dirs(&user_auto, &[sys_auto.as_path()], exe, true)
+                .expect("enable writes exec");
+            let enabled_txt = fs::read_to_string(user_auto.join("shadhin.desktop")).expect("enabled");
+            assert!(enabled_txt.contains("Exec=\"/usr/bin/shadhin\" --tray"));
+            assert!(!enabled_txt.contains("Hidden=true"));
+
+            let _ = fs::remove_dir_all(&tmp);
+        }
     }
 }

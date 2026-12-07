@@ -6,6 +6,7 @@ license.workspace = true
 description = "Offline FST dictionary compiler for bangla-core"
 
 [dependencies]
+bangla-core = { path = "../bangla-core" }
 fst.workspace = true
 thiserror.workspace = true
 unicode-normalization.workspace = true

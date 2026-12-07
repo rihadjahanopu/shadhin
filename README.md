@@ -45,12 +45,15 @@ After installing on any OS, Bangla IME starts in **English pass-through** and re
 - Press **`Ctrl+Shift+L`** to cycle **Phonetic → Probhat → Jatiya** live
 - Press **`F7`** (or **`Ctrl+Alt+V`**) to toggle offline **Voice Dictation**
 
-| Platform                  | Zero-Setup Installer / Command                                                                                                           | Notes                                                                               |
-| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| **Linux (Debian/Ubuntu)** | `make deb && sudo apt install ./target/dist/bangla-ime_*.deb`                                                                            | Auto-registers GNOME IBus `bangla-phonetic` + tray autostart                        |
-| **Linux (From Source)**   | `./scripts/install-linux.sh`                                                                                                             | Non-root `~/.local` install + auto `gsettings` IBus activation                      |
-| **Windows 10/11 (x64)**   | `BanglaIME-Setup-Windows-x64.exe` (`platforms/windows-tsf/installer/BanglaIME.iss`) or `./platforms/windows-tsf/scripts/install-tsf.ps1` | Registers TSF COM DLL, sets AppContainer ACLs & activates `bn-BD` via `input.dll`   |
-| **macOS (Universal)**     | `BanglaIME-macOS-Universal.pkg` (`./platforms/macos-imk/scripts/package-macos-pkg.sh`)                                                   | Installs to `/Library/Input Methods/BanglaIME.app` & registers via Carbon HIToolbox |
+| Platform                                | Zero-Setup Installer / Command                                                                                                      | Notes                                                                                |
+| --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| **Debian / Ubuntu / Mint / Deepin**     | `make deb && sudo apt install ./target/dist/shadhin_*.deb`                                                                          | Installs Fcitx5 + IBus + Wayland + tray & auto-configures session                    |
+| **Fedora / RHEL / openSUSE / Mageia**   | `make rpm && sudo dnf install ./target/dist/shadhin-*.rpm` (or `zypper install`)                                                    | RPM with distro-aware libxcb/libxkbcommon/Fcitx5/IBus integration                    |
+| **Arch / Manjaro / EndeavourOS**        | `make arch-pkg && (cd target/dist/arch-pkg && makepkg -si)`                                                                         | Native `PKGBUILD` + `shadhin.install` hooks                                          |
+| **Universal Linux (AppImage / Tarball)**| `make appimage` or `make dist` (unpack & run `./install.sh`)                                                                        | Works across NixOS, Void, Alpine, immutable Fedora Silverblue/Bazzite, SteamOS, etc. |
+| **Linux (Non-root From Source)**        | `./scripts/install-linux.sh`                                                                                                        | Rootless `~/.local` install + auto Fcitx5/IBus/Wayland setup                         |
+| **Windows 10/11 (x64)**                 | `Shadhin-Setup-Windows-x64.exe` (`platforms/windows-tsf/installer/Shadhin.iss`) or `./platforms/windows-tsf/scripts/install-tsf.ps1` | Registers TSF COM DLL, sets AppContainer ACLs & activates `bn-BD` via `input.dll`    |
+| **macOS (Universal)**                   | `Shadhin-macOS-Universal.pkg` (`./platforms/macos-imk/scripts/package-macos-pkg.sh`)                                                | Installs to `/Library/Input Methods/Shadhin.app` & registers via Carbon HIToolbox    |
 
 ### Developer Commands
 
@@ -58,8 +61,11 @@ After installing on any OS, Bangla IME starts in **English pass-through** and re
 # Run full workspace CI (Clippy, safety audit, FFI smoke test, tests, license audit)
 make ci
 
-# Check local toolchain and OS dev packages
+# Check local toolchain, distro dependencies & packaging tools
 make doctor
+
+# Build all available Linux distro packages (.tar.gz, AppDir, PKGBUILD, .deb, .rpm, .AppImage)
+make packages
 ```
 
 ### Offline Voice Dictation Setup (~86 MB permissive weights, zero external binaries)

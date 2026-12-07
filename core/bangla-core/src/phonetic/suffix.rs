@@ -56,6 +56,7 @@ pub(crate) fn synthesize_inflected_candidates(
     dict: &Dict,
     tr: &PhoneticTransliterator,
     limit: usize,
+    min_suffix_len: usize,
 ) -> Vec<String> {
     if raw_ascii.len() < 5 || limit == 0 {
         return Vec::new();
@@ -63,6 +64,9 @@ pub(crate) fn synthesize_inflected_candidates(
 
     let mut out = Vec::new();
     for &(roman_suffix, bn_suffix) in PRODUCTIVE_SUFFIXES {
+        if roman_suffix.len() < min_suffix_len {
+            continue;
+        }
         let Some(stem_ascii) = raw_ascii.strip_suffix(roman_suffix) else {
             continue;
         };

@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
-use bangla_core::{Engine, EngineAction, LayoutKind, Modifiers, VoiceIpcFrame, VoiceIpcOp, VoiceIpcSubscriber};
+use bangla_core::{Engine, EngineAction, LayoutKind, VoiceIpcFrame, VoiceIpcOp, VoiceIpcSubscriber};
 use zbus::zvariant::{Array, Dict, OwnedObjectPath, OwnedValue, Signature, StructureBuilder, Value};
 use zbus::{interface, object_server::SignalEmitter, Connection};
 
@@ -115,28 +115,15 @@ impl IbusSessionState {
     }
 
     pub fn process_key(&mut self, keyval: u32, _keycode: u32, state: u32) -> (bool, Vec<IbusCommand>) {
-        let is_press = (state & crate::keymap::IBUS_RELEASE_MASK) == 0;
-        let voice_hk = self.engine.config().voice_hotkey;
-        if let Some(fn_idx) = voice_hk.fn_key_number() {
-            if keyval == 0xFFBE + u32::from(fn_idx - 1) {
-                if is_press {
-                    self.voice_sub.request_toggle_listening();
-                }
-                return (true, Vec::new());
-            }
-        }
         let Some(ev) = translate_ibus_key(keyval, state) else {
             return (false, Vec::new());
         };
-        if voice_hk.matches_combo(
-            ev.ascii,
-            ev.modifiers.contains(Modifiers::CTRL),
-            ev.modifiers.contains(Modifiers::ALT),
-            ev.modifiers.contains(Modifiers::SHIFT),
-            ev.modifiers.contains(Modifiers::SUPER),
-        ) {
+        if let Some(cmd) = self
+            .engine
+            .match_host_command(ev.code, ev.ascii, ev.modifiers)
+        {
             if ev.is_press {
-                self.voice_sub.request_toggle_listening();
+                self.voice_sub.request_command(cmd);
             }
             return (true, Vec::new());
         }
@@ -343,12 +330,24 @@ pub fn encode_ibus_lookup_table(candidates: &[String], cursor: u32) -> zbus::Res
 /// Live `org.freedesktop.IBus.Engine` D-Bus object for a single input context.
 pub struct BanglaIbusEngine {
     state: Arc<Mutex<IbusSessionState>>,
+    object_path: Option<String>,
+    active_paths: Option<Arc<Mutex<Vec<String>>>>,
 }
 
 impl BanglaIbusEngine {
     pub fn new() -> Self {
         Self {
             state: Arc::new(Mutex::new(IbusSessionState::new())),
+            object_path: None,
+            active_paths: None,
+        }
+    }
+
+    pub fn with_registration(object_path: String, active_paths: Arc<Mutex<Vec<String>>>) -> Self {
+        Self {
+            state: Arc::new(Mutex::new(IbusSessionState::new())),
+            object_path: Some(object_path),
+            active_paths: Some(active_paths),
         }
     }
 
@@ -478,7 +477,18 @@ impl BanglaIbusEngine {
         Self::emit_commands(&emitter, cmds).await
     }
 
-    async fn destroy(&self) -> zbus::fdo::Result<()> {
+    async fn destroy(&self, #[zbus(object_server)] server: &zbus::ObjectServer) -> zbus::fdo::Result<()> {
+        if let Ok(mut guard) = self.state.lock() {
+            let _ = guard.reset_or_focus_out();
+        }
+        if let Some(ref path) = self.object_path {
+            if let Some(ref paths_arc) = self.active_paths {
+                if let Ok(mut paths) = paths_arc.lock() {
+                    paths.retain(|p| p != path);
+                }
+            }
+            let _ = server.remove::<BanglaIbusEngine, _>(path.as_str()).await;
+        }
         Ok(())
     }
 
@@ -653,7 +663,7 @@ impl BanglaIbusFactory {
     ) -> zbus::fdo::Result<OwnedObjectPath> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let path_str = format!("/org/freedesktop/IBus/Engine/{id}");
-        let engine = BanglaIbusEngine::new();
+        let engine = BanglaIbusEngine::with_registration(path_str.clone(), self.active_paths.clone());
         if engine_name.contains("probhat") {
             if let Ok(mut guard) = engine.state.lock() {
                 guard.pin_layout(LayoutKind::Probhat);
@@ -848,5 +858,11 @@ mod tests {
         let (bn_consumed, bn_cmds) = session.process_key(b'k' as u32, 0, 0);
         assert!(bn_consumed);
         assert!(!bn_cmds.is_empty());
+
+        // Shift+F7 must NOT trigger voice toggle, whereas unmodified F7 does.
+        let (shift_f7_consumed, _) = session.process_key(0xFFC4, 0, crate::keymap::IBUS_SHIFT_MASK);
+        assert!(!shift_f7_consumed);
+        let (plain_f7_consumed, _) = session.process_key(0xFFC4, 0, 0);
+        assert!(plain_f7_consumed);
     }
 }

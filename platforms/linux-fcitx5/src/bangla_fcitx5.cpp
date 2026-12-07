@@ -1,7 +1,9 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
 
 #include "bangla_fcitx5.h"
+#include "bangla_fcitx5_util.h"
 
+#include <fcitx-utils/event.h>
 #include <fcitx-utils/key.h>
 #include <fcitx-utils/keysym.h>
 #include <fcitx-utils/textformatflags.h>
@@ -10,6 +12,7 @@
 #include <fcitx/inputpanel.h>
 #include <fcitx/text.h>
 
+#include <ctime>
 #include <memory>
 #include <string>
 #include <vector>
@@ -20,28 +23,33 @@ namespace {
 
 class BanglaCandidateWord final : public fcitx::CandidateWord {
 public:
-    BanglaCandidateWord(BanglaEngine* engine, size_t index, std::string word_text)
-        : engine_(engine), index_(index) {
+    BanglaCandidateWord(fcitx::FactoryFor<BanglaSession>* factory, size_t index, std::string word_text)
+        : factory_(factory), index_(index) {
         setText(fcitx::Text(word_text));
     }
 
     void select(fcitx::InputContext* ic) const override {
-        if (!engine_ || !ic) {
+        if (!factory_ || !ic) {
             return;
         }
-        const BanglaOutput out = bangla_engine_select_candidate(engine_, index_);
+        auto* session = ic->propertyFor(factory_);
+        if (!session || !session->handle()) {
+            return;
+        }
+        const BanglaOutput out = bangla_engine_select_candidate(session->handle(), index_);
         if (out.status == BANGLA_OK && out.consume) {
             ic->inputPanel().reset();
             ic->updatePreedit();
             if (out.commit_utf8 && out.commit_len > 0) {
                 ic->commitString(std::string(reinterpret_cast<const char*>(out.commit_utf8), out.commit_len));
             }
+            session->setCandidatesVisible(false);
             ic->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
         }
     }
 
 private:
-    BanglaEngine* engine_;
+    fcitx::FactoryFor<BanglaSession>* factory_;
     size_t index_;
 };
 
@@ -155,7 +163,11 @@ uint8_t layoutFromEntry(const fcitx::InputMethodEntry& entry) {
     return BANGLA_LAYOUT_PHONETIC;
 }
 
-void applyCandidateList(fcitx::InputContext* ic, BanglaSession* session, const BanglaOutput& out) {
+void applyCandidateList(
+    fcitx::InputContext* ic,
+    fcitx::FactoryFor<BanglaSession>* factory,
+    BanglaSession* session,
+    const BanglaOutput& out) {
     if (!ic || !session) {
         return;
     }
@@ -177,7 +189,7 @@ void applyCandidateList(fcitx::InputContext* ic, BanglaSession* session, const B
         if (ptr && len > 0) {
             std::string word(reinterpret_cast<const char*>(ptr), len);
             labels.push_back(std::to_string(i + 1) + ". ");
-            cands->append<BanglaCandidateWord>(session->handle(), i, std::move(word));
+            cands->append<BanglaCandidateWord>(factory, i, std::move(word));
         }
     }
     if (cands->empty()) {
@@ -219,9 +231,33 @@ BanglaEnginePlugin::BanglaEnginePlugin(fcitx::Instance* instance)
 }
 
 BanglaEnginePlugin::~BanglaEnginePlugin() {
+    voice_timer_.reset();
     if (voice_client_) {
         bangla_voice_client_free(voice_client_);
         voice_client_ = nullptr;
+    }
+}
+
+void BanglaEnginePlugin::ensureVoiceTimer() {
+    if (!instance_) {
+        return;
+    }
+    if (!voice_timer_) {
+        voice_timer_ = instance_->eventLoop().addTimeEvent(
+            CLOCK_MONOTONIC,
+            fcitx::now(CLOCK_MONOTONIC) + 40000ULL,
+            1000ULL,
+            [this](fcitx::EventSourceTime* src, uint64_t) {
+                if (auto* ic = instance_->lastFocusedInputContext(); ic && ic->hasFocus()) {
+                    pollVoiceEvents(ic);
+                }
+                if (src) {
+                    src->setNextInterval(40000ULL);
+                }
+                return true;
+            });
+    } else {
+        voice_timer_->setEnabled(true);
     }
 }
 
@@ -238,6 +274,7 @@ void BanglaEnginePlugin::activate(const fcitx::InputMethodEntry& entry, fcitx::I
     if (voice_client_) {
         bangla_voice_client_sync_baseline(voice_client_);
     }
+    ensureVoiceTimer();
 }
 
 void BanglaEnginePlugin::keyEvent(const fcitx::InputMethodEntry& entry, fcitx::KeyEvent& event) {
@@ -246,22 +283,11 @@ void BanglaEnginePlugin::keyEvent(const fcitx::InputMethodEntry& entry, fcitx::K
     }
     auto* ic = event.inputContext();
     pollVoiceEvents(ic);
-    if (voice_client_) {
-        const auto sym = event.key().sym();
-        const auto states = event.key().states();
-        const bool isCtrlAltV = states.test(fcitx::KeyState::Ctrl) &&
-                                states.test(fcitx::KeyState::Alt) &&
-                                (sym == 'v' || sym == 'V');
-        if (sym == FcitxKey_F7 || isCtrlAltV) {
-            bangla_voice_client_request_toggle(voice_client_);
-            event.filterAndAccept();
-            return;
-        }
-    }
     auto* session = ic ? ic->propertyFor(&factory_) : nullptr;
     if (!session || !session->handle()) {
         return;
     }
+    session->setLastVoiceChars(0);
 
     const uint8_t entryLayout = layoutFromEntry(entry);
     if (session->updateEntryLayout(entryLayout)) {
@@ -273,23 +299,34 @@ void BanglaEnginePlugin::keyEvent(const fcitx::InputMethodEntry& entry, fcitx::K
         return;
     }
 
+    if (voice_client_) {
+        const int32_t hostCmd = bangla_engine_match_host_command(session->handle(), kev);
+        if (hostCmd != BANGLA_CMD_NONE) {
+            bangla_voice_client_send_command(voice_client_, static_cast<uint8_t>(hostCmd));
+            event.filterAndAccept();
+            return;
+        }
+    }
+
     const BanglaOutput out = bangla_engine_process_key(session->handle(), kev);
     if (out.status != BANGLA_OK) {
         return;
     }
     if (!out.consume) {
         if (ic && (out.candidate_count > 0 || session->candidatesVisible())) {
-            applyCandidateList(ic, session, out);
+            applyCandidateList(ic, &factory_, session, out);
             ic->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
         }
-        if (ic && kev.keyval == BANGLA_KEY_FUNCTION) {
+        if (ic && (kev.keyval == BANGLA_KEY_FUNCTION ||
+                   (kev.modifiers & (BANGLA_MOD_CTRL | BANGLA_MOD_ALT | BANGLA_MOD_SUPER | BANGLA_MOD_SHIFT)) != 0)) {
             ic->updateUserInterface(fcitx::UserInterfaceComponent::StatusArea);
         }
         return;
     }
 
     applyOutput(ic, session, out);
-    if (ic && (kev.keyval == BANGLA_KEY_FUNCTION || (kev.modifiers & (BANGLA_MOD_CTRL | BANGLA_MOD_SHIFT)) != 0)) {
+    if (ic && (kev.keyval == BANGLA_KEY_FUNCTION ||
+               (kev.modifiers & (BANGLA_MOD_CTRL | BANGLA_MOD_ALT | BANGLA_MOD_SUPER | BANGLA_MOD_SHIFT)) != 0)) {
         ic->updateUserInterface(fcitx::UserInterfaceComponent::StatusArea);
     }
     event.filterAndAccept();
@@ -301,6 +338,7 @@ void BanglaEnginePlugin::reset(const fcitx::InputMethodEntry&, fcitx::InputConte
     if (session && session->handle()) {
         bangla_engine_reset(session->handle());
         session->setCandidatesVisible(false);
+        session->setLastVoiceChars(0);
     }
     if (ic) {
         ic->inputPanel().reset();
@@ -317,6 +355,10 @@ void BanglaEnginePlugin::deactivate(const fcitx::InputMethodEntry& entry, fcitx:
         if (out.status == BANGLA_OK && out.commit_utf8 && out.commit_len > 0 && ic) {
             ic->commitString(std::string(reinterpret_cast<const char*>(out.commit_utf8), out.commit_len));
         }
+        session->setLastVoiceChars(0);
+    }
+    if (voice_timer_) {
+        voice_timer_->setEnabled(false);
     }
     reset(entry, event);
 }
@@ -336,7 +378,7 @@ void BanglaEnginePlugin::applyOutput(fcitx::InputContext* ic, BanglaSession* ses
         std::string preeditStr(reinterpret_cast<const char*>(out.preedit_utf8), out.preedit_len);
         fcitx::Text preedit;
         preedit.append(preeditStr, fcitx::TextFormatFlag::Underline);
-        preedit.setCursor(static_cast<int>(preeditStr.size()));
+        preedit.setCursor(utf8ByteOffsetForChars(preeditStr, out.cursor_chars));
         if (ic->capabilityFlags().test(fcitx::CapabilityFlag::Preedit)) {
             ic->inputPanel().setClientPreedit(preedit);
         } else {
@@ -344,7 +386,7 @@ void BanglaEnginePlugin::applyOutput(fcitx::InputContext* ic, BanglaSession* ses
         }
     }
 
-    applyCandidateList(ic, session, out);
+    applyCandidateList(ic, &factory_, session, out);
 
     ic->updatePreedit();
     ic->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
@@ -377,6 +419,7 @@ void BanglaEnginePlugin::pollVoiceEvents(fcitx::InputContext* ic) {
     if (!voice_client_ || !ic) {
         return;
     }
+    auto* session = ic->propertyFor(&factory_);
     BanglaVoiceEvent vev{};
     while (bangla_voice_client_poll(voice_client_, &vev) == 1) {
         std::string txt;
@@ -405,12 +448,15 @@ void BanglaEnginePlugin::pollVoiceEvents(fcitx::InputContext* ic) {
             ic->updatePreedit();
             if (!txt.empty()) {
                 ic->commitString(txt);
-                last_voice_chars_ = static_cast<uint32_t>(txt.size());
+                if (session) {
+                    session->setLastVoiceChars(static_cast<uint32_t>(countUtf8Chars(txt)));
+                }
             }
         } else if (vev.op == BANGLA_VOICE_UNDO_LAST) {
-            if (last_voice_chars_ > 0) {
-                ic->deleteSurroundingText(-static_cast<int>(last_voice_chars_), last_voice_chars_);
-                last_voice_chars_ = 0;
+            if (session && session->lastVoiceChars() > 0) {
+                const uint32_t nchars = session->lastVoiceChars();
+                ic->deleteSurroundingText(-static_cast<int>(nchars), nchars);
+                session->setLastVoiceChars(0);
             }
         }
     }

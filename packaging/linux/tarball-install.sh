@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+MODE="user"
+if [[ "${1:-}" == "--system" ]]; then
+  MODE="system"
+fi
+
+if [[ "$MODE" == "system" ]]; then
+  PREFIX="${PREFIX:-/usr/local}"
+  BIN="$PREFIX/bin"
+  LIB="$PREFIX/lib"
+  SHARE="$PREFIX/share"
+  if [[ -d /usr/lib64/fcitx5 && "$PREFIX" == "/usr" ]]; then
+    LIB="$PREFIX/lib64"
+  fi
+
+  install -d \
+    "$BIN" "$LIB/shadhin" "$SHARE/shadhin" "$SHARE/ibus/component" \
+    "$SHARE/applications" "$SHARE/icons/hicolor/scalable/apps" \
+    "$SHARE/icons/hicolor/scalable/status" "$SHARE/pixmaps"
+
+  install -m 755 "$HERE/bin/bangla-ibus" "$LIB/shadhin/bangla-ibus"
+  install -m 755 "$HERE/bin/bangla-wayland" "$BIN/bangla-wayland"
+  install -m 755 "$HERE/bin/bangla-voice-cli" "$BIN/bangla-voice-cli"
+  install -m 755 "$HERE/bin/shadhin-enable-input" "$BIN/shadhin-enable-input"
+  if [[ -x "$HERE/bin/shadhin" ]]; then
+    install -m 755 "$HERE/bin/shadhin" "$BIN/shadhin"
+  fi
+  sed "s|/usr/lib/shadhin/bangla-ibus|$LIB/shadhin/bangla-ibus|g" \
+    "$HERE/share/ibus/component/shadhin.xml" > "$SHARE/ibus/component/shadhin.xml"
+  sed "s|^Exec=.*|Exec=$BIN/shadhin|" \
+    "$HERE/share/applications/shadhin.desktop" > "$SHARE/applications/shadhin.desktop"
+  chmod 644 "$SHARE/ibus/component/shadhin.xml" "$SHARE/applications/shadhin.desktop"
+
+  install -m 644 "$HERE/share/shadhin/bn_seed.fst" "$SHARE/shadhin/bn_seed.fst"
+  install -m 644 "$HERE/share/icons/hicolor/scalable/apps/shadhin.svg" "$SHARE/icons/hicolor/scalable/apps/shadhin.svg"
+  install -m 644 "$HERE/share/icons/hicolor/scalable/status/shadhin.svg" "$SHARE/icons/hicolor/scalable/status/shadhin.svg"
+  install -m 644 "$HERE/share/icons/hicolor/scalable/apps/fcitx-shadhin.svg" "$SHARE/icons/hicolor/scalable/apps/fcitx-shadhin.svg"
+  install -m 644 "$HERE/share/pixmaps/shadhin.svg" "$SHARE/pixmaps/shadhin.svg"
+
+  if [[ -f "$HERE/lib/fcitx5/libshadhin.so" ]]; then
+    fcitx_dir="$LIB/fcitx5"
+    if command -v pkg-config >/dev/null 2>&1; then
+      pc_dir="$(pkg-config --variable=addondir Fcitx5Core 2>/dev/null || true)"
+      if [[ -n "$pc_dir" ]]; then
+        fcitx_dir="$PREFIX${pc_dir#/usr}"
+      fi
+    fi
+    install -d "$fcitx_dir" "$SHARE/fcitx5/addon" "$SHARE/fcitx5/inputmethod"
+    install -m 755 "$HERE/lib/fcitx5/libshadhin.so" "$fcitx_dir/libshadhin.so"
+    install -m 644 "$HERE/share/fcitx5/addon/shadhin.conf" "$SHARE/fcitx5/addon/shadhin.conf"
+    install -m 644 "$HERE/share/fcitx5/inputmethod/shadhin.conf" "$SHARE/fcitx5/inputmethod/shadhin.conf"
+  fi
+  if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database -q "$SHARE/applications" || true
+  fi
+  if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+    gtk-update-icon-cache -q -t -f "$SHARE/icons/hicolor" || true
+  fi
+  if [[ -d /etc/xdg/autostart ]]; then
+    SYSCONFDIR="${SYSCONFDIR:-/etc}"
+    install -d "$SYSCONFDIR/xdg/autostart"
+    printf '[Desktop Entry]\nType=Application\nName=Shadhin Input Setup\nComment=Enables Shadhin input source for zero-setup F12 typing\nExec=%s/shadhin-enable-input --no-gui\nTerminal=false\nNoDisplay=true\nX-GNOME-Autostart-enabled=true\n' \
+      "$BIN" > "$SYSCONFDIR/xdg/autostart/shadhin-setup.desktop"
+    printf '[Desktop Entry]\nType=Application\nName=Shadhin\nComment=Offline Bengali Input Method & Voice\nExec=%s/shadhin --tray\nIcon=shadhin\nTerminal=false\nCategories=Utility;\nStartupWMClass=shadhin\nX-GNOME-Autostart-enabled=true\n' \
+      "$BIN" > "$SYSCONFDIR/xdg/autostart/shadhin.desktop"
+    chmod 644 "$SYSCONFDIR/xdg/autostart/shadhin-setup.desktop" "$SYSCONFDIR/xdg/autostart/shadhin.desktop"
+  fi
+  echo "System installation complete in $PREFIX (run 'shadhin-enable-input --force' in your desktop session or log back in)."
+else
+  BIN="${XDG_BIN_HOME:-$HOME/.local/bin}"
+  SHARE="${XDG_DATA_HOME:-$HOME/.local/share}"
+  CFG="${XDG_CONFIG_HOME:-$HOME/.config}"
+
+  install -d \
+    "$BIN" "$SHARE/shadhin" "$SHARE/ibus/component" "$SHARE/applications" \
+    "$SHARE/icons/hicolor/scalable/apps" "$SHARE/icons/hicolor/scalable/status" "$CFG/autostart"
+
+  install -m 755 "$HERE/bin/bangla-ibus" "$BIN/bangla-ibus"
+  install -m 755 "$HERE/bin/bangla-wayland" "$BIN/bangla-wayland"
+  install -m 755 "$HERE/bin/bangla-voice-cli" "$BIN/bangla-voice-cli"
+  install -m 755 "$HERE/bin/shadhin-enable-input" "$BIN/shadhin-enable-input"
+  if [[ -x "$HERE/bin/shadhin" ]]; then
+    install -m 755 "$HERE/bin/shadhin" "$BIN/shadhin"
+  fi
+  sed "s|/usr/lib/shadhin/bangla-ibus|$BIN/bangla-ibus|g" \
+    "$HERE/share/ibus/component/shadhin.xml" > "$SHARE/ibus/component/shadhin.xml"
+  sed "s|^Exec=.*|Exec=$BIN/shadhin|" \
+    "$HERE/share/applications/shadhin.desktop" > "$SHARE/applications/shadhin.desktop"
+  sed "s|^Exec=.*|Exec=$BIN/shadhin --tray|" \
+    "$HERE/share/applications/shadhin.desktop" > "$CFG/autostart/shadhin.desktop"
+  chmod 644 "$SHARE/ibus/component/shadhin.xml" "$SHARE/applications/shadhin.desktop" "$CFG/autostart/shadhin.desktop"
+
+  install -m 644 "$HERE/share/shadhin/bn_seed.fst" "$SHARE/shadhin/bn_seed.fst"
+  install -m 644 "$HERE/share/icons/hicolor/scalable/apps/shadhin.svg" "$SHARE/icons/hicolor/scalable/apps/shadhin.svg"
+  install -m 644 "$HERE/share/icons/hicolor/scalable/status/shadhin.svg" "$SHARE/icons/hicolor/scalable/status/shadhin.svg"
+  install -m 644 "$HERE/share/icons/hicolor/scalable/apps/fcitx-shadhin.svg" "$SHARE/icons/hicolor/scalable/apps/fcitx-shadhin.svg"
+
+  if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database -q "$SHARE/applications" || true
+  fi
+  if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+    gtk-update-icon-cache -q -t -f "$SHARE/icons/hicolor" || true
+  fi
+
+  XDG_BIN_HOME="$BIN" "$BIN/shadhin-enable-input" --force || true
+  echo "User installation complete in $BIN and $SHARE."
+fi

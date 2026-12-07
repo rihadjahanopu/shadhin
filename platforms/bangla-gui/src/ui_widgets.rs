@@ -1,15 +1,32 @@
-use gpui::{div, prelude::*, px, svg, AnyElement, ClickEvent, ElementId, Svg, Window};
+use std::sync::{Arc, LazyLock};
 
-use bangla_gui_support::logo::SHADHIN_SVG;
+use gpui::{div, img, prelude::*, px, svg, AnyElement, ClickEvent, ElementId, Image, ImageFormat, Window};
+
+use bangla_gui_support::logo::{render_shadhin_png, SHADHIN_SVG};
 use bangla_gui_support::theme::ThemePalette;
 
-/// Renders the shared pure-vector `shadhin.svg` logo cleanly at `size_px` x `size_px`.
-pub fn shadhin_svg_logo(size_px: f32) -> Svg {
-    svg()
-        .data(SHADHIN_SVG)
-        .w(px(size_px))
-        .h(px(size_px))
-        .flex_shrink_0()
+static SHADHIN_FULLCOLOR_LOGO: LazyLock<Option<Arc<Image>>> = LazyLock::new(|| {
+    let png = render_shadhin_png(128).ok()?;
+    Some(Arc::new(Image::from_bytes(ImageFormat::Png, png)))
+});
+
+/// Renders the shared pure-vector `shadhin.svg` emblem cleanly in full color at `size_px` x `size_px`.
+pub fn shadhin_svg_logo(size_px: f32) -> AnyElement {
+    if let Some(image) = SHADHIN_FULLCOLOR_LOGO.as_ref() {
+        img(image.clone())
+            .w(px(size_px))
+            .h(px(size_px))
+            .flex_shrink_0()
+            .into_any_element()
+    } else {
+        svg()
+            .data(SHADHIN_SVG)
+            .w(px(size_px))
+            .h(px(size_px))
+            .text_color(gpui::white())
+            .flex_shrink_0()
+            .into_any_element()
+    }
 }
 
 /// Styled rounded section container with crisp header and subtitle.
@@ -50,6 +67,7 @@ pub fn section_card(
     div()
         .w_full()
         .min_w_0()
+        .flex_shrink_0()
         .flex()
         .flex_col()
         .gap_2p5()

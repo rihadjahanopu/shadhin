@@ -18,6 +18,7 @@ pub struct SettingsWindow {
     ac_filter: Entity<TextField>,
     uw_word: Entity<TextField>,
     uw_freq: Entity<TextField>,
+    overlay_paths: Entity<TextField>,
     ansi_source: Entity<TextField>,
     voice_test_input: Entity<TextField>,
     ansi_to_bijoy: bool,
@@ -36,6 +37,7 @@ impl SettingsWindow {
         let ac_filter = cx.new(|cx| TextField::new("", "Search AutoCorrect shortcuts...", cx));
         let uw_word = cx.new(|cx| TextField::new("", "e.g. বাংলাইএমই", cx));
         let uw_freq = cx.new(|cx| TextField::new("50000", "50000", cx));
+        let overlay_paths = cx.new(|cx| TextField::new("", "Local wordlist path(s), comma-separated (.txt / .tsv)...", cx));
         let ansi_source = cx.new(|cx| TextField::new("আমার সোনার বাংলা।", "Paste Unicode or Bijoy ANSI text...", cx));
         let voice_test_input = cx.new(|cx| TextField::new("আমার সোনার বাংলা দাঁড়ি", "Enter Bengali text to test 99% Guard & FST...", cx));
 
@@ -74,6 +76,7 @@ impl SettingsWindow {
             ac_filter,
             uw_word,
             uw_freq,
+            overlay_paths,
             ansi_source,
             voice_test_input,
             ansi_to_bijoy: true,
@@ -110,6 +113,7 @@ impl SettingsWindow {
                     filter: &self.ac_filter,
                     word: &self.uw_word,
                     freq: &self.uw_freq,
+                    overlay_paths: &self.overlay_paths,
                 },
                 &palette,
                 window,

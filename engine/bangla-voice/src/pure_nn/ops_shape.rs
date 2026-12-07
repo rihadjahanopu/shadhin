@@ -4,8 +4,11 @@ use std::collections::HashMap;
 use ndarray::{ArrayD, IxDyn, Slice};
 
 use crate::error::VoiceError;
-use crate::pure_nn::proto::{OnnxAttribute, OnnxDtype};
-use crate::pure_nn::tensor::{broadcast_shape, make_standard_strides, normalize_axis, NnTensor};
+use crate::pure_nn::proto::OnnxAttribute;
+use crate::pure_nn::tensor::{
+    broadcast_shape, checked_element_count, make_standard_strides, normalize_axis, NnTensor,
+    MAX_TENSOR_ELEMENTS,
+};
 
 pub fn exec_shape_op(
     op: &str,
@@ -32,11 +35,18 @@ pub fn exec_shape_op(
         }
         "ConstantOfShape" => {
             let shape_t = req(inputs, 0, op)?;
-            let dims: Vec<usize> = shape_t
-                .to_i64_vec()
-                .into_iter()
-                .map(|d| d.max(0) as usize)
-                .collect();
+            let mut dims = Vec::new();
+            for d in shape_t.to_i64_vec() {
+                if d < 0 {
+                    return Err(VoiceError::Inference(format!(
+                        "Negative ConstantOfShape dim {d}"
+                    )));
+                }
+                dims.push(usize::try_from(d).map_err(|_| {
+                    VoiceError::Inference(format!("ConstantOfShape dim overflow: {d}"))
+                })?);
+            }
+            let _ = checked_element_count(&dims)?;
             let val = if let Some(t) = attrs.get("value").and_then(|a| a.t.as_ref()) {
                 NnTensor::from_proto(t)?
             } else {
@@ -58,6 +68,14 @@ pub fn exec_shape_op(
                 NnTensor::Bool(a) => {
                     let fill = a.iter().copied().next().unwrap_or(false);
                     NnTensor::Bool(ArrayD::from_elem(IxDyn(&dims), fill))
+                }
+                NnTensor::I8(a) => {
+                    let fill = a.iter().copied().next().unwrap_or(0);
+                    NnTensor::I8(ArrayD::from_elem(IxDyn(&dims), fill))
+                }
+                NnTensor::U8(a) => {
+                    let fill = a.iter().copied().next().unwrap_or(0);
+                    NnTensor::U8(ArrayD::from_elem(IxDyn(&dims), fill))
                 }
             };
             vec![res]
@@ -162,10 +180,23 @@ fn op_range(start: &NnTensor, limit: &NnTensor, delta: &NnTensor) -> Result<NnTe
             let a = s.iter().copied().next().unwrap_or(0.0);
             let l = limit.to_f32_owned()?.iter().copied().next().unwrap_or(0.0);
             let d = delta.to_f32_owned()?.iter().copied().next().unwrap_or(1.0);
-            if d == 0.0 {
-                return Err(VoiceError::Inference("Range delta cannot be zero".to_owned()));
+            if d == 0.0 || !a.is_finite() || !l.is_finite() || !d.is_finite() {
+                return Err(VoiceError::Inference(
+                    "Invalid Range scalar bound or zero delta".to_owned(),
+                ));
             }
-            let n = ((l - a) / d).ceil().max(0.0) as usize;
+            let steps_f = ((l - a) / d).ceil();
+            if !steps_f.is_finite() || steps_f > (MAX_TENSOR_ELEMENTS as f32) {
+                return Err(VoiceError::Inference(
+                    "Range element count exceeds MAX_TENSOR_ELEMENTS".to_owned(),
+                ));
+            }
+            let n = steps_f.max(0.0) as usize;
+            if n > MAX_TENSOR_ELEMENTS {
+                return Err(VoiceError::Inference(
+                    "Range element count exceeds MAX_TENSOR_ELEMENTS".to_owned(),
+                ));
+            }
             let data: Vec<f32> = (0..n).map(|k| a + (k as f32) * d).collect();
             let arr = ArrayD::from_shape_vec(IxDyn(&[data.len()]), data)
                 .map_err(|e| VoiceError::Inference(e.to_string()))?;
@@ -181,8 +212,16 @@ fn op_range(start: &NnTensor, limit: &NnTensor, delta: &NnTensor) -> Result<NnTe
             let mut data = Vec::new();
             let mut cur = a;
             while (d > 0 && cur < l) || (d < 0 && cur > l) {
+                if data.len() >= MAX_TENSOR_ELEMENTS {
+                    return Err(VoiceError::Inference(
+                        "Integer Range exceeded MAX_TENSOR_ELEMENTS".to_owned(),
+                    ));
+                }
                 data.push(cur);
-                cur += d;
+                let Some(next) = cur.checked_add(d) else {
+                    break;
+                };
+                cur = next;
             }
             let is_i32 = matches!(start, NnTensor::I32(_));
             if is_i32 {
@@ -278,24 +317,61 @@ fn op_reshape(data: &NnTensor, spec: &[i64], allowzero: bool) -> Result<NnTensor
                 .map_err(|e| VoiceError::Inference(format!("Reshape bool failed: {e}")))?;
             Ok(NnTensor::Bool(arr))
         }
+        NnTensor::I8(a) => {
+            let v = match a.as_slice() {
+                Some(s) => s.to_vec(),
+                None => a.iter().copied().collect(),
+            };
+            let arr = ArrayD::from_shape_vec(dyn_sh, v)
+                .map_err(|e| VoiceError::Inference(format!("Reshape i8 failed: {e}")))?;
+            Ok(NnTensor::I8(arr))
+        }
+        NnTensor::U8(a) => {
+            let v = match a.as_slice() {
+                Some(s) => s.to_vec(),
+                None => a.iter().copied().collect(),
+            };
+            let arr = ArrayD::from_shape_vec(dyn_sh, v)
+                .map_err(|e| VoiceError::Inference(format!("Reshape u8 failed: {e}")))?;
+            Ok(NnTensor::U8(arr))
+        }
     }
 }
 
 fn op_transpose(data: &NnTensor, perm_opt: Option<&[i64]>) -> Result<NnTensor, VoiceError> {
     let rank = data.rank();
     let perm: Vec<usize> = if let Some(p) = perm_opt {
-        p.iter().map(|&v| v as usize).collect()
+        if p.len() != rank {
+            return Err(VoiceError::Inference("Invalid Transpose permutation length".to_owned()));
+        }
+        let mut seen = vec![false; rank];
+        let mut validated = Vec::with_capacity(rank);
+        for &ax in p {
+            if ax < 0 || (ax as usize) >= rank {
+                return Err(VoiceError::Inference(format!(
+                    "Transpose axis {ax} out of bounds for rank {rank}"
+                )));
+            }
+            let idx = ax as usize;
+            if seen[idx] {
+                return Err(VoiceError::Inference(format!(
+                    "Duplicate axis {idx} in Transpose permutation"
+                )));
+            }
+            seen[idx] = true;
+            validated.push(idx);
+        }
+        validated
     } else {
         (0..rank).rev().collect()
     };
-    if perm.len() != rank {
-        return Err(VoiceError::Inference("Invalid Transpose permutation".to_owned()));
-    }
     Ok(match data {
         NnTensor::F32(a) => NnTensor::F32(a.view().permuted_axes(perm).as_standard_layout().into_owned()),
         NnTensor::I64(a) => NnTensor::I64(a.view().permuted_axes(perm).as_standard_layout().into_owned()),
         NnTensor::I32(a) => NnTensor::I32(a.view().permuted_axes(perm).as_standard_layout().into_owned()),
         NnTensor::Bool(a) => NnTensor::Bool(a.view().permuted_axes(perm).as_standard_layout().into_owned()),
+        NnTensor::I8(a) => NnTensor::I8(a.view().permuted_axes(perm).as_standard_layout().into_owned()),
+        NnTensor::U8(a) => NnTensor::U8(a.view().permuted_axes(perm).as_standard_layout().into_owned()),
     })
 }
 
@@ -306,6 +382,11 @@ fn op_unsqueeze(data: &NnTensor, axes: &[i64]) -> Result<NnTensor, VoiceError> {
         norm_axes.push(normalize_axis(ax, out_rank)?);
     }
     norm_axes.sort_unstable();
+    if norm_axes.windows(2).any(|w| w[0] == w[1]) {
+        return Err(VoiceError::Inference(
+            "Duplicate axis in Unsqueeze".to_owned(),
+        ));
+    }
     let mut new_shape = Vec::with_capacity(out_rank);
     let mut src_i = 0usize;
     let in_sh = data.shape();
@@ -313,7 +394,10 @@ fn op_unsqueeze(data: &NnTensor, axes: &[i64]) -> Result<NnTensor, VoiceError> {
         if norm_axes.contains(&pos) {
             new_shape.push(1);
         } else {
-            new_shape.push(in_sh[src_i]);
+            let dim = *in_sh.get(src_i).ok_or_else(|| {
+                VoiceError::Inference("Unsqueeze shape invariant mismatch".to_owned())
+            })?;
+            new_shape.push(dim);
             src_i += 1;
         }
     }
@@ -383,17 +467,43 @@ fn op_concat(tensors: &[&NnTensor], axis_i64: i64) -> Result<NnTensor, VoiceErro
                 .map_err(|e| VoiceError::Inference(format!("Concat bool error: {e}")))?;
             Ok(NnTensor::Bool(out))
         }
+        NnTensor::I8(_) => {
+            let owned: Vec<ArrayD<i8>> = tensors
+                .iter()
+                .map(|t| t.to_i32_owned().mapv(|v| v as i8))
+                .collect();
+            let views: Vec<_> = owned.iter().map(|a| a.view()).collect();
+            let out = ndarray::concatenate(ndarray::Axis(axis), &views)
+                .map_err(|e| VoiceError::Inference(format!("Concat i8 error: {e}")))?;
+            Ok(NnTensor::I8(out))
+        }
+        NnTensor::U8(_) => {
+            let owned: Vec<ArrayD<u8>> = tensors
+                .iter()
+                .map(|t| t.to_i32_owned().mapv(|v| v as u8))
+                .collect();
+            let views: Vec<_> = owned.iter().map(|a| a.view()).collect();
+            let out = ndarray::concatenate(ndarray::Axis(axis), &views)
+                .map_err(|e| VoiceError::Inference(format!("Concat u8 error: {e}")))?;
+            Ok(NnTensor::U8(out))
+        }
     }
 }
 
 fn op_expand(data: &NnTensor, target_spec: &[i64]) -> Result<NnTensor, VoiceError> {
-    let target_dims: Vec<usize> = target_spec.iter().map(|&d| d.max(1) as usize).collect();
+    let mut target_dims = Vec::with_capacity(target_spec.len());
+    for &d in target_spec {
+        if d < 0 {
+            return Err(VoiceError::Inference(format!("Negative Expand dim {d}")));
+        }
+        target_dims.push(d as usize);
+    }
     let out_shape = broadcast_shape(data.shape(), &target_dims)?;
     broadcast_tensor_to_shape(data, &out_shape)
 }
 
 pub fn broadcast_tensor_to_shape(data: &NnTensor, out_shape: &[usize]) -> Result<NnTensor, VoiceError> {
-    let out_len: usize = out_shape.iter().product();
+    let out_len = checked_element_count(out_shape)?;
     let in_sh = data.shape();
     let in_strides = make_standard_strides(in_sh);
     let rank_diff = out_shape.len() - in_sh.len();
@@ -410,6 +520,9 @@ pub fn broadcast_tensor_to_shape(data: &NnTensor, out_shape: &[usize]) -> Result
         out_strides: &[usize],
         b_strides: &[usize],
     ) -> Vec<T> {
+        if out_len == 0 || src.is_empty() {
+            return vec![T::default(); out_len];
+        }
         let mut dst = vec![T::default(); out_len];
         for (lin, slot) in dst.iter_mut().enumerate() {
             let mut rem = lin;
@@ -453,6 +566,20 @@ pub fn broadcast_tensor_to_shape(data: &NnTensor, out_shape: &[usize]) -> Result
                 .map_err(|e| VoiceError::Inference(e.to_string()))?;
             Ok(NnTensor::Bool(arr))
         }
+        NnTensor::I8(a) => {
+            let s = a.as_slice().map(|v| v.to_vec()).unwrap_or_else(|| a.iter().copied().collect());
+            let dst = map_copy(&s, out_len, out_shape, &out_strides, &b_strides);
+            let arr = ArrayD::from_shape_vec(IxDyn(out_shape), dst)
+                .map_err(|e| VoiceError::Inference(e.to_string()))?;
+            Ok(NnTensor::I8(arr))
+        }
+        NnTensor::U8(a) => {
+            let s = a.as_slice().map(|v| v.to_vec()).unwrap_or_else(|| a.iter().copied().collect());
+            let dst = map_copy(&s, out_len, out_shape, &out_strides, &b_strides);
+            let arr = ArrayD::from_shape_vec(IxDyn(out_shape), dst)
+                .map_err(|e| VoiceError::Inference(e.to_string()))?;
+            Ok(NnTensor::U8(arr))
+        }
     }
 }
 
@@ -468,7 +595,7 @@ fn op_tile(data: &NnTensor, repeats: &[i64]) -> Result<NnTensor, VoiceError> {
         .collect();
     let in_strides = make_standard_strides(in_sh);
     let out_strides = make_standard_strides(&out_shape);
-    let out_len: usize = out_shape.iter().product();
+    let out_len = checked_element_count(&out_shape)?;
 
     fn tile_copy<T: Copy + Default>(
         src: &[T],
@@ -477,6 +604,9 @@ fn op_tile(data: &NnTensor, repeats: &[i64]) -> Result<NnTensor, VoiceError> {
         out_len: usize,
         out_strides: &[usize],
     ) -> Vec<T> {
+        if out_len == 0 || src.is_empty() {
+            return vec![T::default(); out_len];
+        }
         let mut dst = vec![T::default(); out_len];
         for (lin, slot) in dst.iter_mut().enumerate() {
             let mut rem = lin;
@@ -508,7 +638,38 @@ fn op_tile(data: &NnTensor, repeats: &[i64]) -> Result<NnTensor, VoiceError> {
                     .map_err(|e| VoiceError::Inference(e.to_string()))?,
             ))
         }
-        _ => Err(VoiceError::Inference("Unsupported Tile dtype".to_owned())),
+        NnTensor::I32(a) => {
+            let s: Vec<i32> = a.iter().copied().collect();
+            let dst = tile_copy(&s, in_sh, &in_strides, out_len, &out_strides);
+            Ok(NnTensor::I32(
+                ArrayD::from_shape_vec(IxDyn(&out_shape), dst)
+                    .map_err(|e| VoiceError::Inference(e.to_string()))?,
+            ))
+        }
+        NnTensor::Bool(a) => {
+            let s: Vec<bool> = a.iter().copied().collect();
+            let dst = tile_copy(&s, in_sh, &in_strides, out_len, &out_strides);
+            Ok(NnTensor::Bool(
+                ArrayD::from_shape_vec(IxDyn(&out_shape), dst)
+                    .map_err(|e| VoiceError::Inference(e.to_string()))?,
+            ))
+        }
+        NnTensor::I8(a) => {
+            let s: Vec<i8> = a.iter().copied().collect();
+            let dst = tile_copy(&s, in_sh, &in_strides, out_len, &out_strides);
+            Ok(NnTensor::I8(
+                ArrayD::from_shape_vec(IxDyn(&out_shape), dst)
+                    .map_err(|e| VoiceError::Inference(e.to_string()))?,
+            ))
+        }
+        NnTensor::U8(a) => {
+            let s: Vec<u8> = a.iter().copied().collect();
+            let dst = tile_copy(&s, in_sh, &in_strides, out_len, &out_strides);
+            Ok(NnTensor::U8(
+                ArrayD::from_shape_vec(IxDyn(&out_shape), dst)
+                    .map_err(|e| VoiceError::Inference(e.to_string()))?,
+            ))
+        }
     }
 }
 
@@ -600,6 +761,28 @@ fn op_gather(data: &NnTensor, indices: &NnTensor, axis_i64: i64) -> Result<NnTen
                     .map_err(|e| VoiceError::Inference(e.to_string()))?,
             ))
         }
+        NnTensor::I8(a) => {
+            let s: Cow<'_, [i8]> = match a.as_slice() {
+                Some(sl) => Cow::Borrowed(sl),
+                None => Cow::Owned(a.iter().copied().collect()),
+            };
+            let dst = gather_copy(&s, outer, in_sh[axis], axis_dim, inner, &idx_vals)?;
+            Ok(NnTensor::I8(
+                ArrayD::from_shape_vec(IxDyn(&out_sh), dst)
+                    .map_err(|e| VoiceError::Inference(e.to_string()))?,
+            ))
+        }
+        NnTensor::U8(a) => {
+            let s: Cow<'_, [u8]> = match a.as_slice() {
+                Some(sl) => Cow::Borrowed(sl),
+                None => Cow::Owned(a.iter().copied().collect()),
+            };
+            let dst = gather_copy(&s, outer, in_sh[axis], axis_dim, inner, &idx_vals)?;
+            Ok(NnTensor::U8(
+                ArrayD::from_shape_vec(IxDyn(&out_sh), dst)
+                    .map_err(|e| VoiceError::Inference(e.to_string()))?,
+            ))
+        }
     }
 }
 
@@ -614,10 +797,16 @@ fn op_gather_elements(
         return Err(VoiceError::Inference("GatherElements rank mismatch".to_owned()));
     }
     let axis = normalize_axis(axis_i64, in_sh.len())?;
+    let idx_len = checked_element_count(idx_sh)?;
     let in_strides = make_standard_strides(in_sh);
     let idx_strides = make_standard_strides(idx_sh);
     let idx_vals = indices.to_i64_vec();
     let axis_dim = in_sh[axis] as isize;
+    if idx_len > 0 && axis_dim == 0 {
+        return Err(VoiceError::Inference(
+            "GatherElements indexed zero-sized axis".to_owned(),
+        ));
+    }
 
     let src = data.to_f32_owned()?;
     let src_s: Vec<f32> = src.iter().copied().collect();
@@ -645,6 +834,14 @@ fn op_gather_elements(
         .map_err(|e| VoiceError::Inference(e.to_string()))?;
     if matches!(data, NnTensor::I64(_)) {
         Ok(NnTensor::I64(arr.mapv(|v| v as i64)))
+    } else if matches!(data, NnTensor::I32(_)) {
+        Ok(NnTensor::I32(arr.mapv(|v| v as i32)))
+    } else if matches!(data, NnTensor::Bool(_)) {
+        Ok(NnTensor::Bool(arr.mapv(|v| v != 0.0)))
+    } else if matches!(data, NnTensor::I8(_)) {
+        Ok(NnTensor::I8(arr.mapv(|v| v as i8)))
+    } else if matches!(data, NnTensor::U8(_)) {
+        Ok(NnTensor::U8(arr.mapv(|v| v as u8)))
     } else {
         Ok(NnTensor::F32(arr))
     }
@@ -666,13 +863,20 @@ fn op_slice(
     for (idx, (&s_raw, &e_raw)) in starts.iter().zip(ends.iter()).enumerate() {
         let ax_raw = axes_opt.and_then(|a| a.get(idx).copied()).unwrap_or(idx as i64);
         let ax = normalize_axis(ax_raw, rank)?;
-        let step = steps_opt.and_then(|st| st.get(idx).copied()).unwrap_or(1) as isize;
+        let step_raw = steps_opt.and_then(|st| st.get(idx).copied()).unwrap_or(1);
+        if step_raw == 0 {
+            return Err(VoiceError::Inference("Slice step cannot be zero".to_owned()));
+        }
+        let step = step_raw as isize;
         let dim = in_sh[ax] as isize;
 
         let s_norm = if s_raw < 0 { dim + s_raw as isize } else { s_raw as isize };
         let e_norm = if e_raw < 0 { dim + e_raw as isize } else { e_raw as isize };
 
-        if step > 0 {
+        if dim == 0 {
+            r_starts[ax] = 0;
+            r_ends[ax] = 0;
+        } else if step > 0 {
             r_starts[ax] = s_norm.clamp(0, dim);
             r_ends[ax] = e_norm.clamp(0, dim);
         } else {
@@ -703,6 +907,14 @@ fn op_slice(
                 let view = a.slice_each_axis(|ax| slice_specs[ax.axis.index()]);
                 return Ok(NnTensor::Bool(view.as_standard_layout().into_owned()));
             }
+            NnTensor::I8(a) => {
+                let view = a.slice_each_axis(|ax| slice_specs[ax.axis.index()]);
+                return Ok(NnTensor::I8(view.as_standard_layout().into_owned()));
+            }
+            NnTensor::U8(a) => {
+                let view = a.slice_each_axis(|ax| slice_specs[ax.axis.index()]);
+                return Ok(NnTensor::U8(view.as_standard_layout().into_owned()));
+            }
         }
     }
 
@@ -729,7 +941,7 @@ fn op_slice(
 
     let in_strides = make_standard_strides(in_sh);
     let out_strides = make_standard_strides(&out_sh);
-    let out_len: usize = out_sh.iter().product();
+    let out_len = checked_element_count(&out_sh)?;
 
     fn copy_slice<T: Copy + Default>(
         src: &[T],
@@ -739,6 +951,9 @@ fn op_slice(
         axis_coords: &[Vec<usize>],
         in_strides: &[usize],
     ) -> Vec<T> {
+        if out_len == 0 || src.is_empty() {
+            return vec![T::default(); out_len];
+        }
         let mut dst = vec![T::default(); out_len];
         for (lin, slot) in dst.iter_mut().enumerate() {
             let mut rem = lin;
@@ -786,6 +1001,22 @@ fn op_slice(
                     .map_err(|e| VoiceError::Inference(e.to_string()))?,
             ))
         }
+        NnTensor::I8(a) => {
+            let s: Vec<i8> = a.iter().copied().collect();
+            let dst = copy_slice(&s, out_len, &out_sh, &out_strides, &axis_coords, &in_strides);
+            Ok(NnTensor::I8(
+                ArrayD::from_shape_vec(IxDyn(&out_sh), dst)
+                    .map_err(|e| VoiceError::Inference(e.to_string()))?,
+            ))
+        }
+        NnTensor::U8(a) => {
+            let s: Vec<u8> = a.iter().copied().collect();
+            let dst = copy_slice(&s, out_len, &out_sh, &out_strides, &axis_coords, &in_strides);
+            Ok(NnTensor::U8(
+                ArrayD::from_shape_vec(IxDyn(&out_sh), dst)
+                    .map_err(|e| VoiceError::Inference(e.to_string()))?,
+            ))
+        }
     }
 }
 
@@ -808,7 +1039,7 @@ fn op_pad(
         .collect();
     let in_strides = make_standard_strides(in_sh);
     let out_strides = make_standard_strides(&out_sh);
-    let out_len: usize = out_sh.iter().product();
+    let out_len = checked_element_count(&out_sh)?;
 
     let fill = const_val
         .and_then(|c| c.to_f32_owned().ok())
@@ -849,18 +1080,19 @@ fn op_pad(
             }
             src_idx += (p as usize) * in_strides[d];
         }
-        if inside {
+        if inside && !src_s.is_empty() {
             *slot = src_s[src_idx];
         }
     }
 
     let arr = ArrayD::from_shape_vec(IxDyn(&out_sh), dst)
         .map_err(|e| VoiceError::Inference(e.to_string()))?;
-    if matches!(data, NnTensor::I64(_)) {
-        Ok(NnTensor::I64(arr.mapv(|v| v as i64)))
-    } else if matches!(data, NnTensor::F32(_)) {
-        Ok(NnTensor::F32(arr))
-    } else {
-        NnTensor::F32(arr).cast_to(OnnxDtype::Int32)
+    match data {
+        NnTensor::F32(_) => Ok(NnTensor::F32(arr)),
+        NnTensor::I64(_) => Ok(NnTensor::I64(arr.mapv(|v| v as i64))),
+        NnTensor::I32(_) => Ok(NnTensor::I32(arr.mapv(|v| v as i32))),
+        NnTensor::Bool(_) => Ok(NnTensor::Bool(arr.mapv(|v| v != 0.0))),
+        NnTensor::I8(_) => Ok(NnTensor::I8(arr.mapv(|v| v as i8))),
+        NnTensor::U8(_) => Ok(NnTensor::U8(arr.mapv(|v| v as u8))),
     }
 }

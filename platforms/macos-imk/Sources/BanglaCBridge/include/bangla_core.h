@@ -35,6 +35,13 @@ enum BanglaStatus {
     BANGLA_ERR_PANIC = -99
 };
 
+enum BanglaHostCommand {
+    BANGLA_CMD_NONE = 0,
+    BANGLA_CMD_TOGGLE_VOICE = 1,
+    BANGLA_CMD_TOGGLE_TOPBAR = 2,
+    BANGLA_CMD_OPEN_LAYOUT_VIEWER = 3
+};
+
 enum BanglaLayout {
     BANGLA_LAYOUT_PHONETIC = 0,
     BANGLA_LAYOUT_PROBHAT = 1,
@@ -93,6 +100,18 @@ int32_t bangla_engine_set_layout(BanglaEngine *engine, uint8_t layout);
 int32_t bangla_engine_get_layout(const BanglaEngine *engine);
 int32_t bangla_engine_sync_startup_mode(BanglaEngine *engine);
 int32_t bangla_engine_set_bangla_mode(BanglaEngine *engine, uint8_t active);
+BanglaOutput bangla_engine_set_bangla_mode_with_output(
+    BanglaEngine *engine,
+    uint8_t active
+);
+int32_t bangla_engine_match_host_command(
+    const BanglaEngine *engine,
+    BanglaKeyEvent event
+);
+int32_t bangla_engine_matches_voice_hotkey(
+    const BanglaEngine *engine,
+    BanglaKeyEvent event
+);
 int32_t bangla_engine_get_bangla_mode(const BanglaEngine *engine);
 int32_t bangla_engine_add_user_word(
     BanglaEngine *engine,
@@ -110,6 +129,11 @@ int32_t bangla_engine_add_autocorrect_rule(
     const char *bangla_utf8
 );
 int32_t bangla_engine_clear_user_data(BanglaEngine *engine);
+int32_t bangla_engine_load_overlay_fst_utf8(
+    BanglaEngine *engine,
+    const char *path_utf8
+);
+int32_t bangla_engine_clear_overlay_fst(BanglaEngine *engine);
 int32_t bangla_engine_set_cache_dir(
     BanglaEngine *engine,
     const char *dir_utf8
@@ -142,6 +166,7 @@ int32_t bangla_voice_client_poll(
     BanglaVoiceEvent *out_event
 );
 int32_t bangla_voice_client_request_toggle(BanglaVoiceClient *client);
+int32_t bangla_voice_client_send_command(BanglaVoiceClient *client, uint8_t cmd);
 
 #ifdef __cplusplus
 }

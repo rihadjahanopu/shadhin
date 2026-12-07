@@ -12,6 +12,7 @@ PKG_SCRIPTS="$ROOT_DIR/target/macos-pkg-scripts"
 OUT_DIR="${OUT_DIR:-$ROOT_DIR/target/dist}"
 OUT_PKG="$OUT_DIR/Shadhin-macOS-Universal.pkg"
 PKG_VERSION="${PKG_VERSION:-0.1.0}"
+SIGN_IDENTITY="${MACOS_SIGN_IDENTITY:--}"
 
 if [[ ! -d "$APP_PATH" ]]; then
   "$ROOT_DIR/platforms/macos-imk/scripts/build-macos-universal.sh"
@@ -21,14 +22,85 @@ rm -rf "$PKG_STAGE" "$PKG_SCRIPTS"
 mkdir -p "$PKG_STAGE/Library/Input Methods" "$PKG_SCRIPTS" "$OUT_DIR"
 cp -R "$APP_PATH" "$PKG_STAGE/Library/Input Methods/Shadhin.app"
 
+pick_universal_or_native() {
+  local bin_name="$1"
+  local out_path="$2"
+  local arm_bin="$ROOT_DIR/target/aarch64-apple-darwin/release/$bin_name"
+  local x86_bin="$ROOT_DIR/target/x86_64-apple-darwin/release/$bin_name"
+  local nat_bin="$ROOT_DIR/target/release/$bin_name"
+  if [[ -x "$arm_bin" && -x "$x86_bin" ]] && command -v lipo >/dev/null 2>&1; then
+    lipo -create "$arm_bin" "$x86_bin" -output "$out_path"
+    chmod 755 "$out_path"
+    return 0
+  elif [[ -x "$nat_bin" ]]; then
+    cp "$nat_bin" "$out_path"
+    chmod 755 "$out_path"
+    return 0
+  fi
+  return 1
+}
+
+GUI_STAGE="$PKG_STAGE/Applications/Shadhin.app"
+mkdir -p "$GUI_STAGE/Contents/MacOS" "$GUI_STAGE/Contents/Resources"
+if pick_universal_or_native "shadhin" "$GUI_STAGE/Contents/MacOS/Shadhin"; then
+  pick_universal_or_native "bangla_voice_cli" "$GUI_STAGE/Contents/MacOS/bangla-voice-cli" || true
+  if [[ -f "$ROOT_DIR/target/bn_seed.fst" ]]; then
+    cp "$ROOT_DIR/target/bn_seed.fst" "$GUI_STAGE/Contents/Resources/bn_seed.fst"
+  elif [[ -f "$ROOT_DIR/data/bn_seed.fst" ]]; then
+    cp "$ROOT_DIR/data/bn_seed.fst" "$GUI_STAGE/Contents/Resources/bn_seed.fst"
+  fi
+  cp "$ROOT_DIR/data/icons/shadhin.svg" "$GUI_STAGE/Contents/Resources/shadhin.svg"
+  if [[ -f "$ROOT_DIR/platforms/macos-imk/Resources/Shadhin.png" ]] && command -v sips >/dev/null 2>&1; then
+    sips -s format tiff "$ROOT_DIR/platforms/macos-imk/Resources/Shadhin.png" --out "$GUI_STAGE/Contents/Resources/Shadhin.tiff" >/dev/null || true
+  fi
+  cat > "$GUI_STAGE/Contents/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>en</string>
+  <key>CFBundleDisplayName</key>
+  <string>Shadhin</string>
+  <key>CFBundleExecutable</key>
+  <string>Shadhin</string>
+  <key>CFBundleIconFile</key>
+  <string>Shadhin.tiff</string>
+  <key>CFBundleIdentifier</key>
+  <string>dev.shadhin.inputmethod.gui</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleName</key>
+  <string>Shadhin</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>${PKG_VERSION}</string>
+  <key>CFBundleVersion</key>
+  <string>1</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Shadhin uses microphone input locally for offline Bengali Voice Typing.</string>
+</dict>
+</plist>
+EOF
+  codesign --force --deep --options runtime --sign "$SIGN_IDENTITY" "$GUI_STAGE" || codesign --force --deep --sign "$SIGN_IDENTITY" "$GUI_STAGE" || true
+else
+  rm -rf "$PKG_STAGE/Applications"
+fi
+
 cat > "$PKG_SCRIPTS/postinstall" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 
 rm -rf "/Library/Input Methods/BanglaIME.app" 2>/dev/null || true
 APP_DEST="/Library/Input Methods/Shadhin.app"
+GUI_APP="/Applications/Shadhin.app"
 chown -R root:wheel "$APP_DEST" || true
 xattr -rd com.apple.quarantine "$APP_DEST" 2>/dev/null || true
+if [[ -d "$GUI_APP" ]]; then
+  chown -R root:wheel "$GUI_APP" || true
+  xattr -rd com.apple.quarantine "$GUI_APP" 2>/dev/null || true
+fi
 
 CONSOLE_USER="$(stat -f%Su /dev/console 2>/dev/null || true)"
 if [[ -n "$CONSOLE_USER" && "$CONSOLE_USER" != "root" && "$CONSOLE_USER" != "loginwindow" ]]; then
@@ -62,6 +134,32 @@ CFG
 
   if command -v launchctl >/dev/null 2>&1; then
     launchctl asuser "$CONSOLE_UID" "$APP_DEST/Contents/MacOS/Shadhin" --register-only || true
+    if [[ -x "$GUI_APP/Contents/MacOS/Shadhin" ]]; then
+      AGENTS_DIR="$CONSOLE_HOME/Library/LaunchAgents"
+      mkdir -p "$AGENTS_DIR"
+      rm -f "$AGENTS_DIR/dev.bangla.inputmethod.gui.plist" 2>/dev/null || true
+      cat > "$AGENTS_DIR/dev.shadhin.inputmethod.gui.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>dev.shadhin.inputmethod.gui</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Applications/Shadhin.app/Contents/MacOS/Shadhin</string>
+    <string>--tray</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+</dict>
+</plist>
+PLIST
+      chown "$CONSOLE_USER" "$AGENTS_DIR" "$AGENTS_DIR/dev.shadhin.inputmethod.gui.plist" 2>/dev/null || true
+      pkill -u "$CONSOLE_UID" -x Shadhin 2>/dev/null || true
+      pkill -u "$CONSOLE_UID" -x shadhin 2>/dev/null || true
+      launchctl asuser "$CONSOLE_UID" "$GUI_APP/Contents/MacOS/Shadhin" --tray </dev/null >/dev/null 2>&1 &
+    fi
   fi
 fi
 

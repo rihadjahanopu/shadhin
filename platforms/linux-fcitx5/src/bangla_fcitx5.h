@@ -3,12 +3,15 @@
 
 #pragma once
 
+#include <fcitx-utils/eventloopinterface.h>
 #include <fcitx/addonfactory.h>
 #include <fcitx/addoninstance.h>
 #include <fcitx/inputcontext.h>
 #include <fcitx/inputcontextproperty.h>
 #include <fcitx/inputmethodengine.h>
 #include <fcitx/instance.h>
+
+#include <memory>
 
 extern "C" {
 #include "bangla_core.h"
@@ -41,11 +44,15 @@ public:
     bool candidatesVisible() const noexcept { return candidates_visible_; }
     void setCandidatesVisible(bool visible) noexcept { candidates_visible_ = visible; }
 
+    uint32_t lastVoiceChars() const noexcept { return last_voice_chars_; }
+    void setLastVoiceChars(uint32_t count) noexcept { last_voice_chars_ = count; }
+
 private:
     BanglaEngine* engine_ = nullptr;
     bool has_entry_layout_ = false;
     uint8_t last_entry_layout_ = BANGLA_LAYOUT_PHONETIC;
     bool candidates_visible_ = false;
+    uint32_t last_voice_chars_ = 0;
 };
 
 class BanglaEnginePlugin final : public fcitx::InputMethodEngineV2 {
@@ -66,9 +73,10 @@ private:
 
     void applyOutput(fcitx::InputContext* ic, BanglaSession* session, const BanglaOutput& out);
     void pollVoiceEvents(fcitx::InputContext* ic);
+    void ensureVoiceTimer();
 
     BanglaVoiceClient* voice_client_ = nullptr;
-    uint32_t last_voice_chars_ = 0;
+    std::unique_ptr<fcitx::EventSourceTime> voice_timer_;
 };
 
 class BanglaEngineFactory final : public fcitx::AddonFactory {

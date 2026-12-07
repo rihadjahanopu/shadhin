@@ -133,28 +133,15 @@ impl<'a> HallucinationGuard<'a> {
             return abstained(AbstainReason::HighNoSpeechProb, trimmed, 0.20);
         }
 
-        // 2. Zlib compression ratio guard (normalizes Bengali 3-byte UTF-8 prefixes to 1 byte/char
-        // so valid multi-clause Bengali sentences never trigger false-positive compression rejects).
-        let compact = compact_bengali_for_entropy(&trimmed);
-        if compact.len() >= 18
-            && zlib_compression_ratio(&compact) > self.cfg.max_compression_ratio
-        {
-            return abstained(AbstainReason::CompressionLoopDetected, trimmed, 0.15);
-        }
-
-        // 3. Consecutive repeated token / bigram loop guard.
-        if has_repetitive_ngram_loop(&trimmed) {
-            return abstained(AbstainReason::RepetitiveNGramLoop, trimmed, 0.18);
-        }
-
-        // 4. Curated YouTube/subtitle phantom hallucination blocklist.
-        if matches_phantom_phrase(&trimmed, primary.mean_token_prob) {
-            return abstained(AbstainReason::BlocklistedPhantomPhrase, trimmed, 0.25);
-        }
-
-        // 5. Script purity check (blocks stray Latin/garbage tokens on noisy audio).
-        if !has_valid_script_purity(&trimmed) {
-            return abstained(AbstainReason::NonBengaliNoiseGarbage, trimmed, 0.22);
+        // 2-5. Compression loop, repetitive n-gram, phantom blocklist & script purity checks.
+        if let Some(reason) = check_text_anomalies(&trimmed, primary.mean_token_prob, self.cfg) {
+            let conf = match reason {
+                AbstainReason::CompressionLoopDetected => 0.15,
+                AbstainReason::RepetitiveNGramLoop => 0.18,
+                AbstainReason::BlocklistedPhantomPhrase => 0.25,
+                _ => 0.22,
+            };
+            return abstained(reason, trimmed, conf);
         }
 
         // 6. Compute calibrated confidence combining acoustic logprob/token prob & dual-engine agreement.
@@ -184,10 +171,15 @@ impl<'a> HallucinationGuard<'a> {
 
         let chosen_text = if let Some(sec) = verifier
             && calibrated_confidence(sec) > primary_conf + 0.08
-            && has_valid_script_purity(&sec.text)
-            && !has_repetitive_ngram_loop(&sec.text)
         {
-            collapse_spaces(&sec.text)
+            let sec_clean = collapse_spaces(&sec.text);
+            if !sec_clean.is_empty()
+                && check_text_anomalies(&sec_clean, sec.mean_token_prob, self.cfg).is_none()
+            {
+                sec_clean
+            } else {
+                trimmed
+            }
         } else {
             trimmed
         };
@@ -203,6 +195,27 @@ impl<'a> HallucinationGuard<'a> {
             agreement_score,
         }
     }
+}
+
+fn check_text_anomalies(
+    clean_text: &str,
+    mean_token_prob: f32,
+    cfg: &VoiceEngineConfig,
+) -> Option<AbstainReason> {
+    let compact = compact_bengali_for_entropy(clean_text);
+    if compact.len() >= 18 && zlib_compression_ratio(&compact) > cfg.max_compression_ratio {
+        return Some(AbstainReason::CompressionLoopDetected);
+    }
+    if has_repetitive_ngram_loop(clean_text) {
+        return Some(AbstainReason::RepetitiveNGramLoop);
+    }
+    if matches_phantom_phrase(clean_text, mean_token_prob) {
+        return Some(AbstainReason::BlocklistedPhantomPhrase);
+    }
+    if !has_valid_script_purity(clean_text) {
+        return Some(AbstainReason::NonBengaliNoiseGarbage);
+    }
+    None
 }
 
 fn abstained(reason: AbstainReason, best_guess: String, confidence: f32) -> GuardVerdict {

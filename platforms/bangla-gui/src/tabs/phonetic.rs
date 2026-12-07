@@ -60,20 +60,67 @@ pub fn render_phonetic_tab(
     }
     let active_preedit = temp_engine.preedit().to_owned();
 
+    let (seed_words, overlay_words) = st_read.playground_engine.dict_stats();
+    let dict_summary = if overlay_words > 0 {
+        format!("Use FST dictionary prediction ({seed_words} seed + {overlay_words} local overlay)")
+    } else {
+        format!("Use FST dictionary prediction ({seed_words} seed entries)")
+    };
+
+    let mode_dict_first = ph.show_preview && ph.dictionary_prediction && !ph.character_mode_default;
+    let mode_char_first = ph.show_preview && ph.character_mode_default;
+    let mode_classic = !ph.show_preview;
+
     let preview_card = section_card(
         "Phonetic Preview & Candidate Window",
-        Some("Controls Avro Phonetic candidate suggestion box behavior."),
+        Some("Controls Avro Phonetic candidate suggestion modes, layout, and Tab navigation."),
         palette,
     )
-    .child(toggle_row(
-        "ph-show-preview",
-        "Show Phonetic Preview Window with dictionary suggestions",
-        "Uncheck for classic phonetic mode without candidate popups.",
-        ph.show_preview,
+    .child(radio_row(
+        "ph-mode-dict",
+        "Dictionary Mode is default in suggestion (Recommended)",
+        "Shows Preview Window with top authentic dictionary/word matches prioritized.",
+        mode_dict_first,
         palette,
         {
             let st = state.clone();
-            move |_, _, cx| st.update(cx, |s, cx| { s.draft.phonetic.show_preview = !s.draft.phonetic.show_preview; cx.notify(); })
+            move |_, _, cx| st.update(cx, |s, cx| {
+                s.draft.phonetic.show_preview = true;
+                s.draft.phonetic.dictionary_prediction = true;
+                s.draft.phonetic.character_mode_default = false;
+                cx.notify();
+            })
+        },
+    ))
+    .child(radio_row(
+        "ph-mode-char",
+        "Character Mode is default in suggestion",
+        "Shows Preview Window while locking direct phonetic transliteration at #1.",
+        mode_char_first,
+        palette,
+        {
+            let st = state.clone();
+            move |_, _, cx| st.update(cx, |s, cx| {
+                s.draft.phonetic.show_preview = true;
+                s.draft.phonetic.dictionary_prediction = true;
+                s.draft.phonetic.character_mode_default = true;
+                cx.notify();
+            })
+        },
+    ))
+    .child(radio_row(
+        "ph-mode-classic",
+        "Classic Phonetic (No suggestion popup)",
+        "Hides Preview Window and commits pure Avro rule output directly without rewrites.",
+        mode_classic,
+        palette,
+        {
+            let st = state.clone();
+            move |_, _, cx| st.update(cx, |s, cx| {
+                s.draft.phonetic.show_preview = false;
+                s.draft.phonetic.character_mode_default = false;
+                cx.notify();
+            })
         },
     ))
     .child(radio_row(
@@ -149,7 +196,7 @@ pub fn render_phonetic_tab(
     )
     .child(toggle_row(
         "ph-dict-pred",
-        "Use FST dictionary-based phonetic prediction (99,533 entries)",
+        dict_summary,
         "Ranks authentic Bengali spellings ahead of raw syllable transliterations.",
         ph.dictionary_prediction,
         palette,

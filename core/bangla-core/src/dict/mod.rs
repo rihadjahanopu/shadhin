@@ -1,11 +1,14 @@
 mod mmap;
 
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fs;
+use std::io::{BufWriter, Write};
 use std::path::Path;
+use std::sync::Arc;
 
 use fst::automaton::{Levenshtein, Str};
-use fst::{Automaton, IntoStreamer, Map, Streamer};
+use fst::{Automaton, IntoStreamer, Map, MapBuilder, Streamer};
 use memmap2::Mmap;
 use unicode_normalization::{is_nfc_quick, IsNormalized, UnicodeNormalization};
 
@@ -13,6 +16,12 @@ use crate::error::BanglaError;
 
 /// Magic header identifying compiled Bengali FST dictionary artifacts.
 pub const FST_MAGIC: &[u8; 8] = b"BNFST001";
+
+/// Optional per-user local overlay FST stored inside the Shadhin config directory.
+pub const USER_OVERLAY_FST_FILENAME: &str = "user_dict.fst";
+
+/// Hard limit (64 MiB) per raw wordlist file during local overlay sanitization.
+const MAX_SANITIZE_INPUT_BYTES: u64 = 64 * 1024 * 1024;
 
 /// Hard upper bound on UTF-8 byte length sent to Levenshtein DFA construction.
 pub const MAX_LEVENSHTEIN_QUERY_BYTES: usize = 32;
@@ -50,15 +59,25 @@ impl AsRef<[u8]> for DictBacking {
     }
 }
 
-/// Read-only Finite State Transducer dictionary supporting zero-copy mmap
-/// and memory-bounded Levenshtein queries.
-#[derive(Debug)]
+/// Read-only Finite State Transducer dictionary supporting zero-copy mmap,
+/// an optional personal local overlay FST, and memory-bounded Levenshtein queries.
+#[derive(Debug, Clone)]
 pub struct Dict {
-    map: Option<Map<DictBacking>>,
+    map: Option<Arc<Map<DictBacking>>>,
+    overlay: Option<Arc<Map<DictBacking>>>,
 }
 
 const LEGACY_KHANDA_TA: &str = "\u{09A4}\u{09CD}\u{200D}";
+const LEGACY_KHANDA_TA_ZWNJ: &str = "\u{09A4}\u{09CD}\u{200C}";
 const KHANDA_TA: &str = "\u{09CE}";
+
+/// Summary counters returned after sanitizing local wordlists into a user `.fst` overlay.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct LexiconBuildStats {
+    pub scanned_lines: usize,
+    pub unique_valid_words: usize,
+    pub written_words: usize,
+}
 
 /// Canonicalizes a Bengali lookup key for dictionary queries without allocating
 /// on already-normalized strings.
@@ -97,14 +116,20 @@ impl Dict {
 
     /// Creates an empty dictionary without failing or panicking.
     pub fn empty() -> Self {
-        Self { map: None }
+        Self {
+            map: None,
+            overlay: None,
+        }
     }
 
     /// Loads a compiled `.fst` dictionary from static bytes.
     pub fn from_static_bytes(bytes: &'static [u8]) -> Result<Self, BanglaError> {
         let payload = strip_magic_slice(bytes)?;
         let map = Map::new(DictBacking::Static(payload))?;
-        Ok(Self { map: Some(map) })
+        Ok(Self {
+            map: Some(Arc::new(map)),
+            overlay: None,
+        })
     }
 
     /// Loads a compiled `.fst` dictionary from an owned byte vector.
@@ -114,60 +139,80 @@ impl Dict {
         }
         let payload = bytes[FST_MAGIC.len()..].to_vec();
         let map = Map::new(DictBacking::Owned(payload))?;
-        Ok(Self { map: Some(map) })
+        Ok(Self {
+            map: Some(Arc::new(map)),
+            overlay: None,
+        })
     }
 
     /// Loads and memory-maps a compiled `.fst` dictionary file from disk.
     pub fn from_mmap_path(path: &Path) -> Result<Self, BanglaError> {
-        let mapped = mmap::map_readonly_file(path)?;
-        if mapped.len() < FST_MAGIC.len() || &mapped[..FST_MAGIC.len()] != FST_MAGIC {
-            return Err(BanglaError::InvalidDictionary("missing BNFST001 header"));
-        }
-        let backing = DictBacking::Mmap {
-            map: mapped,
-            offset: FST_MAGIC.len(),
-        };
-        let map = Map::new(backing)?;
-        Ok(Self { map: Some(map) })
+        let map = open_mmap_fst(path)?;
+        Ok(Self {
+            map: Some(Arc::new(map)),
+            overlay: None,
+        })
     }
 
-    /// Returns exact-match frequency weight if `word` exists in the dictionary.
+    /// Returns a copy of this dictionary paired with a read-only memory-mapped overlay `.fst`.
+    pub fn with_overlay_path(&self, path: &Path) -> Result<Self, BanglaError> {
+        let overlay = open_mmap_fst(path)?;
+        Ok(Self {
+            map: self.map.clone(),
+            overlay: Some(Arc::new(overlay)),
+        })
+    }
+
+    /// Returns a copy of this dictionary with any local `.fst` overlay detached.
+    pub fn without_overlay(&self) -> Self {
+        Self {
+            map: self.map.clone(),
+            overlay: None,
+        }
+    }
+
+    /// Returns the number of entries in the primary FST dictionary.
+    pub fn seed_len(&self) -> usize {
+        self.map.as_ref().map_or(0, |m| m.len())
+    }
+
+    /// Returns the number of entries in the optional local overlay FST dictionary.
+    pub fn overlay_len(&self) -> usize {
+        self.overlay.as_ref().map_or(0, |m| m.len())
+    }
+
+    /// Returns exact-match frequency weight if `word` exists in the primary or overlay dictionary.
     pub fn exact_freq(&self, word: &str) -> Option<u64> {
         let key = fold_bengali_key(word);
-        self.map.as_ref().and_then(|map| map.get(key.as_ref()))
+        let p = self.map.as_ref().and_then(|map| map.get(key.as_ref()));
+        let o = self.overlay.as_ref().and_then(|map| map.get(key.as_ref()));
+        match (p, o) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        }
     }
 
     /// Returns prefix-matched entries sorted by descending frequency, then lexicographically.
     pub fn prefix_matches(&self, prefix: &str, limit: usize) -> Vec<DictCandidate> {
-        let Some(map) = self.map.as_ref() else {
+        if (self.map.is_none() && self.overlay.is_none()) || limit == 0 {
             return Vec::new();
-        };
+        }
         let folded = fold_bengali_key(prefix);
         let prefix_str = folded.as_ref();
-        if prefix_str.is_empty() || limit == 0 {
+        if prefix_str.is_empty() {
             return Vec::new();
         }
-        let aut = Str::new(prefix_str).starts_with();
-        let mut stream = map.search(aut).into_stream();
-        // Collect a bounded window of matches to rank by frequency without unbounded allocation.
         let scan_cap = limit.saturating_mul(24).max(96);
-        let mut results = Vec::new();
-        while let Some((key, freq)) = stream.next() {
-            if let Ok(word) = std::str::from_utf8(key) {
-                results.push(DictCandidate {
-                    word: word.to_owned(),
-                    frequency: freq,
-                });
-            }
-            if results.len() >= scan_cap {
-                break;
-            }
+        let mut merged: HashMap<String, u64> = HashMap::new();
+        for layer in [self.map.as_ref(), self.overlay.as_ref()].into_iter().flatten() {
+            collect_prefix_into(layer, prefix_str, scan_cap, &mut merged);
         }
-        sort_and_truncate(&mut results, limit);
-        results
+        finalize_merged_candidates(merged, limit)
     }
 
-    /// Performs a memory-bounded fuzzy search over the FST dictionary.
+    /// Performs a memory-bounded fuzzy search over primary and overlay FST dictionaries.
     ///
     /// Enforces both a UTF-8 byte query cap (`MAX_LEVENSHTEIN_QUERY_BYTES`),
     /// an edit-distance cap (`MAX_LEVENSHTEIN_DISTANCE`), and a DFA state cap
@@ -180,12 +225,12 @@ impl Dict {
         max_edits: u32,
         limit: usize,
     ) -> Vec<DictCandidate> {
-        let Some(map) = self.map.as_ref() else {
+        if (self.map.is_none() && self.overlay.is_none()) || limit == 0 {
             return Vec::new();
-        };
+        }
         let folded = fold_bengali_key(query);
         let query = folded.as_ref();
-        if query.is_empty() || limit == 0 {
+        if query.is_empty() {
             return Vec::new();
         }
         let clamped_edits = max_edits.min(MAX_LEVENSHTEIN_DISTANCE);
@@ -198,34 +243,30 @@ impl Dict {
             return self.exact_then_prefix(query, limit);
         };
 
-        let mut results = Vec::new();
-        let mut seen = HashSet::new();
+        let mut merged: HashMap<String, u64> = HashMap::new();
         if let Some(exact_freq) = self.exact_freq(query) {
-            seen.insert(query.to_owned());
-            results.push(DictCandidate {
-                word: query.to_owned(),
-                frequency: exact_freq.saturating_add(1_000_000),
-            });
+            merged.insert(query.to_owned(), exact_freq.saturating_add(1_000_000));
         }
 
         let scan_cap = limit.saturating_mul(24).max(96);
-        let mut stream = map.search(aut).into_stream();
-        while let Some((key, freq)) = stream.next() {
-            if let Ok(word) = std::str::from_utf8(key) {
-                if seen.insert(word.to_owned()) {
-                    results.push(DictCandidate {
-                        word: word.to_owned(),
-                        frequency: freq,
-                    });
+        for layer in [self.map.as_ref(), self.overlay.as_ref()].into_iter().flatten() {
+            let mut count = 0usize;
+            let mut stream = layer.search(&aut).into_stream();
+            while let Some((key, freq)) = stream.next() {
+                if let Ok(word) = std::str::from_utf8(key) {
+                    merged
+                        .entry(word.to_owned())
+                        .and_modify(|prev| *prev = (*prev).max(freq))
+                        .or_insert(freq);
+                    count += 1;
+                    if count >= scan_cap {
+                        break;
+                    }
                 }
-            }
-            if results.len() >= scan_cap {
-                break;
             }
         }
 
-        sort_and_truncate(&mut results, limit);
-        results
+        finalize_merged_candidates(merged, limit)
     }
 
     fn exact_then_prefix(&self, query: &str, limit: usize) -> Vec<DictCandidate> {
@@ -246,6 +287,223 @@ impl Dict {
         }
         out
     }
+}
+
+fn open_mmap_fst(path: &Path) -> Result<Map<DictBacking>, BanglaError> {
+    let mapped = mmap::map_readonly_file(path)?;
+    if mapped.len() < FST_MAGIC.len() || &mapped[..FST_MAGIC.len()] != FST_MAGIC {
+        return Err(BanglaError::InvalidDictionary("missing BNFST001 header"));
+    }
+    let backing = DictBacking::Mmap {
+        map: mapped,
+        offset: FST_MAGIC.len(),
+    };
+    Ok(Map::new(backing)?)
+}
+
+fn collect_prefix_into(
+    map: &Map<DictBacking>,
+    prefix_str: &str,
+    scan_cap: usize,
+    merged: &mut HashMap<String, u64>,
+) {
+    let aut = Str::new(prefix_str).starts_with();
+    let mut stream = map.search(aut).into_stream();
+    let mut seen_here = 0usize;
+    while let Some((key, freq)) = stream.next() {
+        if let Ok(word) = std::str::from_utf8(key) {
+            merged
+                .entry(word.to_owned())
+                .and_modify(|prev| *prev = (*prev).max(freq))
+                .or_insert(freq);
+            seen_here += 1;
+            if seen_here >= scan_cap {
+                break;
+            }
+        }
+    }
+}
+
+fn finalize_merged_candidates(merged: HashMap<String, u64>, limit: usize) -> Vec<DictCandidate> {
+    let mut results: Vec<DictCandidate> = merged
+        .into_iter()
+        .map(|(word, frequency)| DictCandidate { word, frequency })
+        .collect();
+    sort_and_truncate(&mut results, limit);
+    results
+}
+
+fn is_pure_bengali_word_char(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{0981}'..='\u{0983}'
+            | '\u{0985}'..='\u{09B9}'
+            | '\u{09BC}'..='\u{09CE}'
+            | '\u{09D7}'
+            | '\u{09DC}'..='\u{09DF}'
+            | '\u{09E0}'..='\u{09E3}'
+    )
+}
+
+fn is_leading_combining_mark(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{0981}'..='\u{0983}' | '\u{09BC}'..='\u{09C8}' | '\u{09CB}'..='\u{09CD}' | '\u{09D7}'
+    )
+}
+
+/// Validates and canonicalizes a single raw lexicon token into clean NFC Bengali script.
+///
+/// Rejects ASCII/ITRANS entries, punctuation/digits, single-character fragments,
+/// leading combining marks, and malformed trailing-hasanta stems while upgrading
+/// legacy Khanda-Ta (`ত্‍` / `ত্‌`) into `ৎ`.
+pub fn sanitize_lexicon_token(raw: &str) -> Option<String> {
+    let cleaned = raw
+        .trim()
+        .trim_start_matches('\u{FEFF}')
+        .replace(LEGACY_KHANDA_TA_ZWNJ, KHANDA_TA)
+        .replace(LEGACY_KHANDA_TA, KHANDA_TA)
+        .replace(['\u{200C}', '\u{200D}'], "");
+    let folded: String = fold_bengali_key(&cleaned).into_owned();
+    let mut chars = folded.chars();
+    let first = chars.next()?;
+    if is_leading_combining_mark(first) {
+        return None;
+    }
+    if folded.chars().count() < 2 || folded.ends_with('\u{09CD}') {
+        return None;
+    }
+    if !folded.chars().all(is_pure_bengali_word_char) {
+        return None;
+    }
+    Some(folded)
+}
+
+/// Sanitizes one or more user-provided `.txt` or `.tsv` Bengali wordlists and writes
+/// a deduplicated `BNFST001` `.fst` file atomically without altering the core binary.
+///
+/// When `min_sources >= 2`, only tokens appearing across at least `min_sources` distinct
+/// input files are kept (intersection/consensus filtering against dirty scraped lists).
+pub fn compile_clean_wordlists_to_fst(
+    inputs: &[&Path],
+    output: &Path,
+    default_freq: u64,
+    min_sources: usize,
+) -> Result<LexiconBuildStats, BanglaError> {
+    if inputs.is_empty() {
+        return Err(BanglaError::InvalidDictionary("no input wordlist files given"));
+    }
+    let threshold = min_sources.clamp(1, inputs.len());
+    let base_freq = default_freq.max(1);
+    let mut vocab: BTreeMap<String, (u64, u32)> = BTreeMap::new();
+    let mut scanned_lines = 0usize;
+
+    let use_bitmask = inputs.len() <= 32;
+    for (src_idx, &path) in inputs.iter().enumerate() {
+        let meta = fs::metadata(path)?;
+        if !meta.is_file() {
+            return Err(BanglaError::InvalidDictionary(
+                "wordlist path is not a regular file",
+            ));
+        }
+        if meta.len() > MAX_SANITIZE_INPUT_BYTES {
+            return Err(BanglaError::InvalidDictionary("wordlist exceeds 64 MiB safety cap"));
+        }
+        let content = crate::fs_util::read_bounded_regular_string(
+            path,
+            MAX_SANITIZE_INPUT_BYTES as usize,
+        )
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::InvalidData | std::io::ErrorKind::InvalidInput => {
+                BanglaError::InvalidDictionary("wordlist exceeds safety cap or is invalid UTF-8")
+            }
+            _ => BanglaError::Io(e),
+        })?;
+        let src_bit = if use_bitmask {
+            1u32.checked_shl(src_idx as u32).unwrap_or(0)
+        } else {
+            0
+        };
+        let mut seen_in_file: HashSet<String> = HashSet::new();
+
+        for raw_line in content.lines() {
+            scanned_lines += 1;
+            let trimmed = raw_line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('|') {
+                continue;
+            }
+            let mut parts = trimmed.split('\t');
+            let Some(token_raw) = parts.next() else {
+                continue;
+            };
+            let Some(word) = sanitize_lexicon_token(token_raw) else {
+                continue;
+            };
+            let freq = parts
+                .next()
+                .and_then(|s| s.trim().parse::<u64>().ok())
+                .filter(|&f| f > 0)
+                .unwrap_or(base_freq);
+            let first_for_file = seen_in_file.insert(word.clone());
+            vocab
+                .entry(word)
+                .and_modify(|(best_f, mask_or_cnt)| {
+                    if freq > *best_f {
+                        *best_f = freq;
+                    }
+                    if first_for_file {
+                        *mask_or_cnt = if src_bit != 0 {
+                            *mask_or_cnt | src_bit
+                        } else {
+                            mask_or_cnt.saturating_add(1)
+                        };
+                    }
+                })
+                .or_insert_with(|| (freq, if src_bit != 0 { src_bit } else { 1 }));
+        }
+    }
+
+    let unique_valid_words = vocab.len();
+    let mut filtered: BTreeMap<String, u64> = BTreeMap::new();
+    for (word, (freq, mask_or_cnt)) in vocab {
+        let count = if use_bitmask {
+            mask_or_cnt.count_ones() as usize
+        } else {
+            mask_or_cnt as usize
+        };
+        if count >= threshold {
+            filtered.insert(word, freq);
+        }
+    }
+
+    let (tmp_path, file) = crate::fs_util::create_unique_temp_file(output, "user_dict.fst", false)?;
+    let write_res = (|| -> Result<usize, BanglaError> {
+        let mut writer = BufWriter::new(file);
+        writer.write_all(FST_MAGIC)?;
+        writer.flush()?;
+        let inner = writer.into_inner().map_err(std::io::IntoInnerError::into_error)?;
+        let mut builder = MapBuilder::new(inner)?;
+        let written_words = filtered.len();
+        for (word, freq) in filtered {
+            builder.insert(word.as_bytes(), freq)?;
+        }
+        builder.finish()?;
+        fs::rename(&tmp_path, output)?;
+        Ok(written_words)
+    })();
+    let written_words = match write_res {
+        Ok(cnt) => cnt,
+        Err(err) => {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(err);
+        }
+    };
+
+    Ok(LexiconBuildStats {
+        scanned_lines,
+        unique_valid_words,
+        written_words,
+    })
 }
 
 fn strip_magic_slice(bytes: &'static [u8]) -> Result<&'static [u8], BanglaError> {

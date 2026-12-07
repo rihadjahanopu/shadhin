@@ -1,6 +1,7 @@
 use std::fs::{self, File};
 use std::io::{self, BufReader, Read, Write};
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -8,6 +9,10 @@ use crate::error::VoiceError;
 
 /// Maximum downloaded artifact size allowed (2 GiB safety cap).
 pub const MAX_MODEL_DOWNLOAD_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+/// Maximum total decompressed archive payload allowed (1.5 GiB safety cap).
+pub const MAX_ARCHIVE_DECOMPRESSED_BYTES: u64 = 1500 * 1024 * 1024;
+
+static FETCH_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 fn build_tls_agent() -> Result<ureq::Agent, VoiceError> {
     let cert_res = rustls_native_certs::load_native_certs();
@@ -56,7 +61,8 @@ pub fn fetch_url_to_file(url: &str, dest: &Path, max_bytes: u64) -> Result<u64, 
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("download.bin");
-    let part_path = dest.with_file_name(format!(".{fname}.part"));
+    let seq = FETCH_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let part_path = dest.with_file_name(format!(".{fname}.part.{}.{seq}", std::process::id()));
     let _ = fs::remove_file(&part_path);
 
     let mut resp = agent
@@ -112,50 +118,109 @@ fn sanitize_archive_rel_path(rel: &Path) -> Option<PathBuf> {
 }
 
 /// Safely extracts regular files and directories from a `.tar.bz2` archive using pure Rust
-/// (`bzip2-rs` + `tar`) while blocking path traversal, symlinks, and external binaries.
+/// (`bzip2-rs` + `tar`) into an isolated staging directory with decompressed size caps,
+/// then atomically promotes it to `dest_dir` while blocking path traversal and symlinks.
 pub fn extract_tar_bz2(archive_path: &Path, dest_dir: &Path) -> Result<usize, VoiceError> {
-    fs::create_dir_all(dest_dir)?;
-    let file = File::open(archive_path)?;
-    let bz = bzip2_rs::DecoderReader::new(BufReader::new(file));
-    let mut archive = tar::Archive::new(bz);
-    let mut extracted_files = 0_usize;
+    if let Some(parent) = dest_dir.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)?;
+    }
+    let dir_name = dest_dir
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("pack");
+    let seq = FETCH_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let stage_dir = dest_dir.with_file_name(format!(".{dir_name}.stage.{}.{seq}", std::process::id()));
+    let _ = fs::remove_dir_all(&stage_dir);
+    fs::create_dir_all(&stage_dir)?;
 
-    let entries = archive
-        .entries()
-        .map_err(|e| VoiceError::Config(format!("Failed reading tar archive {}: {e}", archive_path.display())))?;
-    for entry_res in entries {
-        let mut entry = entry_res
-            .map_err(|e| VoiceError::Config(format!("Corrupt tar entry in {}: {e}", archive_path.display())))?;
-        let entry_path = entry
-            .path()
-            .map_err(|e| VoiceError::Config(format!("Invalid archive entry path: {e}")))?;
-        let Some(clean_rel) = sanitize_archive_rel_path(&entry_path) else {
+    let extract_res = (|| -> Result<usize, VoiceError> {
+        let file = File::open(archive_path)?;
+        let bz = bzip2_rs::DecoderReader::new(BufReader::new(file));
+        let mut archive = tar::Archive::new(bz);
+        let mut extracted_files = 0_usize;
+        let mut total_decompressed = 0_u64;
+
+        let entries = archive.entries().map_err(|e| {
+            VoiceError::Config(format!("Failed reading tar archive {}: {e}", archive_path.display()))
+        })?;
+        for entry_res in entries {
+            let entry = entry_res.map_err(|e| {
+                VoiceError::Config(format!("Corrupt tar entry in {}: {e}", archive_path.display()))
+            })?;
+            let entry_path = entry
+                .path()
+                .map_err(|e| VoiceError::Config(format!("Invalid archive entry path: {e}")))?;
+            let Some(clean_rel) = sanitize_archive_rel_path(&entry_path) else {
+                return Err(VoiceError::Config(format!(
+                    "Unsafe path `{}` rejected inside archive {}",
+                    entry_path.display(),
+                    archive_path.display()
+                )));
+            };
+            let target = stage_dir.join(clean_rel);
+            let entry_type = entry.header().entry_type();
+            if entry_type.is_dir() {
+                fs::create_dir_all(&target)?;
+            } else if entry_type.is_file() {
+                if let Some(parent) = target.parent() {
+                    fs::create_dir_all(parent)?;
+                }
+                let remaining = MAX_ARCHIVE_DECOMPRESSED_BYTES.saturating_sub(total_decompressed);
+                let mut bounded = entry.take(remaining.saturating_add(1));
+                let mut out = File::create(&target)?;
+                let written = io::copy(&mut bounded, &mut out)?;
+                out.flush()?;
+                total_decompressed = total_decompressed.saturating_add(written);
+                if total_decompressed > MAX_ARCHIVE_DECOMPRESSED_BYTES {
+                    return Err(VoiceError::Config(format!(
+                        "Archive {} exceeds decompressed size cap ({MAX_ARCHIVE_DECOMPRESSED_BYTES} bytes)",
+                        archive_path.display()
+                    )));
+                }
+                extracted_files += 1;
+            }
+        }
+
+        if extracted_files == 0 {
             return Err(VoiceError::Config(format!(
-                "Unsafe path `{}` rejected inside archive {}",
-                entry_path.display(),
+                "Archive {} contained zero extractable model files",
                 archive_path.display()
             )));
-        };
-        let target = dest_dir.join(clean_rel);
-        let entry_type = entry.header().entry_type();
-        if entry_type.is_dir() {
-            fs::create_dir_all(&target)?;
-        } else if entry_type.is_file() {
-            if let Some(parent) = target.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            let mut out = File::create(&target)?;
-            io::copy(&mut entry, &mut out)?;
-            out.flush()?;
-            extracted_files += 1;
         }
-    }
+        Ok(extracted_files)
+    })();
 
-    if extracted_files == 0 {
-        return Err(VoiceError::Config(format!(
-            "Archive {} contained zero extractable model files",
-            archive_path.display()
-        )));
+    let extracted_files = match extract_res {
+        Ok(count) => count,
+        Err(err) => {
+            let _ = fs::remove_dir_all(&stage_dir);
+            return Err(err);
+        }
+    };
+
+    let backup_dir = if dest_dir.exists() {
+        let bak = dest_dir.with_file_name(format!(".{dir_name}.old.{}.{seq}", std::process::id()));
+        let _ = fs::remove_dir_all(&bak);
+        if let Err(err) = fs::rename(dest_dir, &bak) {
+            let _ = fs::remove_dir_all(&stage_dir);
+            return Err(VoiceError::Io(err));
+        }
+        Some(bak)
+    } else {
+        None
+    };
+
+    if let Err(err) = fs::rename(&stage_dir, dest_dir) {
+        if let Some(ref bak) = backup_dir {
+            let _ = fs::rename(bak, dest_dir);
+        }
+        let _ = fs::remove_dir_all(&stage_dir);
+        return Err(VoiceError::Io(err));
+    }
+    if let Some(bak) = backup_dir {
+        let _ = fs::remove_dir_all(&bak);
     }
     Ok(extracted_files)
 }

@@ -241,7 +241,9 @@ fn score_phonetic_feature(
     }
 
     if feat.is_base && (feat.is_phonetic_exact || feat.is_exact_corpus || feat.base_rank == 0) {
-        if feat.base_rank == 0 && (top_base_is_exact || feat.is_phonetic_exact) {
+        if input.opts.character_mode_default && feat.base_rank == 0 {
+            score += 2_500.0;
+        } else if feat.base_rank == 0 && (top_base_is_exact || feat.is_phonetic_exact) {
             score += 32.0;
         } else if feat.base_rank == 0 {
             score += 30.0;

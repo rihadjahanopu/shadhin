@@ -92,6 +92,35 @@ int main(void) {
     assert(kp_out.consume == 1);
     assert(kp_out.commit_len == 1 && kp_out.commit_utf8[0] == '.');
 
+    // Verify F7 voice hotkey detection & host command matching over FFI.
+    BanglaKeyEvent f7_ev = {
+        .keyval = BANGLA_KEY_FUNCTION,
+        .ascii = 7,
+        .modifiers = 0,
+        .is_press = 1,
+    };
+    assert(bangla_engine_matches_voice_hotkey(engine, f7_ev) == 1);
+    assert(bangla_engine_match_host_command(engine, f7_ev) == BANGLA_CMD_TOGGLE_VOICE);
+    BanglaKeyEvent shift_f7_ev = f7_ev;
+    shift_f7_ev.modifiers = BANGLA_MOD_SHIFT;
+    assert(bangla_engine_matches_voice_hotkey(engine, shift_f7_ev) == 0);
+
+    // Verify bangla_engine_set_bangla_mode_with_output flushes active preedit when turning off.
+    for (size_t i = 0; word[i] != '\0'; ++i) {
+        BanglaKeyEvent ev = {
+            .keyval = BANGLA_KEY_CHAR,
+            .ascii = (uint8_t)word[i],
+            .modifiers = 0,
+            .is_press = 1,
+        };
+        assert(bangla_engine_process_key(engine, ev).status == BANGLA_OK);
+    }
+    BanglaOutput mode_off = bangla_engine_set_bangla_mode_with_output(engine, 0);
+    assert(mode_off.status == BANGLA_OK);
+    assert(mode_off.consume == 1);
+    assert(mode_off.commit_len > 0);
+    assert(bangla_engine_get_bangla_mode(engine) == 0);
+
     bangla_engine_free(engine);
 
     BanglaVoiceClient *vc = bangla_voice_client_new();

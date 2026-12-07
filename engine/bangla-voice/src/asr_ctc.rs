@@ -172,9 +172,11 @@ impl ZipformerCtcEngine {
 
         let encoder = PureSession::from_file(&encoder_path)?;
         let decoder = find_file_in_pack_dir(pack_dir, "decoder.onnx")
-            .and_then(|p| PureSession::from_file(&p).ok());
+            .map(|p| PureSession::from_file(&p))
+            .transpose()?;
         let joiner = find_file_in_pack_dir(pack_dir, "joiner.onnx")
-            .and_then(|p| PureSession::from_file(&p).ok());
+            .map(|p| PureSession::from_file(&p))
+            .transpose()?;
 
         let mut chunk_t = 77usize;
         let mut decode_chunk_len = 64usize;
@@ -266,6 +268,11 @@ impl ZipformerCtcEngine {
         }
         let frames = shape[1];
         let vocab_size = shape[2];
+        if frames == 0 || vocab_size == 0 {
+            return Err(VoiceError::Inference(
+                "Encoder CTC logits tensor has zero frames or zero vocab size".to_owned(),
+            ));
+        }
         let Some(slice) = logits.as_slice() else {
             return Err(VoiceError::Inference("Non-contiguous CTC logit tensor".to_owned()));
         };
@@ -364,7 +371,10 @@ impl ZipformerCtcEngine {
                     dec_in_name.clone(),
                     NnTensor::I64(dec_in.into_dyn()),
                 )])?;
-                let dec_arr = dec_out[0].1.as_f32()?;
+                let first_dec = dec_out.first().ok_or_else(|| {
+                    VoiceError::Inference("Transducer decoder produced zero outputs".to_owned())
+                })?;
+                let dec_arr = first_dec.1.as_f32()?;
                 let dec_vec = dec_arr.iter().copied().collect::<Vec<f32>>();
                 cached_dec_frame = Some(
                     Array2::from_shape_vec((1, dec_vec.len()), dec_vec)
@@ -380,7 +390,10 @@ impl ZipformerCtcEngine {
                 (join_enc_name.clone(), NnTensor::F32(enc_frame.into_dyn())),
                 (join_dec_name.clone(), NnTensor::F32(dec_frame.clone().into_dyn())),
             ])?;
-            let join_arr = join_out[0].1.as_f32()?;
+            let first_join = join_out.first().ok_or_else(|| {
+                VoiceError::Inference("Transducer joiner produced zero outputs".to_owned())
+            })?;
+            let join_arr = first_join.1.as_f32()?;
             let Some(logits) = join_arr.as_slice() else {
                 continue;
             };
@@ -508,16 +521,27 @@ impl ZipformerCtcEngine {
             }
 
             let outputs = self.encoder.run(inputs)?;
-            let out0 = outputs[0].1.as_f32()?;
+            let first_out = outputs.first().ok_or_else(|| {
+                VoiceError::Inference("Streaming encoder produced zero outputs".to_owned())
+            })?;
+            let out0 = first_out.1.as_f32()?;
             let out_shape = out0.shape();
             if out_shape.len() == 3 && out_shape[1] > 0 && out_shape[2] > 0 {
                 if enc_dim == 0 {
                     enc_dim = out_shape[2];
                 }
+                if out_shape[2] != enc_dim {
+                    return Err(VoiceError::Inference(format!(
+                        "Inconsistent encoder chunk dimension: expected {enc_dim}, got {}",
+                        out_shape[2]
+                    )));
+                }
                 if let Some(slice) = out0.as_slice() {
                     all_enc_data.extend_from_slice(slice);
-                    total_enc_frames += out_shape[1];
+                } else {
+                    all_enc_data.extend(out0.iter().copied());
                 }
+                total_enc_frames += out_shape[1];
             }
 
             let mut out_map: HashMap<String, NnTensor> = outputs.into_iter().collect();
@@ -628,7 +652,10 @@ impl AsrDecoderBackend for ZipformerCtcEngine {
             }
         }
         let outputs = self.encoder.run(feed)?;
-        let owned = outputs[0].1.as_f32()?.clone();
+        let first_out = outputs.first().ok_or_else(|| {
+            VoiceError::Inference("Encoder returned zero outputs".to_owned())
+        })?;
+        let owned = first_out.1.as_f32()?.clone();
 
         if self.decoder.is_some() && self.joiner.is_some() {
             self.decode_transducer(&owned.view())

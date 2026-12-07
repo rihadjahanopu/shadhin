@@ -7,8 +7,8 @@ use std::ptr;
 use std::time::SystemTime;
 
 use bangla_core::{
-    AppConfig, Engine, EngineAction, KeyCode, KeyEvent, LayoutKind, Modifiers, VoiceIpcFrame,
-    VoiceIpcSubscriber, MAX_CONFIG_BYTES,
+    AppConfig, Engine, EngineAction, KeyCode, KeyEvent, LayoutKind, Modifiers, VoiceInboundCommand,
+    VoiceIpcFrame, VoiceIpcSubscriber, MAX_CONFIG_BYTES,
 };
 
 pub const BANGLA_OK: i32 = 0;
@@ -16,6 +16,11 @@ pub const BANGLA_ERR_NULL: i32 = -1;
 pub const BANGLA_ERR_INVALID_ARG: i32 = -2;
 pub const BANGLA_ERR_IO: i32 = -3;
 pub const BANGLA_ERR_PANIC: i32 = -99;
+
+pub const BANGLA_CMD_NONE: i32 = 0;
+pub const BANGLA_CMD_TOGGLE_VOICE: i32 = 1;
+pub const BANGLA_CMD_TOGGLE_TOPBAR: i32 = 2;
+pub const BANGLA_CMD_OPEN_LAYOUT_VIEWER: i32 = 3;
 
 /// C-compatible input key event.
 #[repr(C)]
@@ -250,6 +255,81 @@ pub unsafe extern "C" fn bangla_engine_set_bangla_mode(
     .unwrap_or(BANGLA_ERR_PANIC)
 }
 
+/// Explicitly toggles Bangla input (`active != 0`) vs English pass-through (`active == 0`)
+/// and returns any flushed composition text in `BanglaOutput`.
+///
+/// # Safety
+/// `engine` must be a valid non-null pointer to `BanglaEngine`.
+#[no_mangle]
+pub unsafe extern "C" fn bangla_engine_set_bangla_mode_with_output(
+    engine: *mut BanglaEngine,
+    active: u8,
+) -> BanglaOutput {
+    catch_unwind(AssertUnwindSafe(|| {
+        if engine.is_null() {
+            return error_output(BANGLA_ERR_NULL);
+        }
+        // SAFETY: Caller guarantees unique mutable access to non-null `engine`.
+        let handle = unsafe { &mut *engine };
+        let action = handle.inner.set_bangla_mode(active != 0);
+        handle.sync_output(action)
+    }))
+    .unwrap_or_else(|_| error_output(BANGLA_ERR_PANIC))
+}
+
+/// Returns a `BANGLA_CMD_*` constant matching configured non-text host hotkeys
+/// (`voice_hotkey`, `toggle_topbar_hotkey`, `layout_viewer_hotkey`), or `< 0` on error.
+///
+/// # Safety
+/// `engine` must be a valid non-null pointer to `BanglaEngine`.
+#[no_mangle]
+pub unsafe extern "C" fn bangla_engine_match_host_command(
+    engine: *const BanglaEngine,
+    event: BanglaKeyEvent,
+) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if engine.is_null() {
+            return BANGLA_ERR_NULL;
+        }
+        if event.is_press == 0 {
+            return BANGLA_CMD_NONE;
+        }
+        // SAFETY: Caller guarantees valid immutable reference to non-null `engine`.
+        let handle = unsafe { &*engine };
+        match handle.inner.match_host_command(
+            KeyCode::from_u32(event.keyval),
+            event.ascii,
+            Modifiers::from_bits_truncate(event.modifiers),
+        ) {
+            Some(VoiceInboundCommand::ToggleListening) => BANGLA_CMD_TOGGLE_VOICE,
+            Some(VoiceInboundCommand::ToggleTopBar) => BANGLA_CMD_TOGGLE_TOPBAR,
+            Some(VoiceInboundCommand::OpenLayoutViewer) => BANGLA_CMD_OPEN_LAYOUT_VIEWER,
+            None => BANGLA_CMD_NONE,
+        }
+    }))
+    .unwrap_or(BANGLA_ERR_PANIC)
+}
+
+/// Returns `1` when `event` matches the configured `voice_hotkey`, `0` otherwise, or `< 0` on error.
+///
+/// # Safety
+/// `engine` must be a valid non-null pointer to `BanglaEngine`.
+#[no_mangle]
+pub unsafe extern "C" fn bangla_engine_matches_voice_hotkey(
+    engine: *const BanglaEngine,
+    event: BanglaKeyEvent,
+) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        let cmd = unsafe { bangla_engine_match_host_command(engine, event) };
+        if cmd < 0 {
+            cmd
+        } else {
+            i32::from(cmd == BANGLA_CMD_TOGGLE_VOICE)
+        }
+    }))
+    .unwrap_or(BANGLA_ERR_PANIC)
+}
+
 /// Returns `1` when Bangla input mode is active, `0` in English pass-through, or `< 0` on error.
 ///
 /// # Safety
@@ -462,6 +542,50 @@ pub unsafe extern "C" fn bangla_engine_clear_user_data(engine: *mut BanglaEngine
         // SAFETY: Caller guarantees unique mutable access to non-null `engine`.
         let handle = unsafe { &mut *engine };
         handle.inner.clear_user_data();
+        BANGLA_OK
+    }))
+    .unwrap_or(BANGLA_ERR_PANIC)
+}
+
+/// Loads or replaces an optional memory-mapped personal overlay `.fst` dictionary.
+///
+/// # Safety
+/// `engine` and `path_utf8` must be valid pointers (`path_utf8` NUL-terminated UTF-8).
+#[no_mangle]
+pub unsafe extern "C" fn bangla_engine_load_overlay_fst_utf8(
+    engine: *mut BanglaEngine,
+    path_utf8: *const c_char,
+) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if engine.is_null() || path_utf8.is_null() {
+            return BANGLA_ERR_NULL;
+        }
+        // SAFETY: Caller guarantees unique mutable access and valid NUL-terminated UTF-8 path.
+        let handle = unsafe { &mut *engine };
+        let Ok(path_str) = unsafe { CStr::from_ptr(path_utf8) }.to_str() else {
+            return BANGLA_ERR_INVALID_ARG;
+        };
+        match handle.inner.load_overlay_fst_path(Path::new(path_str)) {
+            Ok(()) => BANGLA_OK,
+            Err(_) => BANGLA_ERR_IO,
+        }
+    }))
+    .unwrap_or(BANGLA_ERR_PANIC)
+}
+
+/// Detaches any optional local overlay `.fst` dictionary from `engine`.
+///
+/// # Safety
+/// `engine` must be a valid non-null pointer to `BanglaEngine`.
+#[no_mangle]
+pub unsafe extern "C" fn bangla_engine_clear_overlay_fst(engine: *mut BanglaEngine) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if engine.is_null() {
+            return BANGLA_ERR_NULL;
+        }
+        // SAFETY: Caller guarantees unique mutable access to non-null `engine`.
+        let handle = unsafe { &mut *engine };
+        handle.inner.clear_overlay_fst();
         BANGLA_OK
     }))
     .unwrap_or(BANGLA_ERR_PANIC)
@@ -755,6 +879,33 @@ pub unsafe extern "C" fn bangla_voice_client_request_toggle(client: *mut BanglaV
     .unwrap_or(BANGLA_ERR_PANIC)
 }
 
+/// Sends a non-blocking `BANGLA_CMD_*` request from an active OS IME adapter to `bangla-gui`.
+///
+/// # Safety
+/// `client` must be a valid non-null pointer to `BanglaVoiceClient`.
+#[no_mangle]
+pub unsafe extern "C" fn bangla_voice_client_send_command(
+    client: *mut BanglaVoiceClient,
+    cmd: u8,
+) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if client.is_null() {
+            return BANGLA_ERR_NULL;
+        }
+        let Some(command) = VoiceInboundCommand::from_u8(cmd) else {
+            return BANGLA_ERR_INVALID_ARG;
+        };
+        // SAFETY: Caller guarantees unique mutable access to non-null `client`.
+        let handle = unsafe { &mut *client };
+        if handle.sub.request_command(command) {
+            BANGLA_OK
+        } else {
+            BANGLA_ERR_IO
+        }
+    }))
+    .unwrap_or(BANGLA_ERR_PANIC)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -945,6 +1096,17 @@ mod tests {
         assert_eq!(f12_out.consume, 1);
         assert_eq!(unsafe { bangla_engine_get_bangla_mode(engine) }, 1);
         assert!(unsafe { bangla_engine_get_layout(engine) } >= 0);
+
+        // Verify null guards & load/clear overlay FST C ABI cleanly.
+        assert_eq!(
+            unsafe { bangla_engine_load_overlay_fst_utf8(ptr::null_mut(), ptr::null()) },
+            BANGLA_ERR_NULL
+        );
+        assert_eq!(
+            unsafe { bangla_engine_clear_overlay_fst(ptr::null_mut()) },
+            BANGLA_ERR_NULL
+        );
+        assert_eq!(unsafe { bangla_engine_clear_overlay_fst(engine) }, BANGLA_OK);
 
         unsafe { bangla_engine_free(engine) };
     }

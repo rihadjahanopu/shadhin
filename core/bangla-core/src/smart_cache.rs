@@ -3,8 +3,7 @@
 
 use std::cmp::Ordering;
 use std::collections::HashMap;
-use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::fs;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -135,7 +134,8 @@ impl SmartCache {
         self.disk_stamp = file_stamp(path);
         self.file_bytes = self.disk_stamp.map_or(0, |(_, len)| len);
 
-        let Ok(bytes) = fs::read(path) else {
+        let Ok(bytes) = crate::fs_util::read_bounded_regular_bytes(path, MAX_CACHE_FILE_BYTES)
+        else {
             return;
         };
         if let Ok(decoded) = Self::decode_bytes(&bytes) {
@@ -185,18 +185,21 @@ impl SmartCache {
         out
     }
 
-    /// Decodes a `BNWC0001` binary payload, validating header magic, length, and CRC32.
+    /// Decodes a `BNWC0002` binary payload, validating header magic, length, and CRC32.
     pub fn decode_bytes(bytes: &[u8]) -> Result<Self, BanglaError> {
         if bytes.len() < HEADER_BYTES || bytes.len() > MAX_CACHE_FILE_BYTES {
             return Err(BanglaError::InvalidDictionary("invalid smart cache header size"));
         }
         if &bytes[..8] != SMART_CACHE_MAGIC {
-            return Err(BanglaError::InvalidDictionary("missing BNWC0001 header"));
+            return Err(BanglaError::InvalidDictionary("missing BNWC0002 header"));
         }
         let payload_len = u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]) as usize;
         let expected_crc = u32::from_le_bytes([bytes[12], bytes[13], bytes[14], bytes[15]]);
+        let end = HEADER_BYTES
+            .checked_add(payload_len)
+            .ok_or(BanglaError::InvalidDictionary("smart cache payload length overflow"))?;
         let payload = bytes
-            .get(HEADER_BYTES..HEADER_BYTES + payload_len)
+            .get(HEADER_BYTES..end)
             .ok_or(BanglaError::InvalidDictionary("truncated smart cache payload"))?;
         if payload.len() != bytes.len() - HEADER_BYTES || crc32_ieee(payload) != expected_crc {
             return Err(BanglaError::InvalidDictionary("smart cache CRC32 mismatch"));
@@ -351,7 +354,9 @@ impl SmartCache {
             && disk_stamp_now != self.disk_stamp
             && !self.pending_deltas.is_empty()
         {
-            if let Ok(bytes) = fs::read(path) {
+            if let Ok(bytes) =
+                crate::fs_util::read_bounded_regular_bytes(path, MAX_CACHE_FILE_BYTES)
+            {
                 if let Ok(mut fresher) = Self::decode_bytes(&bytes) {
                     let deltas = std::mem::take(&mut self.pending_deltas);
                     fresher.apply_delta_batch(&deltas);
@@ -364,34 +369,7 @@ impl SmartCache {
         }
 
         let encoded = self.encode_bytes();
-        let pid = std::process::id();
-        let tmp_name = format!(
-            ".{}.{}.tmp",
-            path.file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or(SMART_CACHE_FILENAME),
-            pid
-        );
-        let tmp_path = path.with_file_name(tmp_name);
-
-        let write_res = (|| -> Result<(), BanglaError> {
-            let mut file = OpenOptions::new()
-                .create(true)
-                .truncate(true)
-                .write(true)
-                .open(&tmp_path)?;
-            #[cfg(unix)]
-            let _ = fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o600));
-            file.write_all(&encoded)?;
-            file.flush()?;
-            fs::rename(&tmp_path, path)?;
-            Ok(())
-        })();
-
-        if let Err(err) = write_res {
-            let _ = fs::remove_file(&tmp_path);
-            return Err(err);
-        }
+        crate::fs_util::write_bytes_atomic_unique(path, SMART_CACHE_FILENAME, &encoded, true)?;
 
         self.disk_path = Some(path.to_path_buf());
         self.disk_stamp = file_stamp(path);
@@ -627,10 +605,16 @@ fn bump_entry(entry: &mut LearnedEntry, add_count: u32, add_score: f32, now_secs
     let base = if entry.last_seen_secs == 0 {
         0.0
     } else {
-        decayed_score_at(entry, now_secs)
+        let decayed = decayed_score_at(entry, now_secs);
+        if decayed.is_finite() { decayed } else { 0.0 }
+    };
+    let delta = if add_score.is_finite() {
+        add_score.max(0.0)
+    } else {
+        0.0
     };
     entry.count = entry.count.saturating_add(add_count);
-    entry.score = (base + add_score).min(100_000.0);
+    entry.score = (base + delta).min(100_000.0);
     entry.last_seen_secs = entry.last_seen_secs.max(now_secs);
 }
 

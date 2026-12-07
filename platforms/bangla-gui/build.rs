@@ -16,32 +16,100 @@ fn find_lib_file(dirs: &[PathBuf], names: &[&str]) -> Option<PathBuf> {
 
 fn collect_search_dirs(target_arch: &str) -> Vec<PathBuf> {
     let mut dirs = Vec::new();
-    if let Ok(lp) = env::var("LIBRARY_PATH") {
-        for p in lp.split(':').filter(|s| !s.is_empty()) {
-            dirs.push(PathBuf::from(p));
+    for var in ["LIBRARY_PATH", "LD_LIBRARY_PATH"] {
+        if let Ok(lp) = env::var(var) {
+            for p in lp.split(':').filter(|s| !s.is_empty()) {
+                dirs.push(PathBuf::from(p));
+            }
+        }
+    }
+    if let Ok(out) = std::process::Command::new("pkg-config")
+        .args(["--variable=libdir", "xcb"])
+        .output()
+        && out.status.success()
+    {
+        let libdir = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+        if !libdir.is_empty() {
+            dirs.push(PathBuf::from(libdir));
         }
     }
     let multiarch: &[&str] = match target_arch {
-        "x86_64" => &["x86_64-linux-gnu"],
-        "aarch64" => &["aarch64-linux-gnu"],
-        "riscv64" => &["riscv64-linux-gnu"],
+        "x86_64" => &["x86_64-linux-gnu", "x86_64-linux-musl"],
+        "aarch64" => &["aarch64-linux-gnu", "aarch64-linux-musl"],
+        "riscv64" => &["riscv64-linux-gnu", "riscv64-linux-musl"],
         _ => &[],
     };
     for arch in multiarch {
         dirs.push(PathBuf::from(format!("/usr/lib/{arch}")));
         dirs.push(PathBuf::from(format!("/lib/{arch}")));
     }
-    for base in ["/usr/lib64", "/lib64", "/usr/lib", "/lib", "/usr/local/lib"] {
+    for base in [
+        "/usr/lib64",
+        "/lib64",
+        "/usr/lib",
+        "/lib",
+        "/usr/local/lib64",
+        "/usr/local/lib",
+        "/run/current-system/sw/lib",
+    ] {
         dirs.push(PathBuf::from(base));
     }
     dirs
+}
+
+fn embed_windows_icon() {
+    println!("cargo:rerun-if-changed=res/shadhin.rc");
+    println!("cargo:rerun-if-changed=../windows-tsf/res/shadhin.ico");
+
+    let Ok(manifest_dir) = env::var("CARGO_MANIFEST_DIR") else {
+        return;
+    };
+    let Ok(out_dir) = env::var("OUT_DIR") else {
+        return;
+    };
+    let rc_file = PathBuf::from(manifest_dir).join("res").join("shadhin.rc");
+    let target_env = env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
+
+    if target_env == "msvc" {
+        let res_out = PathBuf::from(out_dir).join("shadhin.res");
+        if let Ok(st) = std::process::Command::new("rc.exe")
+            .arg("/fo")
+            .arg(&res_out)
+            .arg(&rc_file)
+            .status()
+            && st.success()
+        {
+            println!("cargo:rustc-link-arg-bin=shadhin={}", res_out.display());
+        }
+    } else if target_env == "gnu" {
+        let obj_out = PathBuf::from(out_dir).join("shadhin_res.o");
+        for tool in ["x86_64-w64-mingw32-windres", "windres"] {
+            if let Ok(st) = std::process::Command::new(tool)
+                .arg(&rc_file)
+                .arg("-O")
+                .arg("coff")
+                .arg("-o")
+                .arg(&obj_out)
+                .status()
+                && st.success()
+            {
+                println!("cargo:rustc-link-arg-bin=shadhin={}", obj_out.display());
+                break;
+            }
+        }
+    }
 }
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-env-changed=LIBRARY_PATH");
 
-    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("linux") {
+    let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    if target_os == "windows" {
+        embed_windows_icon();
+        return;
+    }
+    if target_os != "linux" {
         return;
     }
 

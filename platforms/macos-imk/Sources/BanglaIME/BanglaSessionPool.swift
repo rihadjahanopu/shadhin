@@ -8,6 +8,7 @@ final class BanglaSession {
     let bridge = EngineBridge()
     var lastClientAddress: UInt = 0
     var activePreedit: String = ""
+    var lastVoiceUtf16Len: Int = 0
 }
 
 /// Address-keyed `@MainActor` session pool mitigating `IMKServer` controller reuse leaks.
@@ -25,6 +26,7 @@ final class BanglaSessionPool {
     private var currentLayout: BanglaLayout = BANGLA_LAYOUT_PHONETIC
     private var hasUserLayoutOverride = false
     private var lastAppliedSuiteIni: String = ""
+    private var lastAppliedLiveSeq: Int = 0
     private let voiceBridge = VoiceBridge()
     private weak var activeController: BanglaInputController?
     private var voiceTimer: Timer?
@@ -70,6 +72,7 @@ final class BanglaSessionPool {
             // Client proxy switched unexpectedly without commit/deactivate: discard stale preedit cleanly.
             _ = session.bridge.reset()
             session.activePreedit = ""
+            session.lastVoiceUtf16Len = 0
             CandidatePanel.shared.hide()
         }
         if newClientAddr != 0 {
@@ -88,6 +91,10 @@ final class BanglaSessionPool {
         voiceBridge.requestToggle()
     }
 
+    func sendHostCommand(_ cmd: Int32) {
+        voiceBridge.sendCommand(cmd)
+    }
+
     private func pumpVoiceEvents() {
         guard let controller = activeController else { return }
         while let ev = voiceBridge.poll() {
@@ -103,6 +110,7 @@ final class BanglaSessionPool {
             session.activePreedit = ""
         }
         CandidatePanel.shared.hide()
+        publishToSharedDefaults(mode: activeBanglaMode(), layout: layout)
     }
 
     func syncLayoutFromBridge(_ bridge: EngineBridge) {
@@ -122,6 +130,17 @@ final class BanglaSessionPool {
             session.activePreedit = ""
         }
         CandidatePanel.shared.hide()
+        publishToSharedDefaults(mode: active, layout: currentLayout)
+    }
+
+    private func publishToSharedDefaults(mode: Bool, layout: BanglaLayout) {
+        let bundleId = Bundle.main.bundleIdentifier ?? "dev.shadhin.inputmethod.Shadhin"
+        guard let store = UserDefaults(suiteName: bundleId) else { return }
+        let nextSeq = max(lastAppliedLiveSeq, store.integer(forKey: "ShadhinLiveSeq")) + 1
+        lastAppliedLiveSeq = nextSeq
+        store.set(mode, forKey: "ShadhinLiveMode")
+        store.set(Int(layout.rawValue), forKey: "ShadhinLiveLayout")
+        store.set(nextSeq, forKey: "ShadhinLiveSeq")
     }
 
     func activeLayout() -> BanglaLayout {
@@ -131,13 +150,38 @@ final class BanglaSessionPool {
     func syncConfig(session: BanglaSession) {
         session.bridge.reloadDefaultConfig()
         let bundleId = Bundle.main.bundleIdentifier ?? "dev.shadhin.inputmethod.Shadhin"
-        if let defaults = UserDefaults(suiteName: bundleId),
-           let ini = defaults.string(forKey: "ShadhinConfigINI") ?? defaults.string(forKey: "BanglaIMEConfigINI"),
-           !ini.isEmpty,
-           ini != lastAppliedSuiteIni
-        {
-            lastAppliedSuiteIni = ini
-            session.bridge.applyConfigIni(ini)
+        if let defaults = UserDefaults(suiteName: bundleId) {
+            if let ini = defaults.string(forKey: "ShadhinConfigINI") ?? defaults.string(forKey: "BanglaIMEConfigINI"),
+               !ini.isEmpty,
+               ini != lastAppliedSuiteIni
+            {
+                lastAppliedSuiteIni = ini
+                session.bridge.applyConfigIni(ini)
+            }
+            syncLiveOverrides(session: session, defaults: defaults)
+        }
+    }
+
+    func syncLiveOverrides(session: BanglaSession, defaults: UserDefaults? = nil) {
+        let bundleId = Bundle.main.bundleIdentifier ?? "dev.shadhin.inputmethod.Shadhin"
+        guard let store = defaults ?? UserDefaults(suiteName: bundleId) else { return }
+        let seq = store.integer(forKey: "ShadhinLiveSeq")
+        guard seq > lastAppliedLiveSeq else { return }
+        lastAppliedLiveSeq = seq
+        if store.object(forKey: "ShadhinLiveMode") != nil {
+            let mode = store.bool(forKey: "ShadhinLiveMode")
+            session.bridge.setBanglaMode(mode)
+            if !mode {
+                session.activePreedit = ""
+                CandidatePanel.shared.hide()
+            }
+        }
+        if store.object(forKey: "ShadhinLiveLayout") != nil {
+            let rawLayout = UInt32(max(0, store.integer(forKey: "ShadhinLiveLayout")))
+            let layout = BanglaLayout(rawLayout)
+            currentLayout = layout
+            session.bridge.setLayout(layout)
+            session.activePreedit = ""
         }
     }
 

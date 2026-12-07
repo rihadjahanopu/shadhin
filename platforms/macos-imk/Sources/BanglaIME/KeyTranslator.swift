@@ -43,7 +43,9 @@ enum KeyTranslator {
 
     static func isVoiceToggleHotkey(event: NSEvent) -> Bool {
         guard event.type == .keyDown else { return false }
-        if event.keyCode == kVKF7 && event.modifierFlags.intersection([.command, .control, .option]).isEmpty {
+        if event.keyCode == kVKF7
+            && event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty
+        {
             return true
         }
         let text = (event.charactersIgnoringModifiers ?? "").lowercased()
@@ -51,6 +53,7 @@ enum KeyTranslator {
             && event.modifierFlags.contains(.control)
             && event.modifierFlags.contains(.option)
             && !event.modifierFlags.contains(.command)
+            && !event.modifierFlags.contains(.shift)
     }
 
     static func modifiers(from flags: NSEvent.ModifierFlags) -> UInt32 {
@@ -192,8 +195,12 @@ enum KeyTranslator {
             break
         }
 
-        // Ignore Command / Control / Option+letter shortcuts early except Alt+1..=9 candidate picks.
-        let text = event.characters ?? event.charactersIgnoringModifiers ?? ""
+        // When Ctrl/Option/Cmd are held, read `charactersIgnoringModifiers` so
+        // `Ctrl+Shift+L`, `Ctrl+Alt+V`, and `Option+1..=9` never get distorted into dead chars.
+        let useUnmodified = !event.modifierFlags.intersection([.control, .option, .command]).isEmpty
+        let text = useUnmodified
+            ? (event.charactersIgnoringModifiers ?? event.characters ?? "")
+            : (event.characters ?? event.charactersIgnoringModifiers ?? "")
         guard let firstScalar = text.unicodeScalars.first, firstScalar.isASCII else {
             return nil
         }

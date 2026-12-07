@@ -182,22 +182,26 @@ impl TextField {
     }
 
     fn utf16_to_utf8(&self, offset_utf16: usize) -> usize {
-        let mut utf8 = 0;
-        let mut u16_pos = 0;
-        for ch in self.content.chars() {
-            if u16_pos >= offset_utf16 {
-                break;
-            }
-            u16_pos += ch.len_utf16();
-            utf8 += ch.len_utf8();
-        }
-        utf8
+        utf16_offset_to_utf8(&self.content, offset_utf16)
     }
 
     fn utf8_to_utf16(&self, offset_utf8: usize) -> usize {
         let clamped = self.clamp_boundary(offset_utf8);
         self.content[..clamped].encode_utf16().count()
     }
+}
+
+fn utf16_offset_to_utf8(s: &str, offset_utf16: usize) -> usize {
+    let mut utf8 = 0;
+    let mut u16_pos = 0;
+    for ch in s.chars() {
+        if u16_pos >= offset_utf16 {
+            break;
+        }
+        u16_pos += ch.len_utf16();
+        utf8 += ch.len_utf8();
+    }
+    utf8
 }
 
 /// Interactive wrapper element attached with `track_focus` so `TextField` receives keys/IME directly.
@@ -255,8 +259,9 @@ impl EntityInputHandler for TextField {
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<String> {
-        let start = self.utf16_to_utf8(range_utf16.start);
-        let end = self.utf16_to_utf8(range_utf16.end);
+        let s = self.utf16_to_utf8(range_utf16.start);
+        let e = self.utf16_to_utf8(range_utf16.end);
+        let (start, end) = if s <= e { (s, e) } else { (e, s) };
         actual_range.replace(self.utf8_to_utf16(start)..self.utf8_to_utf16(end));
         Some(self.content[start..end].to_owned())
     }
@@ -300,8 +305,9 @@ impl EntityInputHandler for TextField {
             .map(|r| self.utf16_to_utf8(r.start)..self.utf16_to_utf8(r.end))
             .or_else(|| self.marked_range.clone())
             .unwrap_or_else(|| self.selected_range.clone());
-        let start = self.clamp_boundary(range.start);
-        let end = self.clamp_boundary(range.end);
+        let s = self.clamp_boundary(range.start);
+        let e = self.clamp_boundary(range.end);
+        let (start, end) = if s <= e { (s, e) } else { (e, s) };
         self.content.replace_range(start..end, new_text);
         let caret = start + new_text.len();
         self.selected_range = caret..caret;
@@ -323,8 +329,9 @@ impl EntityInputHandler for TextField {
             .map(|r| self.utf16_to_utf8(r.start)..self.utf16_to_utf8(r.end))
             .or_else(|| self.marked_range.clone())
             .unwrap_or_else(|| self.selected_range.clone());
-        let start = self.clamp_boundary(range.start);
-        let end = self.clamp_boundary(range.end);
+        let s = self.clamp_boundary(range.start);
+        let e = self.clamp_boundary(range.end);
+        let (start, end) = if s <= e { (s, e) } else { (e, s) };
         self.content.replace_range(start..end, new_text);
         if new_text.is_empty() {
             self.marked_range = None;
@@ -333,7 +340,12 @@ impl EntityInputHandler for TextField {
             let mark_end = start + new_text.len();
             self.marked_range = Some(start..mark_end);
             self.selected_range = new_selected_range_utf16
-                .map(|r| (start + self.utf16_to_utf8(r.start))..(start + self.utf16_to_utf8(r.end)))
+                .map(|r| {
+                    let s_off = utf16_offset_to_utf8(new_text, r.start);
+                    let e_off = utf16_offset_to_utf8(new_text, r.end);
+                    let (a, b) = if s_off <= e_off { (s_off, e_off) } else { (e_off, s_off) };
+                    (start + a)..(start + b)
+                })
                 .unwrap_or(mark_end..mark_end);
         }
         cx.emit(TextChanged(self.content.clone()));
@@ -558,5 +570,20 @@ impl Element for TextFieldCanvas {
                 });
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::utf16_offset_to_utf8;
+
+    #[test]
+    fn utf16_offset_to_utf8_respects_bengali_and_surrogate_pairs() {
+        let s = "অ😀ব"; // 3 + 4 + 3 = 10 UTF-8 bytes; 1 + 2 + 1 = 4 UTF-16 code units.
+        assert_eq!(utf16_offset_to_utf8(s, 0), 0);
+        assert_eq!(utf16_offset_to_utf8(s, 1), 3);
+        assert_eq!(utf16_offset_to_utf8(s, 3), 7);
+        assert_eq!(utf16_offset_to_utf8(s, 4), 10);
+        assert_eq!(utf16_offset_to_utf8(s, 99), 10);
     }
 }

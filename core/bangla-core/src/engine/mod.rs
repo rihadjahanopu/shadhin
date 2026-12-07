@@ -1,4 +1,5 @@
 use std::collections::{HashMap, VecDeque};
+use std::fs;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -11,7 +12,7 @@ use crate::config::{
     AppConfig, FixedLayoutOptions, HotkeyBinding, LocaleVariant, PhoneticOptions,
     MAX_AUTOCORRECT_RULES,
 };
-use crate::dict::{fold_bengali_key, Dict};
+use crate::dict::{fold_bengali_key, Dict, USER_OVERLAY_FST_FILENAME};
 use crate::error::BanglaError;
 use crate::layout::{map_fixed_ascii_with_options, LayoutKind};
 use crate::phonetic::PhoneticTransliterator;
@@ -20,7 +21,9 @@ use crate::predict::{
     PhoneticGuessInput,
 };
 use crate::smart_cache::{current_unix_secs, SmartCache, SmartCacheStats, SMART_CACHE_FILENAME};
-use crate::voice_ipc::{publish_live_ime_status, read_live_ime_status};
+use crate::voice_ipc::{
+    publish_live_ime_status, read_live_ime_status, VoiceInboundCommand,
+};
 
 /// Maximum phonetic raw ASCII buffer length before forcing a commit to prevent unbounded state.
 pub const MAX_RAW_BUFFER_LEN: usize = 64;
@@ -110,7 +113,10 @@ pub struct EngineConfig {
     pub enable_mode_hotkey: bool,
     pub mode_hotkey: HotkeyBinding,
     pub cycle_layout_hotkey: HotkeyBinding,
+    pub toggle_topbar_hotkey: HotkeyBinding,
+    pub layout_viewer_hotkey: HotkeyBinding,
     pub voice_hotkey: HotkeyBinding,
+    pub track_mode_per_window: bool,
     pub enabled_phonetic: bool,
     pub enabled_probhat: bool,
     pub enabled_jatiya: bool,
@@ -127,7 +133,10 @@ impl Default for EngineConfig {
             enable_mode_hotkey: true,
             mode_hotkey: HotkeyBinding::F12,
             cycle_layout_hotkey: HotkeyBinding::CtrlShiftL,
+            toggle_topbar_hotkey: HotkeyBinding::F8,
+            layout_viewer_hotkey: HotkeyBinding::F9,
             voice_hotkey: HotkeyBinding::F7,
+            track_mode_per_window: false,
             enabled_phonetic: true,
             enabled_probhat: true,
             enabled_jatiya: true,
@@ -150,6 +159,7 @@ pub struct EngineAction {
 #[derive(Debug)]
 pub struct Engine {
     dict: Arc<Dict>,
+    overlay_mtime: Option<SystemTime>,
     transliterator: PhoneticTransliterator,
     config: EngineConfig,
     raw_buffer: String,
@@ -204,6 +214,7 @@ impl Engine {
     pub fn with_dict(dict: Arc<Dict>, config: EngineConfig) -> Self {
         Self {
             dict,
+            overlay_mtime: None,
             transliterator: PhoneticTransliterator,
             config,
             raw_buffer: String::with_capacity(MAX_RAW_BUFFER_LEN),
@@ -255,12 +266,15 @@ impl Engine {
         self.startup_mode_applied = true;
         if let Some((seq, mode, layout)) = read_live_ime_status() {
             self.last_live_mode_seq = seq;
-            self.bangla_mode = mode;
+            if !self.config.track_mode_per_window {
+                self.bangla_mode = mode;
+            }
             self.config.layout = layout;
         } else {
             self.last_live_mode_seq = publish_live_ime_status(self.bangla_mode, self.config.layout);
         }
         if let Some(dir) = default_config_dir() {
+            self.sync_overlay_from_dir(&dir);
             self.attach_cache_dir(&dir);
         }
     }
@@ -272,6 +286,7 @@ impl Engine {
     /// Explicitly switches between English pass-through (`false`) and Bangla input (`true`),
     /// flushing any pending preedit cleanly when turning Bangla mode off.
     pub fn set_bangla_mode(&mut self, active: bool) -> EngineAction {
+        self.startup_mode_applied = true;
         if self.bangla_mode == active {
             return EngineAction::default();
         }
@@ -299,7 +314,7 @@ impl Engine {
         if let Some((seq, mode, layout)) = read_live_ime_status() {
             if seq > self.last_live_mode_seq {
                 self.last_live_mode_seq = seq;
-                if self.bangla_mode != mode {
+                if !self.config.track_mode_per_window && self.bangla_mode != mode {
                     if !mode {
                         let _ = self.commit_preedit();
                     }
@@ -309,6 +324,39 @@ impl Engine {
                     self.apply_layout_change(layout);
                 }
             }
+        }
+    }
+
+    /// Matches non-text host hotkey commands (`voice_hotkey`, `toggle_topbar_hotkey`,
+    /// `layout_viewer_hotkey`) consistently across platforms without OS-wide hooks.
+    pub fn match_host_command(
+        &self,
+        code: KeyCode,
+        ascii: u8,
+        modifiers: Modifiers,
+    ) -> Option<VoiceInboundCommand> {
+        if (self.config.enable_mode_hotkey
+            && self.config.mode_hotkey.matches_key_event(code, ascii, modifiers))
+            || self.config.cycle_layout_hotkey.matches_key_event(code, ascii, modifiers)
+        {
+            return None;
+        }
+        if self.config.voice_hotkey.matches_key_event(code, ascii, modifiers) {
+            Some(VoiceInboundCommand::ToggleListening)
+        } else if self
+            .config
+            .toggle_topbar_hotkey
+            .matches_key_event(code, ascii, modifiers)
+        {
+            Some(VoiceInboundCommand::ToggleTopBar)
+        } else if self
+            .config
+            .layout_viewer_hotkey
+            .matches_key_event(code, ascii, modifiers)
+        {
+            Some(VoiceInboundCommand::OpenLayoutViewer)
+        } else {
+            None
         }
     }
 
@@ -347,7 +395,10 @@ impl Engine {
         self.config.enable_mode_hotkey = cfg.enable_mode_hotkey;
         self.config.mode_hotkey = cfg.mode_hotkey;
         self.config.cycle_layout_hotkey = cfg.cycle_layout_hotkey;
+        self.config.toggle_topbar_hotkey = cfg.toggle_topbar_hotkey;
+        self.config.layout_viewer_hotkey = cfg.layout_viewer_hotkey;
         self.config.voice_hotkey = cfg.voice.voice_hotkey;
+        self.config.track_mode_per_window = cfg.track_mode_per_window;
         self.config.enabled_phonetic = cfg.enabled_phonetic;
         self.config.enabled_probhat = cfg.enabled_probhat;
         self.config.enabled_jatiya = cfg.enabled_jatiya;
@@ -464,7 +515,44 @@ impl Engine {
         if self.config.phonetic.smart_cache_enabled && self.smart_cache.disk_path().is_none() {
             self.attach_cache_dir(dir);
         }
+        self.sync_overlay_from_dir(dir);
         reloaded
+    }
+
+    /// Loads or replaces an optional memory-mapped personal overlay `.fst` dictionary.
+    pub fn load_overlay_fst_path(&mut self, path: &Path) -> Result<(), BanglaError> {
+        let next = self.dict.with_overlay_path(path)?;
+        self.dict = Arc::new(next);
+        self.overlay_mtime = fs::metadata(path).and_then(|m| m.modified()).ok();
+        Ok(())
+    }
+
+    /// Detaches any optional local overlay `.fst` dictionary cleanly.
+    pub fn clear_overlay_fst(&mut self) {
+        if self.dict.overlay_len() > 0 || self.overlay_mtime.is_some() {
+            self.dict = Arc::new(self.dict.without_overlay());
+            self.overlay_mtime = None;
+        }
+    }
+
+    /// Returns `(seed_words, overlay_words)` counts for diagnostics and Settings UI.
+    pub fn dict_stats(&self) -> (usize, usize) {
+        (self.dict.seed_len(), self.dict.overlay_len())
+    }
+
+    fn sync_overlay_from_dir(&mut self, dir: &Path) {
+        let overlay_path = dir.join(USER_OVERLAY_FST_FILENAME);
+        if let Ok(meta) = fs::metadata(&overlay_path) {
+            let modified = meta.modified().ok();
+            if modified != self.overlay_mtime || self.dict.overlay_len() == 0 {
+                if let Ok(next) = self.dict.with_overlay_path(&overlay_path) {
+                    self.dict = Arc::new(next);
+                    self.overlay_mtime = modified;
+                }
+            }
+        } else if self.dict.overlay_len() > 0 || self.overlay_mtime.is_some() {
+            self.clear_overlay_fst();
+        }
     }
 
     /// Convenience helper reloading from `default_config_dir()` if present and modified.
@@ -606,19 +694,7 @@ impl Engine {
     /// Flushes the currently active composition as committed text (e.g. on FocusOut).
     pub fn commit_preedit(&mut self) -> EngineAction {
         if let Some(kar) = self.pending_fixed_kar.take() {
-            let mut commit = kar.to_string();
-            if std::mem::take(&mut self.pending_fixed_chandrabindu) {
-                commit.push('ঁ');
-            }
-            self.preedit.clear();
-            let commit: String = commit.nfc().collect();
-            self.shadow_fixed_word.clear();
-            self.clear_standby();
-            return EngineAction {
-                consume: true,
-                commit,
-                ..EngineAction::default()
-            };
+            return self.flush_pending_fixed_kar(kar, true, None, false);
         }
         if self.standby_selected {
             return self.commit_standby_selection(false);
@@ -981,21 +1057,7 @@ impl Engine {
             }
             KeyCode::Enter => {
                 if let Some(kar) = self.pending_fixed_kar.take() {
-                    let mut commit = kar.to_string();
-                    if std::mem::take(&mut self.pending_fixed_chandrabindu) {
-                        commit.push('ঁ');
-                    }
-                    self.preedit.clear();
-                    let commit: String = commit.nfc().collect();
-                    let full = format!("{}{}", self.shadow_fixed_word, commit);
-                    self.shadow_fixed_word.clear();
-                    self.record_committed_word_with_weight(&full, true, 1.0);
-                    self.clear_standby();
-                    return EngineAction {
-                        consume: true,
-                        commit,
-                        ..EngineAction::default()
-                    };
+                    return self.flush_pending_fixed_kar(kar, true, None, false);
                 }
                 if self.standby_selected {
                     return self.commit_standby_selection(false);
@@ -1012,23 +1074,7 @@ impl Engine {
             }
             KeyCode::Space => {
                 if let Some(kar) = self.pending_fixed_kar.take() {
-                    let mut commit = kar.to_string();
-                    if std::mem::take(&mut self.pending_fixed_chandrabindu) {
-                        commit.push('ঁ');
-                    }
-                    let full = format!("{}{}", self.shadow_fixed_word, commit);
-                    self.shadow_fixed_word.clear();
-                    self.record_committed_word_with_weight(&full, false, 1.0);
-                    commit.push(' ');
-                    self.preedit.clear();
-                    self.clear_standby();
-                    self.populate_next_word_standby();
-                    return EngineAction {
-                        consume: true,
-                        commit: commit.nfc().collect(),
-                        candidates: self.candidates.clone(),
-                        ..EngineAction::default()
-                    };
+                    return self.flush_pending_fixed_kar(kar, false, Some(' '), true);
                 }
                 if self.standby_selected {
                     return self.commit_standby_selection(true);
@@ -1070,6 +1116,14 @@ impl Engine {
         );
 
         let Some(mapped) = mapped else {
+            if let Some(kar) = self.pending_fixed_kar.take() {
+                return self.flush_pending_fixed_kar(
+                    kar,
+                    matches!(ch, '.' | '!' | '?'),
+                    Some(ch),
+                    false,
+                );
+            }
             if !self.shadow_fixed_word.is_empty() {
                 let w = std::mem::take(&mut self.shadow_fixed_word);
                 self.record_committed_word_with_weight(
@@ -1079,19 +1133,6 @@ impl Engine {
                 );
             }
             self.clear_standby();
-            if let Some(kar) = self.pending_fixed_kar.take() {
-                self.preedit.clear();
-                let mut commit = kar.to_string();
-                if std::mem::take(&mut self.pending_fixed_chandrabindu) {
-                    commit.push('ঁ');
-                }
-                commit.push(ch);
-                return EngineAction {
-                    consume: true,
-                    commit: commit.nfc().collect(),
-                    ..EngineAction::default()
-                };
-            }
             return EngineAction::default();
         };
 
@@ -1289,7 +1330,6 @@ impl Engine {
         self.standby_candidates = false;
         self.standby_selected = false;
         let max_cands = self.config.max_candidates.clamp(1, MAX_CANDIDATES);
-        let opts = self.config.phonetic;
 
         // If `raw_buffer` ends with pending punctuation (`.` -> `।`, or single `,` -> `,`),
         // rank/predict using the clean word stem and re-attach the punctuation suffix cleanly.
@@ -1310,8 +1350,14 @@ impl Engine {
                 (self.raw_buffer.clone(), "")
             };
 
+        let mut eff_opts = self.config.phonetic;
+        if !eff_opts.show_preview {
+            // Classic Avro Phonetic (No Suggestion) renders direct transliteration without dictionary overrides.
+            eff_opts.dictionary_prediction = false;
+        }
+
         let mut cands = if !stem_buf.is_empty() {
-            self.compute_ranked_candidates_for(&stem_buf, max_cands, opts)
+            self.compute_ranked_candidates_for(&stem_buf, max_cands, eff_opts)
         } else {
             Vec::new()
         };
@@ -1319,7 +1365,7 @@ impl Engine {
             if cands.is_empty() {
                 cands.push(
                     self.transliterator
-                        .transliterate_with_options(&stem_buf, opts),
+                        .transliterate_with_options(&stem_buf, eff_opts),
                 );
             }
             for c in &mut cands {
@@ -1327,11 +1373,16 @@ impl Engine {
             }
         }
 
-        let primary_or_best = cands.first().cloned().unwrap_or_else(|| {
+        let primary_or_best = if !eff_opts.show_preview {
             self.transliterator
-                .transliterate_with_options(&self.raw_buffer, opts)
-        });
-        if opts.show_preview {
+                .transliterate_with_options(&self.raw_buffer, eff_opts)
+        } else {
+            cands.first().cloned().unwrap_or_else(|| {
+                self.transliterator
+                    .transliterate_with_options(&self.raw_buffer, eff_opts)
+            })
+        };
+        if eff_opts.show_preview {
             self.candidates = cands;
         } else {
             self.candidates.clear();
@@ -1572,6 +1623,42 @@ impl Engine {
         EngineAction {
             consume: true,
             commit,
+            candidates: self.candidates.clone(),
+            ..EngineAction::default()
+        }
+    }
+
+    fn flush_pending_fixed_kar(
+        &mut self,
+        kar: char,
+        sentence_end: bool,
+        suffix: Option<char>,
+        recompute_standby: bool,
+    ) -> EngineAction {
+        let mut commit = kar.to_string();
+        if std::mem::take(&mut self.pending_fixed_chandrabindu) {
+            commit.push('ঁ');
+        }
+        let commit_nfc: String = commit.nfc().collect();
+        let full = format!("{}{}", self.shadow_fixed_word, commit_nfc);
+        self.shadow_fixed_word.clear();
+        self.record_committed_word_with_weight(&full, sentence_end, 1.0);
+        self.preedit.clear();
+        self.clear_standby();
+        let out_commit = match suffix {
+            Some(ch) => {
+                let mut with_suffix = commit_nfc;
+                with_suffix.push(ch);
+                with_suffix.nfc().collect()
+            }
+            None => commit_nfc,
+        };
+        if recompute_standby {
+            self.populate_next_word_standby();
+        }
+        EngineAction {
+            consume: true,
+            commit: out_commit,
             candidates: self.candidates.clone(),
             ..EngineAction::default()
         }

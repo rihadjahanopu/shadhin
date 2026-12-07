@@ -212,6 +212,13 @@ impl<'a> TagReader<'a> {
     }
 
     fn skip_any(&mut self) -> Option<()> {
+        self.skip_any_depth(0)
+    }
+
+    fn skip_any_depth(&mut self, depth: usize) -> Option<()> {
+        if depth > 16 {
+            return None;
+        }
         let tag = self.u8_raw()?;
         match tag {
             b'N' | b'0' | b'1' => Some(()),
@@ -245,7 +252,7 @@ impl<'a> TagReader<'a> {
                 while self.pos < self.buf.len() && self.buf[self.pos] != 0 {
                     self.pos += 1;
                 }
-                self.pos += 1;
+                self.pos = self.pos.checked_add(1)?;
                 (self.pos <= self.buf.len()).then_some(())
             }
             b'x' => {
@@ -259,14 +266,14 @@ impl<'a> TagReader<'a> {
                         self.pos += 1;
                         return Some(());
                     }
-                    self.skip_any()?;
-                    self.skip_any()?;
-                    self.skip_any()?;
+                    self.skip_any_depth(depth + 1)?;
+                    self.skip_any_depth(depth + 1)?;
+                    self.skip_any_depth(depth + 1)?;
                 }
             }
             b'f' => {
                 let _enc = self.read_u8()?;
-                self.skip_any()?;
+                self.skip_any_depth(depth + 1)?;
                 Some(())
             }
             _ => None,
@@ -275,8 +282,10 @@ impl<'a> TagReader<'a> {
 }
 
 fn write_packet(stream: &mut UnixStream, channel: u32, payload: &[u8]) -> Result<(), VoiceError> {
+    let payload_len = u32::try_from(payload.len())
+        .map_err(|_| VoiceError::Audio("Pulse packet payload exceeds 4 GiB limit".to_owned()))?;
     let mut pkt = Vec::with_capacity(20 + payload.len());
-    pkt.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+    pkt.extend_from_slice(&payload_len.to_be_bytes());
     pkt.extend_from_slice(&channel.to_be_bytes());
     pkt.extend_from_slice(&0u32.to_be_bytes());
     pkt.extend_from_slice(&0u32.to_be_bytes());
@@ -310,8 +319,9 @@ fn send_command_expect_reply(
     payload: &[u8],
     expected_tag: u32,
 ) -> Result<Vec<u8>, VoiceError> {
+    const MAX_SKIPPED_PACKETS: usize = 1024;
     write_packet(stream, CONTROL_CHANNEL, payload)?;
-    loop {
+    for _ in 0..MAX_SKIPPED_PACKETS {
         let (chan, body) = read_packet(stream)
             .map_err(|e| VoiceError::Audio(format!("Pulse reply read failed: {e}")))?;
         if chan != CONTROL_CHANNEL {
@@ -337,6 +347,9 @@ fn send_command_expect_reply(
             return Ok(body);
         }
     }
+    Err(VoiceError::Audio(
+        "Pulse server exceeded control reply wait limit".to_owned(),
+    ))
 }
 
 fn connect_authenticated() -> Result<UnixStream, VoiceError> {

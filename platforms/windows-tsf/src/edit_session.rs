@@ -40,6 +40,7 @@ pub struct CompositionTracker {
     pub active: Option<ITfComposition>,
     pub attr_atom: u32,
     pub last_rect: RECT,
+    pub suppress_terminated_reset: bool,
 }
 
 impl Default for CompositionTracker {
@@ -53,7 +54,58 @@ impl Default for CompositionTracker {
                 right: 100,
                 bottom: 124,
             },
+            suppress_terminated_reset: false,
         }
+    }
+}
+
+/// Synchronous edit session removing `delete_utf16_len` code units preceding the caret on Voice Undo.
+#[implement(ITfEditSession)]
+pub struct UndoLastVoiceEditSession {
+    context: ITfContext,
+    delete_utf16_len: usize,
+    tracker: Rc<RefCell<CompositionTracker>>,
+}
+
+impl UndoLastVoiceEditSession {
+    pub fn new(
+        context: ITfContext,
+        delete_utf16_len: usize,
+        tracker: Rc<RefCell<CompositionTracker>>,
+    ) -> Self {
+        Self {
+            context,
+            delete_utf16_len,
+            tracker,
+        }
+    }
+}
+
+impl ITfEditSession_Impl for UndoLastVoiceEditSession_Impl {
+    fn DoEditSession(&self, ec: u32) -> Result<()> {
+        if self.delete_utf16_len == 0 {
+            return Ok(());
+        }
+        unsafe {
+            let mut sel = [TF_SELECTION::default(); 1];
+            let mut fetched = 0u32;
+            if self.context.GetSelection(ec, 0, &mut sel, &mut fetched).is_ok() && fetched > 0 {
+                if let Some(range) = ManuallyDrop::into_inner(core::ptr::read(&sel[0].range)) {
+                    let mut shifted = 0i32;
+                    let shift_delta = -(self.delete_utf16_len.min(i32::MAX as usize) as i32);
+                    let _ = range.ShiftStart(ec, shift_delta, &mut shifted, core::ptr::null());
+                    if shifted < 0 {
+                        let _ = range.SetText(ec, 0, &[]);
+                        let _ = range.Collapse(ec, TF_ANCHOR_END);
+                        set_caret(&self.context, ec, &range);
+                    }
+                }
+            }
+            if let Ok(mut t) = self.tracker.try_borrow_mut() {
+                t.active = None;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -99,8 +151,13 @@ impl ITfEditSession_Impl for ApplyActionEditSession_Impl {
                         let _ = range.Collapse(ec, TF_ANCHOR_END);
                         set_caret(&self.context, ec, &range);
                     }
-                    // No RefMut held here if TSF synchronously invokes OnCompositionTerminated.
+                    if let Ok(mut t) = self.tracker.try_borrow_mut() {
+                        t.suppress_terminated_reset = true;
+                    }
                     let _ = comp.EndComposition(ec);
+                    if let Ok(mut t) = self.tracker.try_borrow_mut() {
+                        t.suppress_terminated_reset = false;
+                    }
                 } else if let Ok(ins) = self.context.cast::<ITfInsertAtSelection>() {
                     if let Ok(range) = ins.InsertTextAtSelection(ec, Default::default(), &commit_u16)
                     {
@@ -123,7 +180,13 @@ impl ITfEditSession_Impl for ApplyActionEditSession_Impl {
                         let _ = range.Collapse(ec, TF_ANCHOR_END);
                         set_caret(&self.context, ec, &range);
                     }
+                    if let Ok(mut t) = self.tracker.try_borrow_mut() {
+                        t.suppress_terminated_reset = true;
+                    }
                     let _ = comp.EndComposition(ec);
+                    if let Ok(mut t) = self.tracker.try_borrow_mut() {
+                        t.suppress_terminated_reset = false;
+                    }
                 }
                 return Ok(());
             }

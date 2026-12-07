@@ -138,7 +138,10 @@ impl AsrDecoderBackend for WhisperBnVerifier {
         let enc_outputs = self
             .encoder
             .run(vec![(enc_in_name, NnTensor::F32(mel_tensor.into_dyn()))])?;
-        let enc_hidden = enc_outputs[0].1.as_f32()?.clone();
+        let first_enc = enc_outputs.first().ok_or_else(|| {
+            VoiceError::Inference("Whisper encoder produced zero outputs".to_owned())
+        })?;
+        let enc_hidden = first_enc.1.as_f32()?.clone();
 
         let dec_id_name = self
             .decoder
@@ -168,7 +171,10 @@ impl AsrDecoderBackend for WhisperBnVerifier {
                 (dec_enc_name.clone(), NnTensor::F32(enc_hidden.clone())),
             ])?;
 
-            let logits = dec_out[0].1.as_f32()?;
+            let first_dec = dec_out.first().ok_or_else(|| {
+                VoiceError::Inference("Whisper decoder produced zero outputs".to_owned())
+            })?;
+            let logits = first_dec.1.as_f32()?;
             let shape = logits.shape();
             if shape.len() != 3 || shape[1] == 0 {
                 break;

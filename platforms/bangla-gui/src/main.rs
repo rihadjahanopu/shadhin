@@ -8,7 +8,7 @@ mod ui_widgets;
 
 use std::time::Duration;
 
-use bangla_core::migrate_legacy_config_if_needed;
+use bangla_core::{migrate_legacy_config_if_needed, VoiceInboundCommand};
 use bangla_gui_support::single_instance::{
     InstanceAcquisition, InstanceCommand, SingleInstanceGuard,
 };
@@ -18,15 +18,18 @@ use gpui::prelude::*;
 use gpui_platform::application;
 
 use crate::app_state::{
-    ensure_linux_im_configured_async, handle_tray_actions, open_or_focus_settings,
-    toggle_top_bar_window, AppState,
+    ensure_linux_im_configured_async, handle_tray_actions, open_layout_viewer,
+    open_or_focus_settings, toggle_top_bar_window, AppState,
 };
 
 fn main() {
     let tray_only = std::env::args().any(|a| a == "--tray");
+    let show_top_bar = std::env::args().any(|a| a == "--top-bar");
     migrate_legacy_config_if_needed();
 
-    let cmd_if_running = if tray_only {
+    let cmd_if_running = if show_top_bar {
+        InstanceCommand::ShowTopBar
+    } else if tray_only {
         InstanceCommand::Ping
     } else {
         InstanceCommand::OpenSettings
@@ -59,35 +62,52 @@ fn main() {
 
             let state_closed = state.clone();
             cx.on_window_closed(move |cx, window_id| {
-                state_closed.update(cx, |st, cx| {
+                let (close_tip, should_notify) = state_closed.update(cx, |st, _| {
                     let mut sync_tray = false;
+                    let mut close_tip = None;
+                    let mut should_notify = false;
                     if st.settings_window.is_some_and(|h| h.window_id() == window_id) {
                         st.settings_window = None;
+                        should_notify = true;
                     }
                     if st.top_bar_window.is_some_and(|h| h.window_id() == window_id) {
                         st.top_bar_window = None;
                         st.top_bar_visible = false;
+                        close_tip = st.top_bar_tooltip_window.take();
                         sync_tray = true;
+                        should_notify = true;
+                    } else if st
+                        .top_bar_tooltip_window
+                        .is_some_and(|h| h.window_id() == window_id)
+                    {
+                        st.top_bar_tooltip_window = None;
                     }
                     if st
                         .layout_viewer_window
                         .is_some_and(|h| h.window_id() == window_id)
                     {
                         st.layout_viewer_window = None;
+                        should_notify = true;
                     }
                     if sync_tray {
                         st.sync_tray();
                     }
-                    cx.notify();
+                    (close_tip, should_notify)
                 });
+                if should_notify {
+                    state_closed.update(cx, |_, cx| cx.notify());
+                }
+                if let Some(tip) = close_tip {
+                    let _ = tip.update(cx, |_, win, _| win.remove_window());
+                }
             })
             .detach();
 
             // Open Shadhin Settings UI (and Floating Top Bar unless Start Minimized in Tray is set).
-            if !start_in_tray {
+            if show_top_bar || !start_in_tray {
                 toggle_top_bar_window(&state, true, cx);
             }
-            if !tray_only {
+            if !tray_only && !show_top_bar {
                 open_or_focus_settings(&state, None, cx);
             }
 
@@ -121,9 +141,20 @@ fn main() {
                     if !pending.is_empty() {
                         cx.update(|app| handle_tray_actions(&state_poll, pending, app));
                     }
-                    cx.update(|app| {
-                        state_poll.update(app, |st, cx| st.pump_voice_tick(cx));
+                    let ui_cmds = cx.update(|app| {
+                        state_poll.update(app, |st, cx| st.pump_voice_tick(cx))
                     });
+                    for cmd in ui_cmds {
+                        match cmd {
+                            VoiceInboundCommand::ToggleTopBar => {
+                                cx.update(|app| toggle_top_bar_window(&state_poll, false, app));
+                            }
+                            VoiceInboundCommand::OpenLayoutViewer => {
+                                cx.update(|app| open_layout_viewer(&state_poll, false, app));
+                            }
+                            VoiceInboundCommand::ToggleListening => {}
+                        }
+                    }
                 }
             })
             .detach();

@@ -113,7 +113,10 @@ impl SileroVadOnnx {
             (sr_name, sr_tensor),
         ])?;
 
-        let prob_arr = outputs[0].1.as_f32()?;
+        let first_out = outputs.first().ok_or_else(|| {
+            VoiceError::Inference("Silero VAD returned zero outputs".to_owned())
+        })?;
+        let prob_arr = first_out.1.as_f32()?;
         let prob = prob_arr.iter().copied().next().unwrap_or(0.0).clamp(0.0, 1.0);
 
         if outputs.len() > 1

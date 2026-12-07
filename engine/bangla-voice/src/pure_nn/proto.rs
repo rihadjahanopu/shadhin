@@ -1,8 +1,14 @@
 use std::collections::HashMap;
-use std::fs;
+use std::fs::{self, File};
+use std::io::Read;
 use std::path::Path;
 
 use crate::error::VoiceError;
+
+/// Safety cap for `.onnx` model artifacts (1 GiB) to block special files or OOM bombs.
+const MAX_ONNX_FILE_BYTES: u64 = 1024 * 1024 * 1024;
+/// Maximum nested ONNX subgraph depth (e.g., nested `If` branches).
+const MAX_PROTO_SUBGRAPH_DEPTH: usize = 16;
 
 /// ONNX `TensorProto.DataType` numeric tags.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,8 +97,43 @@ pub struct OnnxModelProto {
 
 impl OnnxModelProto {
     pub fn from_file(path: &Path) -> Result<Self, VoiceError> {
-        let bytes = fs::read(path)
+        let meta = fs::metadata(path)
             .map_err(|e| VoiceError::Inference(format!("Failed reading {}: {e}", path.display())))?;
+        if !meta.is_file() {
+            return Err(VoiceError::Inference(format!(
+                "ONNX path {} is not a regular file",
+                path.display()
+            )));
+        }
+        if meta.len() > MAX_ONNX_FILE_BYTES {
+            return Err(VoiceError::Inference(format!(
+                "ONNX file {} exceeds 1 GiB safety cap",
+                path.display()
+            )));
+        }
+        let file = File::open(path)
+            .map_err(|e| VoiceError::Inference(format!("Failed reading {}: {e}", path.display())))?;
+        if !file
+            .metadata()
+            .map_err(|e| VoiceError::Inference(format!("Failed stat {}: {e}", path.display())))?
+            .is_file()
+        {
+            return Err(VoiceError::Inference(format!(
+                "ONNX descriptor {} is not a regular file",
+                path.display()
+            )));
+        }
+        let cap = (meta.len() as usize).min(16 * 1024 * 1024);
+        let mut bytes = Vec::with_capacity(cap);
+        file.take(MAX_ONNX_FILE_BYTES.saturating_add(1))
+            .read_to_end(&mut bytes)
+            .map_err(|e| VoiceError::Inference(format!("Failed reading {}: {e}", path.display())))?;
+        if bytes.len() as u64 > MAX_ONNX_FILE_BYTES {
+            return Err(VoiceError::Inference(format!(
+                "ONNX file {} exceeded 1 GiB while reading",
+                path.display()
+            )));
+        }
         parse_model_proto(&bytes)
     }
 }
@@ -151,7 +192,10 @@ impl<'a> ProtoIter<'a> {
                 WireValue::Fixed64(())
             }
             2 => {
-                let len = read_varint(self.buf, &mut self.pos)? as usize;
+                let len_u64 = read_varint(self.buf, &mut self.pos)?;
+                let len = usize::try_from(len_u64).map_err(|_| {
+                    VoiceError::Inference("Protobuf field length overflow".to_owned())
+                })?;
                 let end = self.pos.checked_add(len).ok_or_else(|| {
                     VoiceError::Inference("Length overflow in protobuf".to_owned())
                 })?;
@@ -209,7 +253,7 @@ fn parse_model_proto(bytes: &[u8]) -> Result<OnnxModelProto, VoiceError> {
     let mut it = ProtoIter::new(bytes);
     while let Some((fn_id, val)) = it.next_field()? {
         match (fn_id, val) {
-            (7, WireValue::Bytes(gb)) => model.graph = parse_graph_proto(gb)?,
+            (7, WireValue::Bytes(gb)) => model.graph = parse_graph_proto_depth(gb, 0)?,
             (8, WireValue::Bytes(ob)) => {
                 let (dom, ver) = parse_opset_import(ob)?;
                 if dom.is_empty() || dom == "ai.onnx" {
@@ -260,11 +304,20 @@ fn parse_string_pair(bytes: &[u8]) -> Result<Option<(String, String)>, VoiceErro
 }
 
 pub fn parse_graph_proto(bytes: &[u8]) -> Result<OnnxGraphProto, VoiceError> {
+    parse_graph_proto_depth(bytes, 0)
+}
+
+fn parse_graph_proto_depth(bytes: &[u8], depth: usize) -> Result<OnnxGraphProto, VoiceError> {
+    if depth > MAX_PROTO_SUBGRAPH_DEPTH {
+        return Err(VoiceError::Inference(
+            "ONNX protobuf subgraph nesting limit exceeded".to_owned(),
+        ));
+    }
     let mut graph = OnnxGraphProto::default();
     let mut it = ProtoIter::new(bytes);
     while let Some((fn_id, val)) = it.next_field()? {
         match (fn_id, val) {
-            (1, WireValue::Bytes(nb)) => graph.nodes.push(parse_node_proto(nb)?),
+            (1, WireValue::Bytes(nb)) => graph.nodes.push(parse_node_proto_depth(nb, depth)?),
             (2, WireValue::Bytes(sb)) => graph.name = String::from_utf8_lossy(sb).into_owned(),
             (5, WireValue::Bytes(tb)) => graph.initializers.push(parse_tensor_proto(tb)?),
             (11, WireValue::Bytes(ib)) => {
@@ -283,7 +336,7 @@ pub fn parse_graph_proto(bytes: &[u8]) -> Result<OnnxGraphProto, VoiceError> {
     Ok(graph)
 }
 
-fn parse_node_proto(bytes: &[u8]) -> Result<OnnxNode, VoiceError> {
+fn parse_node_proto_depth(bytes: &[u8], depth: usize) -> Result<OnnxNode, VoiceError> {
     let mut inputs = Vec::new();
     let mut outputs = Vec::new();
     let mut name = String::new();
@@ -297,7 +350,7 @@ fn parse_node_proto(bytes: &[u8]) -> Result<OnnxNode, VoiceError> {
             (3, WireValue::Bytes(b)) => name = String::from_utf8_lossy(b).into_owned(),
             (4, WireValue::Bytes(b)) => op_type = String::from_utf8_lossy(b).into_owned(),
             (5, WireValue::Bytes(ab)) => {
-                let attr = parse_attribute_proto(ab)?;
+                let attr = parse_attribute_proto_depth(ab, depth)?;
                 if !attr.name.is_empty() {
                     attrs.insert(attr.name.clone(), attr);
                 }
@@ -314,7 +367,7 @@ fn parse_node_proto(bytes: &[u8]) -> Result<OnnxNode, VoiceError> {
     })
 }
 
-fn parse_attribute_proto(bytes: &[u8]) -> Result<OnnxAttribute, VoiceError> {
+fn parse_attribute_proto_depth(bytes: &[u8], depth: usize) -> Result<OnnxAttribute, VoiceError> {
     let mut attr = OnnxAttribute::default();
     let mut it = ProtoIter::new(bytes);
     while let Some((fn_id, val)) = it.next_field()? {
@@ -324,7 +377,7 @@ fn parse_attribute_proto(bytes: &[u8]) -> Result<OnnxAttribute, VoiceError> {
             (3, WireValue::Varint(v)) => attr.i = Some(v as i64),
             (4, WireValue::Bytes(b)) => attr.s = Some(String::from_utf8_lossy(b).into_owned()),
             (5, WireValue::Bytes(tb)) => attr.t = Some(parse_tensor_proto(tb)?),
-            (6, WireValue::Bytes(gb)) => attr.g = Some(parse_graph_proto(gb)?),
+            (6, WireValue::Bytes(gb)) => attr.g = Some(parse_graph_proto_depth(gb, depth + 1)?),
             (7, WireValue::Fixed32(arr)) => attr.floats.push(f32::from_le_bytes(arr)),
             (7, WireValue::Bytes(pb)) => attr.floats.extend(read_packed_f32(pb)?),
             (8, WireValue::Varint(v)) => attr.ints.push(v as i64),
@@ -347,10 +400,18 @@ fn parse_tensor_proto(bytes: &[u8]) -> Result<OnnxTensorProto, VoiceError> {
     let mut it = ProtoIter::new(bytes);
     while let Some((fn_id, val)) = it.next_field()? {
         match (fn_id, val) {
-            (1, WireValue::Varint(v)) => dims.push(v as usize),
+            (1, WireValue::Varint(v)) => {
+                let d = usize::try_from(v).map_err(|_| {
+                    VoiceError::Inference("Tensor dimension overflow".to_owned())
+                })?;
+                dims.push(d);
+            }
             (1, WireValue::Bytes(pb)) => {
                 for d in read_packed_varints_i64(pb)? {
-                    dims.push(d.max(0) as usize);
+                    if d < 0 {
+                        return Err(VoiceError::Inference(format!("Negative tensor dim {d}")));
+                    }
+                    dims.push(d as usize);
                 }
             }
             (2, WireValue::Varint(dt)) => dtype = OnnxDtype::from_proto_i32(dt as i64)?,

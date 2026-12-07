@@ -78,9 +78,61 @@ pub struct VoicePipeline {
     vad: VoiceActivityDetector,
     primary_backend: Option<Box<dyn AsrDecoderBackend>>,
     verifier_backend: Option<Box<dyn AsrDecoderBackend>>,
+    uses_custom_backends: bool,
     next_utterance_id: u64,
     last_raw_hypothesis: Option<RawHypothesis>,
     pub stats: VoiceStats,
+}
+
+struct LoadedBackends {
+    primary: Option<Box<dyn AsrDecoderBackend>>,
+    verifier: Option<Box<dyn AsrDecoderBackend>>,
+    runtime_ready: bool,
+    runtime_note: String,
+}
+
+fn load_runtime_backends(cfg: &VoiceEngineConfig, vad_tag: &str) -> LoadedBackends {
+    let mut primary: Option<Box<dyn AsrDecoderBackend>> = None;
+    let mut verifier: Option<Box<dyn AsrDecoderBackend>> = None;
+    let mut runtime_ready = false;
+
+    let primary_dir = cfg.models_dir.join(&cfg.active_model_pack);
+    let mut runtime_note = match ZipformerCtcEngine::load(&primary_dir) {
+        Ok(engine) => {
+            primary = Some(Box::new(engine));
+            runtime_ready = true;
+            format!("Pure-Rust Neural Active: {} + {vad_tag}", cfg.active_model_pack)
+        }
+        Err(err) => {
+            format!("Pure-Rust Engine Ready ({vad_tag}); primary model unavailable ({err})")
+        }
+    };
+
+    if cfg.second_pass_verifier {
+        let verifier_dir = cfg.models_dir.join("whisper-turbo-bn-q5");
+        if let Ok(w) = WhisperBnVerifier::load(&verifier_dir) {
+            verifier = Some(Box::new(w));
+            if runtime_ready {
+                runtime_note = format!(
+                    "Pure-Rust Dual-Engine: {} + whisper-turbo + {vad_tag}",
+                    cfg.active_model_pack
+                );
+            }
+        }
+    }
+    LoadedBackends {
+        primary,
+        verifier,
+        runtime_ready,
+        runtime_note,
+    }
+}
+
+fn scrub_pcm_samples(samples: &[f32]) -> Vec<f32> {
+    samples
+        .iter()
+        .map(|&s| if s.is_finite() { s.clamp(-1.0, 1.0) } else { 0.0 })
+        .collect()
 }
 
 impl VoicePipeline {
@@ -90,10 +142,6 @@ impl VoicePipeline {
         let resampler = VoiceResampler::new(cfg.capture_sample_rate, cfg.target_sample_rate)?;
 
         let mut silero = None;
-        let mut primary: Option<Box<dyn AsrDecoderBackend>> = None;
-        let mut verifier: Option<Box<dyn AsrDecoderBackend>> = None;
-        let mut runtime_ready = false;
-
         let vad_dir = cfg.models_dir.join("silero-vad-v5");
         if let Some(vad_onnx) = find_file_in_pack_dir(&vad_dir, "silero_vad.onnx")
             && let Ok(loaded_vad) = SileroVadOnnx::load(&vad_onnx)
@@ -101,35 +149,12 @@ impl VoicePipeline {
             silero = Some(loaded_vad);
         }
 
-        let primary_dir = cfg.models_dir.join(&cfg.active_model_pack);
         let vad_tag = if silero.is_some() {
             "Pure-Rust Silero VAD v5"
         } else {
             "Acoustic VAD"
         };
-        let mut runtime_note = match ZipformerCtcEngine::load(&primary_dir) {
-            Ok(engine) => {
-                primary = Some(Box::new(engine));
-                runtime_ready = true;
-                format!("Pure-Rust Neural Active: {} + {vad_tag}", cfg.active_model_pack)
-            }
-            Err(err) => {
-                format!("Pure-Rust Engine Ready ({vad_tag}); primary model unavailable ({err})")
-            }
-        };
-
-        if cfg.second_pass_verifier {
-            let verifier_dir = cfg.models_dir.join("whisper-turbo-bn-q5");
-            if let Ok(w) = WhisperBnVerifier::load(&verifier_dir) {
-                verifier = Some(Box::new(w));
-                if runtime_ready {
-                    runtime_note = format!(
-                        "Pure-Rust Dual-Engine: {} + whisper-turbo + {vad_tag}",
-                        cfg.active_model_pack
-                    );
-                }
-            }
-        }
+        let loaded = load_runtime_backends(&cfg, vad_tag);
 
         let denoiser = SpeechDenoiser::new(cfg.noise_suppression, cfg.capture_sample_rate);
         let vad = VoiceActivityDetector::new(&cfg, silero);
@@ -152,13 +177,14 @@ impl VoicePipeline {
             denoiser,
             resampler,
             vad,
-            primary_backend: primary,
-            verifier_backend: verifier,
+            primary_backend: loaded.primary,
+            verifier_backend: loaded.verifier,
+            uses_custom_backends: false,
             next_utterance_id: 1,
             last_raw_hypothesis: None,
             stats: VoiceStats {
-                runtime_ready,
-                runtime_note,
+                runtime_ready: loaded.runtime_ready,
+                runtime_note: loaded.runtime_note,
                 ..VoiceStats::default()
             },
         })
@@ -187,6 +213,7 @@ impl VoicePipeline {
             vad,
             primary_backend: Some(primary),
             verifier_backend: verifier,
+            uses_custom_backends: true,
             next_utterance_id: 1,
             last_raw_hypothesis: None,
             stats: VoiceStats {
@@ -200,12 +227,28 @@ impl VoicePipeline {
     pub fn apply_app_config(&mut self, app_cfg: &AppConfig) {
         let mut updated = VoiceEngineConfig::from_core_options(&app_cfg.voice);
         updated.models_dir = self.cfg.models_dir.clone();
+        let pack_changed = updated.active_model_pack != self.cfg.active_model_pack
+            || updated.second_pass_verifier != self.cfg.second_pass_verifier;
         self.denoiser.set_enabled(updated.noise_suppression);
         self.cfg = updated;
         self.user_words = app_cfg.user_words.clone();
         self.autocorrect_rules = app_cfg.autocorrect_rules.clone();
         self.smart_cache_enabled =
             app_cfg.phonetic.smart_cache_enabled && app_cfg.phonetic.enable_bigrams;
+        if pack_changed && !self.uses_custom_backends {
+            let vad_dir = self.cfg.models_dir.join("silero-vad-v5");
+            let has_silero = find_file_in_pack_dir(&vad_dir, "silero_vad.onnx").is_some();
+            let vad_tag = if has_silero {
+                "Pure-Rust Silero VAD v5"
+            } else {
+                "Acoustic VAD"
+            };
+            let loaded = load_runtime_backends(&self.cfg, vad_tag);
+            self.primary_backend = loaded.primary;
+            self.verifier_backend = loaded.verifier;
+            self.stats.runtime_ready = loaded.runtime_ready;
+            self.stats.runtime_note = loaded.runtime_note;
+        }
     }
 
     pub fn model_statuses(&self) -> Vec<ModelPackStatus> {
@@ -230,7 +273,8 @@ impl VoicePipeline {
     /// Feeds incoming `capture_sample_rate` (default 48 kHz) mono PCM chunks through RNNoise,
     /// FFT resampling, Silero VAD, Dual ASR, Hallucination Guard, and `bangla-core` FST rescorer.
     pub fn push_capture_audio(&mut self, samples: &[f32]) -> Result<Vec<VoicePipelineEvent>, VoiceError> {
-        let batch = self.denoiser.process_chunk(samples);
+        let clean = scrub_pcm_samples(samples);
+        let batch = self.denoiser.process_chunk(&clean);
         self.stats.last_rms = batch.rms_level;
         self.stats.last_speech_prob = batch.rnnoise_speech_prob;
 
@@ -256,8 +300,9 @@ impl VoicePipeline {
 
     /// Feeds pre-resampled 16 kHz audio directly (useful for WAV evaluation & adversarial suites).
     pub fn push_16k_audio(&mut self, samples_16k: &[f32]) -> Vec<VoicePipelineEvent> {
+        let clean = scrub_pcm_samples(samples_16k);
         let mut events = Vec::new();
-        let vad_events = self.vad.push_16k(samples_16k, None);
+        let vad_events = self.vad.push_16k(&clean, None);
         self.handle_vad_events(vad_events, &mut events);
         events
     }

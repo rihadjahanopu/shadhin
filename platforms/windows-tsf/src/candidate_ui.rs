@@ -6,11 +6,12 @@
 use std::cell::RefCell;
 
 use windows::core::{w, PCWSTR};
-use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, CreateFontW, CreateSolidBrush, DeleteObject, DrawTextW, EndPaint, FillRect,
-    InvalidateRect, SelectObject, SetBkMode, SetTextColor, DT_LEFT, DT_NOCLIP, DT_SINGLELINE,
-    FW_NORMAL, HBRUSH, HFONT, PAINTSTRUCT, TRANSPARENT,
+    GetMonitorInfoW, InvalidateRect, MonitorFromPoint, SelectObject, SetBkMode, SetTextColor,
+    DT_LEFT, DT_NOCLIP, DT_SINGLELINE, FW_NORMAL, HBRUSH, HFONT, MONITORINFO,
+    MONITOR_DEFAULTTONEAREST, PAINTSTRUCT, TRANSPARENT,
 };
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -109,13 +110,39 @@ impl CandidateWindow {
         let row_h = ((26 * dpi) / 96) as i32;
         let width = ((240 * dpi) / 96) as i32;
         let height = (candidates.len() as i32 * row_h) + ((8 * dpi) / 96) as i32;
+        let gap = ((4 * dpi) / 96) as i32;
+
+        let mut x = anchor.left;
+        let mut y = anchor.bottom + gap;
 
         unsafe {
+            let monitor = MonitorFromPoint(
+                POINT {
+                    x: anchor.left,
+                    y: anchor.bottom,
+                },
+                MONITOR_DEFAULTTONEAREST,
+            );
+            let mut mi = MONITORINFO {
+                cbSize: core::mem::size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            if GetMonitorInfoW(monitor, &mut mi).as_bool() {
+                let work = mi.rcWork;
+                if y + height > work.bottom && anchor.top - height - gap >= work.top {
+                    y = anchor.top - height - gap;
+                }
+                let max_x = (work.right - width).max(work.left);
+                let max_y = (work.bottom - height).max(work.top);
+                x = x.clamp(work.left, max_x);
+                y = y.clamp(work.top, max_y);
+            }
+
             let _ = SetWindowPos(
                 self.hwnd,
                 Some(HWND_TOPMOST),
-                anchor.left,
-                anchor.bottom + ((4 * dpi) / 96) as i32,
+                x,
+                y,
                 width,
                 height,
                 SWP_NOACTIVATE | SWP_SHOWWINDOW,

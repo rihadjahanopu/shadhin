@@ -1,29 +1,422 @@
 use bangla_core::{CloseAction, LayoutKind};
-use gpui::{div, prelude::*, px, Context, Entity, MouseButton, SharedString, Window};
+use gpui::{
+    div, point, prelude::*, px, size, svg, AnyElement, Bounds, ClickEvent, Context, Entity,
+    MouseButton, Pixels, Point, SharedString, Window, WindowBackgroundAppearance, WindowBounds,
+    WindowDecorations, WindowKind, WindowOptions,
+};
+use gpui::popup::{PopupAnchor, PopupConstraintAdjustment, PopupGravity, PopupOptions};
 use xgpui_shader::painted;
 
-use crate::app_state::{open_layout_viewer, open_or_focus_settings, AppState, SettingsTab};
+use crate::app_state::{
+    dismiss_top_bar_tooltip, open_layout_viewer, open_or_focus_settings, AppState, SettingsTab,
+};
+use crate::ui_widgets::shadhin_svg_logo;
 use bangla_gui_support::gpu_surface::make_gpu_paint_dynamic;
-use crate::ui_widgets::{action_button, shadhin_svg_logo};
+use bangla_gui_support::theme::ThemePalette;
 
-/// Floating Shadhin Top Bar window featuring GPU frosted WGSL backdrop, focus opacity fade,
-/// instant Mode toggle (`বাংলা` / `English`), layout selector, Viewer/Virtual Keypad launchers,
-/// Settings trigger, and `Jump to System Tray` action.
+const ICON_GRIP_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 20" fill="currentColor"><circle cx="3.5" cy="4.5" r="1.35"/><circle cx="8.5" cy="4.5" r="1.35"/><circle cx="3.5" cy="10" r="1.35"/><circle cx="8.5" cy="10" r="1.35"/><circle cx="3.5" cy="15.5" r="1.35"/><circle cx="8.5" cy="15.5" r="1.35"/></svg>"#;
+
+const ICON_LANG_BANGLA_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h10"/><path d="M9 6c0 4-3 7-5 8"/><path d="M8.5 11.5c1.5 1.8 3.2 2.8 5.2 2.8"/><path d="M13 18l3.2-7.5L19.5 18"/><path d="M14.1 15.8h4.2"/></svg>"#;
+
+const ICON_LANG_EN_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8"/><path d="M3.6 15h16.8"/><path d="M12 3a13 13 0 0 1 0 18"/><path d="M12 3a13 13 0 0 0 0 18"/></svg>"#;
+
+const ICON_LAYOUT_PHONETIC_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9Z"/><path d="M19 16l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8Z"/></svg>"#;
+
+const ICON_LAYOUT_PROBHAT_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 3v2"/><path d="M12 19v2"/><path d="M5.6 5.6l1.4 1.4"/><path d="M17 17l1.4 1.4"/><path d="M3 12h2"/><path d="M19 12h2"/><path d="M5.6 18.4L7 17"/><path d="M17 7l1.4-1.4"/></svg>"#;
+
+const ICON_LAYOUT_JATIYA_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/></svg>"#;
+
+const ICON_MIC_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="10" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><path d="M12 17v4"/><path d="M8.5 21h7"/></svg>"#;
+
+const ICON_KEYBOARD_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="5" width="19" height="14" rx="2.5"/><path d="M6.5 9.5h.01"/><path d="M10 9.5h.01"/><path d="M14 9.5h.01"/><path d="M17.5 9.5h.01"/><path d="M6.5 13h.01"/><path d="M17.5 13h.01"/><path d="M8 15.5h8"/></svg>"#;
+
+const ICON_TOUCH_PAD_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4l6.5 15.5 2.4-5.4 5.4-2.4Z"/><path d="M15 4.5a5 5 0 0 1 4.5 4.5"/></svg>"#;
+
+const ICON_SETTINGS_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h8"/><path d="M16 7h4"/><circle cx="14" cy="7" r="2"/><path d="M4 17h4"/><path d="M12 17h8"/><circle cx="10" cy="17" r="2"/><path d="M4 12h11"/><circle cx="17" cy="12" r="2"/></svg>"#;
+
+const ICON_TRAY_HIDE_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v10"/><path d="M8.5 10.5L12 14l3.5-3.5"/><path d="M4 16v2.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V16"/></svg>"#;
+
+const ICON_EXIT_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18.3 6.6a8 8 0 1 1-12.6 0"/><path d="M12 3v8"/></svg>"#;
+
+const ICON_CHECK_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 13l4 4L19 7"/></svg>"#;
+
+const ICON_CLOSE_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12"/><path d="M18 6L6 18"/></svg>"#;
+
+#[derive(Clone, Debug)]
+struct TooltipSpec {
+    id: &'static str,
+    title: SharedString,
+    shortcut: &'static str,
+    anchor_x: f32,
+    anchor_w: f32,
+}
+
+impl TooltipSpec {
+    fn estimated_size(&self) -> (f32, f32) {
+        let chars = self.title.chars().count() as f32;
+        let shortcut_w = if self.shortcut.is_empty() {
+            0.0
+        } else {
+            self.shortcut.len() as f32 * 6.5 + 16.0
+        };
+        let w = (chars * 6.8 + shortcut_w + 26.0).clamp(112.0, 260.0);
+        (w, 30.0)
+    }
+}
+
+/// Non-activating translucent pill tooltip window anchored under hovered Top Bar icons.
+pub struct TopBarTooltipWindow {
+    state: Entity<AppState>,
+    title: SharedString,
+    shortcut: &'static str,
+}
+
+impl TopBarTooltipWindow {
+    fn new(state: Entity<AppState>, title: SharedString, shortcut: &'static str) -> Self {
+        Self {
+            state,
+            title,
+            shortcut,
+        }
+    }
+}
+
+impl gpui::Render for TopBarTooltipWindow {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let st = self.state.read(cx);
+        let palette = st.palette();
+        let ui_font: SharedString = st.draft.ui_font.clone().into();
+        let has_shortcut = !self.shortcut.is_empty();
+
+        div()
+            .size_full()
+            .p(px(2.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                div()
+                    .h(px(26.))
+                    .px_2p5()
+                    .rounded_lg()
+                    .bg(palette.bg_surface)
+                    .border_1()
+                    .border_color(palette.border_strong)
+                    .font_family(ui_font)
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(palette.text_primary)
+                            .child(self.title.clone()),
+                    )
+                    .when(has_shortcut, |el| {
+                        el.child(
+                            div()
+                                .px_1p5()
+                                .py(px(1.))
+                                .rounded_sm()
+                                .bg(palette.bg_elevated)
+                                .border_1()
+                                .border_color(palette.border)
+                                .text_xs()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(palette.accent)
+                                .child(self.shortcut),
+                        )
+                    }),
+            )
+    }
+}
+
+/// Floating icon-only Shadhin capsule dock featuring full-color `shadhin.svg` emblem,
+/// drag-anywhere glass handle, live WGSL stadium border & glow, and hover tooltips.
 pub struct TopBarWindow {
     state: Entity<AppState>,
     hovered: bool,
+    hovered_slot: Option<&'static str>,
     confirming_exit: bool,
+    hover_glow: [f32; 2],
+    press_slot: Option<(&'static str, Point<Pixels>)>,
+    suppress_next_click: bool,
 }
 
 impl TopBarWindow {
-    pub fn new(state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
+    pub fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
+        cx.observe_window_bounds(window, |this, window, cx| {
+            let b = window.bounds();
+            let x = f32::from(b.origin.x).round() as i32;
+            let y = f32::from(b.origin.y).round() as i32;
+            if x > 0 || y > 0 {
+                this.state.update(cx, |st, _| st.record_top_bar_position(x, y));
+            }
+        })
+        .detach();
         Self {
             state,
             hovered: false,
+            hovered_slot: None,
             confirming_exit: false,
+            hover_glow: [0.35, 0.50],
+            press_slot: None,
+            suppress_next_click: false,
         }
     }
+
+    fn show_tooltip(&mut self, spec: TooltipSpec, window: &mut Window, cx: &mut Context<Self>) {
+        if self.hovered_slot == Some(spec.id) {
+            return;
+        }
+        self.hovered_slot = Some(spec.id);
+        let center_norm = ((spec.anchor_x + spec.anchor_w * 0.5) / 384.0).clamp(0.08, 0.92);
+        self.hover_glow = [center_norm, 0.50];
+
+        let state_ref = self.state.clone();
+        let (tip_w, tip_h) = spec.estimated_size();
+        let parent_handle = window.window_handle();
+        let anchor_rect = Bounds::new(
+            point(px(spec.anchor_x), px(6.)),
+            size(px(spec.anchor_w), px(44.)),
+        );
+        let parent_bounds = window.bounds();
+        let parent_origin = parent_bounds.origin;
+        let mut tip_x =
+            f32::from(parent_origin.x) + spec.anchor_x + spec.anchor_w * 0.5 - tip_w * 0.5;
+        let mut tip_y = f32::from(parent_origin.y) + 54.0;
+        if let Some(display) = window.display(cx) {
+            let db = display.bounds();
+            let min_x = f32::from(db.origin.x) + 6.0;
+            let max_x = f32::from(db.origin.x + db.size.width) - tip_w - 6.0;
+            let max_y = f32::from(db.origin.y + db.size.height) - tip_h - 6.0;
+            tip_x = tip_x.clamp(min_x, max_x.max(min_x));
+            if tip_y > max_y {
+                tip_y = (f32::from(parent_origin.y) - tip_h - 2.0)
+                    .max(f32::from(db.origin.y) + 4.0);
+            }
+        }
+        let fallback_origin = point(px(tip_x), px(tip_y));
+        let tip_size = size(px(tip_w), px(tip_h));
+        let title = spec.title;
+        let shortcut = spec.shortcut;
+        let app_id = Some("shadhin".to_owned());
+
+        let old_tip = state_ref.update(cx, |st, _| st.top_bar_tooltip_window.take());
+        if let Some(old) = old_tip {
+            let _ = old.update(cx, |_, w, _| w.remove_window());
+        }
+
+        let anchored_opts = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                point(px(0.), px(0.)),
+                tip_size,
+            ))),
+            kind: WindowKind::AnchoredPopup(PopupOptions {
+                parent: parent_handle,
+                anchor_rect,
+                anchor: PopupAnchor::Bottom,
+                gravity: PopupGravity::Bottom,
+                constraint_adjustment: PopupConstraintAdjustment::SLIDE_X
+                    | PopupConstraintAdjustment::FLIP_Y,
+                offset: point(px(0.), px(2.)),
+                grab: false,
+            }),
+            app_id: app_id.clone(),
+            titlebar: None,
+            focus: false,
+            show: true,
+            is_movable: false,
+            is_resizable: false,
+            window_decorations: Some(WindowDecorations::Client),
+            window_background: WindowBackgroundAppearance::Transparent,
+            ..Default::default()
+        };
+
+        let st_for_tip = state_ref.clone();
+        let opened = cx
+            .open_window(anchored_opts, |_, cx| {
+                cx.new(|_| TopBarTooltipWindow::new(st_for_tip.clone(), title.clone(), shortcut))
+            })
+            .or_else(|_| {
+                let popup_opts = WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                        fallback_origin,
+                        tip_size,
+                    ))),
+                    kind: WindowKind::PopUp,
+                    app_id,
+                    titlebar: None,
+                    focus: false,
+                    show: true,
+                    is_movable: false,
+                    is_resizable: false,
+                    window_decorations: Some(WindowDecorations::Client),
+                    window_background: WindowBackgroundAppearance::Transparent,
+                    ..Default::default()
+                };
+                let st_fallback = state_ref.clone();
+                cx.open_window(popup_opts, |_, cx| {
+                    cx.new(|_| {
+                        TopBarTooltipWindow::new(st_fallback.clone(), title.clone(), shortcut)
+                    })
+                })
+            });
+
+        if let Ok(handle) = opened {
+            state_ref.update(cx, |st, _| {
+                st.top_bar_tooltip_window = Some(handle);
+            });
+        }
+        cx.notify();
+    }
+
+    fn hide_tooltip_if(&mut self, id: &'static str, cx: &mut Context<Self>) {
+        if self.hovered_slot == Some(id) {
+            self.hovered_slot = None;
+            dismiss_top_bar_tooltip(&self.state, cx);
+            cx.notify();
+        }
+    }
+
+    fn clear_all_tooltips(&mut self, cx: &mut Context<Self>) {
+        self.hovered_slot = None;
+        dismiss_top_bar_tooltip(&self.state, cx);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_dock_icon(
+        &self,
+        spec: TooltipSpec,
+        icon_bytes: &'static [u8],
+        active: bool,
+        dot_color: Option<gpui::Rgba>,
+        warning_tint: bool,
+        palette: &ThemePalette,
+        on_click: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let slot_id = spec.id;
+        let is_hovered = self.hovered_slot == Some(slot_id);
+        let bg = if active {
+            if warning_tint {
+                palette.warning
+            } else {
+                palette.accent
+            }
+        } else if is_hovered {
+            palette.bg_keycap_hover
+        } else {
+            gpui::rgba(0x00000000)
+        };
+        let fg = if active {
+            palette.text_on_accent
+        } else if warning_tint {
+            palette.warning
+        } else if is_hovered {
+            palette.text_primary
+        } else {
+            palette.text_secondary
+        };
+        let border_col = if active {
+            if warning_tint {
+                palette.warning
+            } else {
+                palette.accent
+            }
+        } else if is_hovered {
+            palette.border_strong
+        } else {
+            gpui::rgba(0x00000000)
+        };
+
+        let hover_spec = spec.clone();
+        div()
+            .id(slot_id)
+            .relative()
+            .w(px(34.))
+            .h(px(34.))
+            .flex_shrink_0()
+            .rounded_full()
+            .cursor_pointer()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(bg)
+            .border_1()
+            .border_color(border_col)
+            .on_hover(cx.listener(move |this, entered, window, cx| {
+                if *entered {
+                    this.show_tooltip(hover_spec.clone(), window, cx);
+                } else {
+                    this.hide_tooltip_if(slot_id, cx);
+                }
+            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                    this.press_slot = Some((slot_id, ev.position));
+                    this.suppress_next_click = false;
+                    cx.stop_propagation();
+                }),
+            )
+            .on_mouse_move(cx.listener(move |this, ev: &gpui::MouseMoveEvent, window, cx| {
+                if ev.pressed_button == Some(MouseButton::Left)
+                    && let Some((pressed_id, start)) = this.press_slot
+                    && pressed_id == slot_id
+                {
+                    let delta = (ev.position.x - start.x).abs() + (ev.position.y - start.y).abs();
+                    if delta >= px(5.) {
+                        this.press_slot = None;
+                        this.suppress_next_click = true;
+                        this.clear_all_tooltips(cx);
+                        window.start_window_move();
+                    }
+                }
+            }))
+            .on_click(cx.listener(move |this, ev, window, cx| {
+                this.press_slot = None;
+                if this.suppress_next_click {
+                    this.suppress_next_click = false;
+                    return;
+                }
+                this.clear_all_tooltips(cx);
+                on_click(ev, window, cx);
+            }))
+            .child(
+                svg()
+                    .data(icon_bytes)
+                    .w(px(17.))
+                    .h(px(17.))
+                    .text_color(fg),
+            )
+            .when_some(dot_color, |el, col| {
+                el.child(
+                    div()
+                        .absolute()
+                        .right(px(4.))
+                        .bottom(px(4.))
+                        .w(px(6.))
+                        .h(px(6.))
+                        .rounded_full()
+                        .bg(col)
+                        .border_1()
+                        .border_color(palette.bg_window),
+                )
+            })
+    }
+}
+
+fn render_divider(palette: &ThemePalette) -> AnyElement {
+    div()
+        .w(px(1.))
+        .h(px(18.))
+        .mx(px(2.))
+        .flex_shrink_0()
+        .bg(palette.border)
+        .into_any_element()
 }
 
 impl gpui::Render for TopBarWindow {
@@ -34,25 +427,14 @@ impl gpui::Render for TopBarWindow {
         let active_layout = st.draft.layout;
         let voice_listening = st.voice_listening;
         let voice_rms = st.voice_rms;
-        let voice_pill = if !st.voice_partial.is_empty() {
-            let trimmed: String = st.voice_partial.chars().take(16).collect();
-            Some((trimmed, false))
-        } else if let Some(ref hint) = st.voice_abstain_hint {
-            let trimmed: String = hint.chars().take(18).collect();
-            Some((trimmed, true))
-        } else if voice_listening {
-            Some(("শুনছে...".to_owned(), false))
-        } else {
-            None
-        };
-        let ui_font: SharedString = st.draft.ui_font.clone().into();
+        let avro_mouse = st.avro_mouse_mode;
         let confirm_exit = st.draft.confirm_on_exit;
         let close_action = st.draft.close_action;
         let shader = st.shader_surface.clone();
         let ui_phase = st.ui_phase;
         let inactive_alpha = f32::from(st.draft.top_bar_opacity_pct) / 100.0;
         let alpha = if !st.draft.fade_when_inactive || self.hovered || window.is_window_active() {
-            0.98
+            0.96
         } else {
             inactive_alpha
         };
@@ -62,231 +444,404 @@ impl gpui::Render for TopBarWindow {
             LayoutKind::Probhat => LayoutKind::Jatiya,
             LayoutKind::Jatiya => LayoutKind::Phonetic,
         };
+        let (layout_icon, layout_label, layout_dot) = match active_layout {
+            LayoutKind::Phonetic => (
+                ICON_LAYOUT_PHONETIC_SVG,
+                "Layout: Avro Phonetic",
+                Some(palette.accent),
+            ),
+            LayoutKind::Probhat => (
+                ICON_LAYOUT_PROBHAT_SVG,
+                "Layout: Probhat",
+                Some(palette.accent_secondary),
+            ),
+            LayoutKind::Jatiya => (
+                ICON_LAYOUT_JATIYA_SVG,
+                "Layout: Jatiya",
+                Some(palette.warning),
+            ),
+        };
+        let voice_title: SharedString = if !st.voice_partial.is_empty() {
+            let trimmed: String = st.voice_partial.chars().take(24).collect();
+            format!("Listening: {trimmed}").into()
+        } else if let Some(ref hint) = st.voice_abstain_hint {
+            let trimmed: String = hint.chars().take(24).collect();
+            trimmed.into()
+        } else if voice_listening {
+            "Voice Listening... Click to Stop".into()
+        } else {
+            "Voice Dictation (99%)".into()
+        };
+
+        let shader_glow = if voice_listening {
+            (0.92 + voice_rms * 0.8).min(1.0)
+        } else if self.hovered {
+            0.95
+        } else {
+            0.78
+        };
+        let voice_pulse = if voice_listening {
+            voice_rms.clamp(0.28, 1.0)
+        } else if bangla {
+            0.42
+        } else {
+            0.14
+        };
+        let shadow = shader
+            .as_ref()
+            .and_then(|s| s.shadow_layer(&palette, bangla || voice_listening).ok());
+        let border_layer = shader
+            .as_ref()
+            .and_then(|s| s.border_layer(&palette, ui_phase).ok());
+        let blur = shader.as_ref().map(|s| s.backdrop_blur());
 
         let st_mode = self.state.clone();
-        let st_voice = self.state.clone();
         let st_cycle = self.state.clone();
+        let st_voice = self.state.clone();
         let st_viewer = self.state.clone();
         let st_mouse = self.state.clone();
         let st_settings = self.state.clone();
         let st_close = self.state.clone();
 
-        let shader_glow = if voice_listening {
-            (0.90 + voice_rms * 0.8).min(1.0)
-        } else {
-            0.85
-        };
-        let voice_pulse = if voice_listening {
-            voice_rms.clamp(0.2, 1.0)
-        } else if bangla {
-            0.45
-        } else {
-            0.15
-        };
-        let shadow = shader
-            .as_ref()
-            .and_then(|s| s.shadow_layer(&palette, bangla || voice_listening).ok());
-        let blur = shader.as_ref().map(|s| s.backdrop_blur());
+        let brand_hovered = self.hovered_slot == Some("tb-brand-drag");
 
-        painted()
-            .size_full()
-            .rounded_full()
-            .border_1()
-            .border_color(palette.border_strong)
-            .when_some(shadow, |el, sh| el.shadow_paint(sh))
-            .when_some(blur, |el, b| el.backdrop_blur(b))
-            .bg_paint(make_gpu_paint_dynamic(
-                shader.as_ref(),
-                &palette,
-                if voice_listening {
-                    [0.50, 0.50]
-                } else if bangla {
-                    [0.22, 0.5]
+        let mode_btn = self.render_dock_icon(
+            TooltipSpec {
+                id: "tb-mode-toggle",
+                title: if bangla {
+                    "বাংলা Mode Active".into()
                 } else {
-                    [0.78, 0.5]
+                    "English Mode (Click for বাংলা)".into()
                 },
-                shader_glow,
-                22.0,
-                Some(alpha),
-                ui_phase,
-                voice_pulse,
-            ))
+                shortcut: "F12",
+                anchor_x: 77.0,
+                anchor_w: 34.0,
+            },
+            if bangla {
+                ICON_LANG_BANGLA_SVG
+            } else {
+                ICON_LANG_EN_SVG
+            },
+            bangla,
+            Some(if bangla {
+                palette.success
+            } else {
+                palette.accent_secondary
+            }),
+            false,
+            &palette,
+            move |_, _, cx| st_mode.update(cx, |s, cx| s.toggle_mode(cx)),
+            cx,
+        );
+
+        let layout_btn = self.render_dock_icon(
+            TooltipSpec {
+                id: "tb-layout-cycle",
+                title: layout_label.into(),
+                shortcut: "Ctrl+Shift+L",
+                anchor_x: 115.0,
+                anchor_w: 34.0,
+            },
+            layout_icon,
+            false,
+            layout_dot,
+            false,
+            &palette,
+            move |_, _, cx| st_cycle.update(cx, |s, cx| s.set_layout_immediate(next_layout, cx)),
+            cx,
+        );
+
+        let voice_btn = self.render_dock_icon(
+            TooltipSpec {
+                id: "tb-voice-toggle",
+                title: voice_title,
+                shortcut: "F7",
+                anchor_x: 153.0,
+                anchor_w: 34.0,
+            },
+            ICON_MIC_SVG,
+            voice_listening,
+            if voice_listening {
+                Some(palette.success)
+            } else {
+                None
+            },
+            false,
+            &palette,
+            move |_, _, cx| st_voice.update(cx, |s, cx| s.toggle_voice_listening(cx)),
+            cx,
+        );
+
+        let viewer_btn = self.render_dock_icon(
+            TooltipSpec {
+                id: "tb-layout-viewer",
+                title: "Keyboard Layout Viewer".into(),
+                shortcut: "",
+                anchor_x: 191.0,
+                anchor_w: 34.0,
+            },
+            ICON_KEYBOARD_SVG,
+            false,
+            None,
+            false,
+            &palette,
+            move |_, _, cx| open_layout_viewer(&st_viewer, false, cx),
+            cx,
+        );
+
+        let mouse_btn = self.render_dock_icon(
+            TooltipSpec {
+                id: "tb-avro-mouse",
+                title: "Virtual Keypad (Click to Type)".into(),
+                shortcut: "",
+                anchor_x: 229.0,
+                anchor_w: 34.0,
+            },
+            ICON_TOUCH_PAD_SVG,
+            avro_mouse,
+            None,
+            false,
+            &palette,
+            move |_, _, cx| open_layout_viewer(&st_mouse, true, cx),
+            cx,
+        );
+
+        let settings_btn = self.render_dock_icon(
+            TooltipSpec {
+                id: "tb-settings",
+                title: "Shadhin Settings".into(),
+                shortcut: "",
+                anchor_x: 267.0,
+                anchor_w: 34.0,
+            },
+            ICON_SETTINGS_SVG,
+            false,
+            None,
+            false,
+            &palette,
+            move |_, _, cx| open_or_focus_settings(&st_settings, Some(SettingsTab::General), cx),
+            cx,
+        );
+
+        let top_view_no = cx.weak_entity();
+        let top_view_close = cx.weak_entity();
+
+        let tail_controls = if self.confirming_exit {
+            let yes_btn = self.render_dock_icon(
+                TooltipSpec {
+                    id: "tb-confirm-exit-yes",
+                    title: "Confirm Exit Shadhin".into(),
+                    shortcut: "",
+                    anchor_x: 306.0,
+                    anchor_w: 30.0,
+                },
+                ICON_CHECK_SVG,
+                true,
+                None,
+                true,
+                &palette,
+                move |_, _, cx| cx.quit(),
+                cx,
+            );
+            let no_btn = self.render_dock_icon(
+                TooltipSpec {
+                    id: "tb-confirm-exit-no",
+                    title: "Cancel".into(),
+                    shortcut: "",
+                    anchor_x: 340.0,
+                    anchor_w: 30.0,
+                },
+                ICON_CLOSE_SVG,
+                false,
+                None,
+                false,
+                &palette,
+                move |_, _, cx| {
+                    let view = top_view_no.clone();
+                    cx.defer(move |cx| {
+                        let _ = view.update(cx, |this, cx| {
+                            this.confirming_exit = false;
+                            cx.notify();
+                        });
+                    });
+                },
+                cx,
+            );
+            div()
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .child(yes_btn)
+                .child(no_btn)
+                .into_any_element()
+        } else {
+            let close_btn = self.render_dock_icon(
+                TooltipSpec {
+                    id: "tb-jump-tray",
+                    title: if close_action == CloseAction::Exit {
+                        "Exit Shadhin".into()
+                    } else {
+                        "Hide to System Tray".into()
+                    },
+                    shortcut: "",
+                    anchor_x: 334.0,
+                    anchor_w: 34.0,
+                },
+                if close_action == CloseAction::Exit {
+                    ICON_EXIT_SVG
+                } else {
+                    ICON_TRAY_HIDE_SVG
+                },
+                false,
+                None,
+                close_action == CloseAction::Exit,
+                &palette,
+                move |_, _, cx| {
+                    if close_action == CloseAction::Exit {
+                        if confirm_exit {
+                            let view = top_view_close.clone();
+                            cx.defer(move |cx| {
+                                let _ = view.update(cx, |this, cx| {
+                                    this.confirming_exit = true;
+                                    cx.notify();
+                                });
+                            });
+                        } else {
+                            cx.quit();
+                        }
+                    } else {
+                        let st = st_close.clone();
+                        cx.defer(move |cx| {
+                            crate::app_state::hide_top_bar_window(&st, cx);
+                        });
+                    }
+                },
+                cx,
+            );
+            close_btn.into_any_element()
+        };
+
+        div()
+            .id("top-bar-outer")
+            .size_full()
+            .p(px(6.))
+            .on_hover(cx.listener(|this, entered, _, cx| {
+                this.hovered = *entered;
+                if !*entered {
+                    this.clear_all_tooltips(cx);
+                }
+                cx.notify();
+            }))
             .child(
-                div()
-                    .id("shadhin-top-bar")
-                    .size_full()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .px_2p5()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_1p5()
-                    .on_hover(cx.listener(|this, hovered, _, cx| {
-                        this.hovered = *hovered;
-                        cx.notify();
-                    }))
-                    .on_mouse_down(MouseButton::Left, |_, window, _| {
-                        window.start_window_move();
-                    })
+                painted()
+                    .w_full()
+                    .h_full()
+                    .rounded_full()
+                    .border_1()
+                    .border_color(palette.border_strong)
+                    .when_some(shadow, |el, sh| el.shadow_paint(sh))
+                    .when_some(border_layer, |el, border| el.animated_border(border))
+                    .when_some(blur, |el, b| el.backdrop_blur(b))
+                    .bg_paint(make_gpu_paint_dynamic(
+                        shader.as_ref(),
+                        &palette,
+                        self.hover_glow,
+                        shader_glow,
+                        22.0,
+                        Some(alpha),
+                        ui_phase,
+                        voice_pulse,
+                    ))
                     .child(
                         div()
-                            .flex_1()
-                            .min_w_0()
-                            .overflow_hidden()
+                            .id("shadhin-top-bar")
+                            .size_full()
+                            .px(px(10.))
+                            .rounded_full()
+                            .cursor_grab()
                             .flex()
                             .items_center()
-                            .gap_1p5()
+                            .gap(px(4.))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, window, cx| {
+                                    this.clear_all_tooltips(cx);
+                                    window.start_window_move();
+                                }),
+                            )
                             .child(
                                 div()
-                                    .flex_shrink_0()
-                                    .px_2()
-                                    .py_1()
+                                    .id("tb-brand-drag")
+                                    .w(px(48.))
+                                    .h(px(34.))
+                                    .px(px(6.))
                                     .rounded_full()
-                                    .bg(palette.bg_elevated)
-                                    .text_xs()
-                                    .font_weight(gpui::FontWeight::BOLD)
-                                    .text_color(palette.accent)
+                                    .cursor_grab()
+                                    .flex_shrink_0()
                                     .flex()
                                     .items_center()
-                                    .gap_1p5()
-                                    .child(shadhin_svg_logo(18.0))
-                                    .child("Shadhin"),
-                            )
-                            .child(
-                                div()
-                                    .font_family(ui_font.clone())
-                                    .child(action_button(
-                                        "tb-mode-toggle",
-                                        if bangla { "বাংলা Mode" } else { "English Mode" },
-                                        bangla,
-                                        &palette,
-                                        move |_, _, cx| st_mode.update(cx, |s, cx| s.toggle_mode(cx)),
-                                    )),
-                            )
-                            .child(action_button(
-                                "tb-layout-cycle",
-                                active_layout.display_name(),
-                                false,
-                                &palette,
-                                move |_, _, cx| {
-                                    st_cycle.update(cx, |s, cx| s.set_layout_immediate(next_layout, cx))
-                                },
-                            ))
-                            .child(action_button(
-                                "tb-voice-toggle",
-                                if voice_listening { "Listening" } else { "Mic" },
-                                voice_listening,
-                                &palette,
-                                move |_, _, cx| {
-                                    st_voice.update(cx, |s, cx| s.toggle_voice_listening(cx))
-                                },
-                            ))
-                            .when_some(voice_pill, |el, (pill_text, is_warn)| {
-                                el.child(
-                                    div()
-                                        .max_w(px(110.))
-                                        .overflow_hidden()
-                                        .px_2()
-                                        .py_1()
-                                        .rounded_full()
-                                        .bg(palette.bg_elevated)
-                                        .border_1()
-                                        .border_color(if is_warn { palette.warning } else { palette.success })
-                                        .font_family(ui_font.clone())
-                                        .text_xs()
-                                        .text_color(if is_warn { palette.warning } else { palette.text_primary })
-                                        .child(pill_text),
-                                )
-                            }),
-                    )
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .child(action_button(
-                                "tb-layout-viewer",
-                                "Layout",
-                                false,
-                                &palette,
-                                move |_, _, cx| open_layout_viewer(&st_viewer, false, cx),
-                            ))
-                            .child(action_button(
-                                "tb-avro-mouse",
-                                "Mouse",
-                                false,
-                                &palette,
-                                move |_, _, cx| open_layout_viewer(&st_mouse, true, cx),
-                            ))
-                            .child(action_button(
-                                "tb-settings",
-                                "Settings",
-                                false,
-                                &palette,
-                                move |_, _, cx| {
-                                    open_or_focus_settings(
-                                        &st_settings,
-                                        Some(SettingsTab::General),
-                                        cx,
-                                    )
-                                },
-                            ))
-                    .child(if self.confirming_exit {
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(palette.warning)
-                                    .child("Exit?"),
-                            )
-                            .child(action_button(
-                                "tb-confirm-exit-yes",
-                                "Yes",
-                                true,
-                                &palette,
-                                move |_, _, cx| cx.quit(),
-                            ))
-                            .child(action_button(
-                                "tb-confirm-exit-no",
-                                "No",
-                                false,
-                                &palette,
-                                cx.listener(|this, _, _, cx| {
-                                    this.confirming_exit = false;
-                                    cx.notify();
-                                }),
-                            ))
-                    } else {
-                        div().child(action_button(
-                            "tb-jump-tray",
-                            if close_action == CloseAction::Exit { "Exit" } else { "Tray" },
-                            false,
-                            &palette,
-                            cx.listener(move |this, _, window, cx| {
-                                if close_action == CloseAction::Exit {
-                                    if confirm_exit {
-                                        this.confirming_exit = true;
-                                        cx.notify();
+                                    .justify_center()
+                                    .gap(px(5.))
+                                    .bg(if brand_hovered {
+                                        palette.bg_elevated
                                     } else {
-                                        cx.quit();
-                                    }
-                                } else {
-                                    window.remove_window();
-                                    st_close.update(cx, |s, cx| {
-                                        s.top_bar_window = None;
-                                        s.top_bar_visible = false;
-                                        s.sync_tray();
-                                        cx.notify();
-                                    });
-                                }
-                            }),
-                        ))
-                    }),
+                                        gpui::rgba(0x00000000)
+                                    })
+                                    .on_hover(cx.listener(|this, entered, window, cx| {
+                                        if *entered {
+                                            this.show_tooltip(
+                                                TooltipSpec {
+                                                    id: "tb-brand-drag",
+                                                    title: "Shadhin · Drag to Move".into(),
+                                                    shortcut: "",
+                                                    anchor_x: 16.0,
+                                                    anchor_w: 48.0,
+                                                },
+                                                window,
+                                                cx,
+                                            );
+                                        } else {
+                                            this.hide_tooltip_if("tb-brand-drag", cx);
+                                        }
+                                    }))
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|this, _, window, cx| {
+                                            this.clear_all_tooltips(cx);
+                                            cx.stop_propagation();
+                                            window.start_window_move();
+                                        }),
+                                    )
+                                    .child(
+                                        svg()
+                                            .data(ICON_GRIP_SVG)
+                                            .w(px(10.))
+                                            .h(px(16.))
+                                            .text_color(if brand_hovered {
+                                                palette.text_primary
+                                            } else {
+                                                palette.text_secondary
+                                            }),
+                                    )
+                                    .child(shadhin_svg_logo(22.0)),
+                            )
+                            .child(render_divider(&palette))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(4.))
+                                    .child(mode_btn)
+                                    .child(layout_btn)
+                                    .child(voice_btn)
+                                    .child(viewer_btn)
+                                    .child(mouse_btn)
+                                    .child(settings_btn),
+                            )
+                            .child(div().flex_1().h_full().cursor_grab())
+                            .child(render_divider(&palette))
+                            .child(tail_controls),
                     ),
             )
     }

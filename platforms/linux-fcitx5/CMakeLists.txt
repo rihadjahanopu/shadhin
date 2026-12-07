@@ -31,3 +31,18 @@ configure_file(data/shadhin-addon.conf.in "${CMAKE_CURRENT_BINARY_DIR}/shadhin-a
 install(TARGETS shadhin DESTINATION "${FCITX_INSTALL_ADDONDIR}")
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/shadhin-addon.conf" DESTINATION "${FCITX_INSTALL_PKGDATADIR}/addon" RENAME shadhin.conf)
 install(FILES data/shadhin.conf DESTINATION "${FCITX_INSTALL_PKGDATADIR}/inputmethod")
+
+enable_testing()
+add_executable(fcitx5_addon_test
+    tests/fcitx5_addon_test.cpp
+)
+target_include_directories(fcitx5_addon_test PRIVATE
+    "${BANGLA_FFI_ROOT}/include"
+)
+target_link_libraries(fcitx5_addon_test PRIVATE
+    "${BANGLA_FFI_LIB}"
+    pthread
+    dl
+    m
+)
+add_test(NAME fcitx5_addon_test COMMAND fcitx5_addon_test)

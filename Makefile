@@ -45,7 +45,7 @@ GIT_REV := $(shell git rev-parse --short HEAD 2>/dev/null || echo dev)
 # ------------------------------------------------------------------------------
 RELEASE ?= 0
 ifeq ($(origin PROFILE), undefined)
-ifneq ($(filter build-release install install-user dist deb build-fcitx5,$(MAKECMDGOALS)),)
+ifneq ($(filter build-release install install-user dist deb rpm appdir appimage arch-pkg packages build-fcitx5,$(MAKECMDGOALS)),)
 PROFILE := release
 else
 PROFILE := debug
@@ -105,6 +105,9 @@ FCITX5_SYSROOT ?= .cache/fcitx5-sysroot
 FCITX5_DEB_CACHE ?= .cache/fcitx5-debs
 DIST_DIR ?= target/dist
 ALLOW_NO_FCITX5 ?= 0
+RPMBUILD ?= rpmbuild
+APPIMAGETOOL ?= appimagetool
+APPIMAGE_RUNTIME ?=
 
 # Packaging / Installation Paths
 DESTDIR ?=
@@ -144,7 +147,7 @@ endef
 define probe_gui_link
 if [ "$(HOST_OS)" = "Linux" ]; then \
 	(echo 'int main(void){return 0;}' | $(CC) -x c - -lxcb -lxkbcommon -lxkbcommon-x11 -o /dev/null 2>/dev/null) || \
-	($(PYTHON) -c 'import pathlib; dirs=[pathlib.Path(p) for p in ["/usr/lib/x86_64-linux-gnu","/lib/x86_64-linux-gnu","/usr/lib/aarch64-linux-gnu","/lib/aarch64-linux-gnu","/usr/lib64","/lib64","/usr/lib","/lib"]]; has=lambda *ns: any((d/n).exists() for d in dirs for n in ns); raise SystemExit(0 if (has("libxcb.so.1","libxcb.so") and has("libxkbcommon.so.0","libxkbcommon.so") and has("libxkbcommon-x11.so.0","libxkbcommon-x11.so")) else 1)'); \
+	($(PYTHON) -c 'import os, pathlib; dirs=[pathlib.Path(p) for v in ("LIBRARY_PATH","LD_LIBRARY_PATH") for p in os.environ.get(v,"").split(":") if p] + [pathlib.Path(p) for p in ["/usr/lib/x86_64-linux-gnu","/lib/x86_64-linux-gnu","/usr/lib/aarch64-linux-gnu","/lib/aarch64-linux-gnu","/usr/lib/x86_64-linux-musl","/usr/lib/aarch64-linux-musl","/usr/lib64","/lib64","/usr/lib","/lib","/usr/local/lib64","/usr/local/lib","/run/current-system/sw/lib"]]; has=lambda *ns: any((d/n).exists() for d in dirs for n in ns); raise SystemExit(0 if (has("libxcb.so.1","libxcb.so") and has("libxkbcommon.so.0","libxkbcommon.so") and has("libxkbcommon-x11.so.0","libxkbcommon-x11.so")) else 1)'); \
 else \
 	true; \
 fi
@@ -157,7 +160,9 @@ define probe_fcitx5
 			$(PKG_CONFIG) --exists Fcitx5Core 2>/dev/null || \
 			[ -d /usr/lib/x86_64-linux-gnu/cmake/Fcitx5Core ] || \
 			[ -d /usr/lib/aarch64-linux-gnu/cmake/Fcitx5Core ] || \
+			[ -d /usr/lib64/cmake/Fcitx5Core ] || \
 			[ -d /usr/lib/cmake/Fcitx5Core ] || \
+			[ -d /usr/local/lib64/cmake/Fcitx5Core ] || \
 			[ -d /usr/local/lib/cmake/Fcitx5Core ] \
 		) \
 	) || ( \
@@ -234,16 +239,35 @@ doctor: ## Probe compilers, native OS dev headers, cross-targets & IME services
 		done; \
 	fi; \
 	if [ "$(HOST_OS)" = "Linux" ]; then \
+		distro_id="unknown"; \
+		if [ -r /etc/os-release ]; then \
+			distro_id="$$(awk -F= '/^ID=/{gsub(/"/,"",$$2); print $$2; exit}' /etc/os-release)"; \
+		fi; \
+		printf "  %s[distro]%s %s\n" "$$_C_C" "$$_C_0" "$$distro_id"; \
 		if $(probe_gui_link); then \
-			printf "  %s[gui]%s    XCB/XKB -dev symlinks ready (full bangla-gui link enabled)\n" "$$_C_G" "$$_C_0"; \
+			printf "  %s[gui]%s    XCB/XKB shared libs ready (full bangla-gui link enabled)\n" "$$_C_G" "$$_C_0"; \
 		else \
-			printf "  %s[gui]%s    Missing libxcb1-dev/libxkbcommon-dev/libxkbcommon-x11-dev (check-only fallback active)\n" "$$_C_Y" "$$_C_0"; \
+			printf "  %s[gui]%s    Missing libxcb / libxkbcommon / libxkbcommon-x11 (check-only fallback active)\n" "$$_C_Y" "$$_C_0"; \
 		fi; \
 		if $(probe_fcitx5); then \
-			printf "  %s[fcitx5]%s Fcitx5Core CMake package ready\n" "$$_C_G" "$$_C_0"; \
+			printf "  %s[fcitx5]%s Fcitx5Core C++ headers/CMake ready\n" "$$_C_G" "$$_C_0"; \
 		else \
 			printf "  %s[fcitx5]%s Fcitx5Core headers/cmake missing (optional LGPL addon skipped)\n" "$$_C_D" "$$_C_0"; \
 		fi; \
+		for pkg_tool in dpkg-deb rpmbuild appimagetool mksquashfs makepkg desktop-file-validate; do \
+			if command -v "$$pkg_tool" >/dev/null 2>&1; then \
+				printf "  %s[pkg]%s    %-22s available\n" "$$_C_G" "$$_C_0" "$$pkg_tool"; \
+			else \
+				printf "  %s[pkg]%s    %-22s missing\n" "$$_C_D" "$$_C_0" "$$pkg_tool"; \
+			fi; \
+		done; \
+		printf "  %s[deps]%s   Install build/runtime libs for your distro:\n" "$$_C_C" "$$_C_0"; \
+		printf "           Debian/Ubuntu/Mint/Deepin: sudo apt-get install -y build-essential cmake pkg-config libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libfcitx5core-dev libfcitx5utils-dev libfcitx5config-dev\n"; \
+		printf "           Fedora/RHEL/Rocky/Alma   : sudo dnf install -y gcc-c++ cmake pkgconf-pkg-config libxcb-devel libxkbcommon-devel libxkbcommon-x11-devel fcitx5-devel rpm-build\n"; \
+		printf "           openSUSE Leap/Tumbleweed : sudo zypper install -y gcc-c++ cmake pkg-config libxcb-devel libxkbcommon-devel libxkbcommon-x11-devel fcitx5-devel rpm-build\n"; \
+		printf "           Arch/Manjaro/EndeavourOS : sudo pacman -S --needed base-devel cmake pkgconf libxcb libxkbcommon libxkbcommon-x11 fcitx5\n"; \
+		printf "           Void Linux               : sudo xbps-install -S base-devel cmake pkg-config libxcb-devel libxkbcommon-devel fcitx5-devel\n"; \
+		printf "           Alpine Linux (edge/comm) : sudo apk add build-base cmake pkgconf libxcb-dev libxkbcommon-dev fcitx5-dev\n"; \
 	elif [ "$(HOST_OS)" = "Darwin" ]; then \
 		check_cmd "swiftc"; \
 		check_cmd "codesign"; \
@@ -412,7 +436,7 @@ lint: ## Run strict Clippy (-D warnings) across workspace and available cross-ta
 	$(Q)if command -v rustup >/dev/null 2>&1; then \
 		installed="$$(rustup target list --installed 2>/dev/null || true)"; \
 		if printf '%s\n' "$$installed" | grep -qx "x86_64-pc-windows-gnu"; then \
-			$(CARGO) clippy $(CARGO_V) -p bangla-windows-tsf --target x86_64-pc-windows-gnu --all-targets -- -D warnings; \
+			$(CARGO) clippy $(CARGO_V) -p bangla-windows-tsf -p bangla-voice -p bangla-gui-support -p bangla-gui --target x86_64-pc-windows-gnu --all-targets -- -D warnings; \
 		fi; \
 		for mac_t in aarch64-apple-darwin x86_64-apple-darwin; do \
 			if printf '%s\n' "$$installed" | grep -qx "$$mac_t"; then \
@@ -461,9 +485,10 @@ for root in ("core", "engine"):
             continue
         text = p.read_text().split("#[cfg(test)]")[0]
         for i, l in enumerate(text.splitlines(), 1):
-            if re.search(r"\.(unwrap|expect)\(", re.sub(r"//.*", "", l)):
+            code = re.sub(r"//.*", "", l)
+            if re.search(r"\.(unwrap|expect)\(|\b(panic|todo|unimplemented|unreachable)!\(", code):
                 prod_panics.append(f"{p}:{i}")
-assert not prod_panics, f"Production unwrap/expect found in core/engine: {prod_panics}"
+assert not prod_panics, f"Production unwrap/expect/panic found in core/engine: {prod_panics}"
 
 ffi_text = pathlib.Path("core/bangla-ffi/src/lib.rs").read_text().split("#[cfg(test)]")[0]
 fns = re.findall(
@@ -516,6 +541,7 @@ ci: check test voice-bench dict ffi-header-check cross-check license-audit ## Fu
 		if $(probe_fcitx5); then \
 			$(MAKE) build-fcitx5 V=$(V); \
 		fi; \
+		$(MAKE) test-fcitx5 V=$(V); \
 	elif [ "$(HOST_OS)" = "Darwin" ]; then \
 		$(MAKE) build-macos V=$(V); \
 	elif [ "$(HOST_OS)" = "Windows" ]; then \
@@ -562,7 +588,7 @@ ensure-fcitx5-sysroot: ## Auto-populate $(FCITX5_SYSROOT) via non-root apt-get d
 .PHONY: build-fcitx5
 build-fcitx5: ensure-fcitx5-sysroot ## Build isolated LGPL-2.1 C++20 Fcitx5 addon (via CMake or g++ against distro Fcitx5 headers)
 	$(Q)if ! $(probe_fcitx5); then \
-		$(call log_warn,Fcitx5Core headers/cmake missing -> install libfcitx5core-dev or populate $(FCITX5_SYSROOT)); \
+		$(call log_warn,Fcitx5Core headers/cmake missing -> Debian/Ubuntu: libfcitx5core-dev; Fedora/openSUSE: fcitx5-devel; Arch: fcitx5); \
 		exit 1; \
 	fi
 	$(Q)$(call log_step,Building release libbangla_ffi.a + Shadhin Fcitx5 C++20 addon...)
@@ -570,7 +596,11 @@ build-fcitx5: ensure-fcitx5-sysroot ## Build isolated LGPL-2.1 C++20 Fcitx5 addo
 	$(Q)if command -v $(CMAKE) >/dev/null 2>&1 && ( \
 			$(PKG_CONFIG) --exists Fcitx5Core 2>/dev/null || \
 			[ -d /usr/lib/x86_64-linux-gnu/cmake/Fcitx5Core ] || \
-			[ -d /usr/lib/aarch64-linux-gnu/cmake/Fcitx5Core ] ); then \
+			[ -d /usr/lib/aarch64-linux-gnu/cmake/Fcitx5Core ] || \
+			[ -d /usr/lib64/cmake/Fcitx5Core ] || \
+			[ -d /usr/lib/cmake/Fcitx5Core ] || \
+			[ -d /usr/local/lib64/cmake/Fcitx5Core ] || \
+			[ -d /usr/local/lib/cmake/Fcitx5Core ] ); then \
 		$(CMAKE) -S platforms/linux-fcitx5 -B "$(FCITX5_BUILD_DIR)"; \
 		$(CMAKE) --build "$(FCITX5_BUILD_DIR)" --parallel; \
 	else \
@@ -579,11 +609,11 @@ build-fcitx5: ensure-fcitx5-sysroot ## Build isolated LGPL-2.1 C++20 Fcitx5 addo
 		multiarch="x86_64-linux-gnu"; \
 		if [ "$(HOST_ARCH)" = "aarch64" ] || [ "$(HOST_ARCH)" = "arm64" ]; then multiarch="aarch64-linux-gnu"; fi; \
 		core_so=""; \
-		for f in /usr/lib/$$multiarch/libFcitx5Core.so.* /usr/lib/libFcitx5Core.so.*; do \
+		for f in /usr/lib/$$multiarch/libFcitx5Core.so.* /usr/lib64/libFcitx5Core.so.* /usr/lib/libFcitx5Core.so.*; do \
 			if [ -e "$$f" ]; then core_so="$$f"; break; fi; \
 		done; \
 		utils_so=""; \
-		for f in /usr/lib/$$multiarch/libFcitx5Utils.so.* /usr/lib/libFcitx5Utils.so.*; do \
+		for f in /usr/lib/$$multiarch/libFcitx5Utils.so.* /usr/lib64/libFcitx5Utils.so.* /usr/lib/libFcitx5Utils.so.*; do \
 			if [ -e "$$f" ]; then utils_so="$$f"; break; fi; \
 		done; \
 		if [ -z "$$core_so" ] || [ -z "$$utils_so" ]; then \
@@ -600,6 +630,20 @@ build-fcitx5: ensure-fcitx5-sysroot ## Build isolated LGPL-2.1 C++20 Fcitx5 addo
 			-lpthread -ldl -lm -o "$(FCITX5_BUILD_DIR)/libshadhin.so"; \
 	fi
 	$(Q)$(call log_ok,Fcitx5 addon built in $(FCITX5_BUILD_DIR))
+
+.PHONY: test-fcitx5
+test-fcitx5: build-ffi ## Compile and run standalone C++20 Fcitx5 UTF-8 & FFI helper tests
+	$(Q)$(call log_step,Building and running Fcitx5 C++ helper/FFI test...)
+	$(Q)$(CARGO) build --release $(CARGO_V) -p bangla-ffi
+	$(Q)mkdir -p "$(FCITX5_BUILD_DIR)"
+	$(Q)g++ -std=c++20 -O2 -Wall -Wextra -Werror \
+		-Icore/bangla-ffi/include \
+		-Iplatforms/linux-fcitx5/src \
+		platforms/linux-fcitx5/tests/fcitx5_addon_test.cpp \
+		target/release/libbangla_ffi.a \
+		-lpthread -ldl -lm -o "$(FCITX5_BUILD_DIR)/fcitx5_addon_test"
+	$(Q)"$(FCITX5_BUILD_DIR)/fcitx5_addon_test"
+	$(Q)$(call log_ok,Fcitx5 C++ test suite passed)
 
 .PHONY: build-windows
 build-windows: ## Build or cross-check Windows TSF COM DLL (x86_64-pc-windows-msvc|gnu)
@@ -666,6 +710,11 @@ watch: ## Watch files and re-run `make check` automatically (requires cargo-watc
 ##@ Install, Package & Clean
 # ==============================================================================
 
+.PHONY: icons
+icons: ## Regenerate Windows shadhin.ico and macOS Shadhin.png from data/icons/shadhin.svg
+	$(Q)$(call log_step,Exporting Windows .ico & macOS .png from data/icons/shadhin.svg...)
+	$(Q)$(CARGO) run $(CARGO_V) -p bangla-gui-support --example export_shadhin_icons
+
 .PHONY: install-user
 install-user: build dict ## Install binaries, IBus component XML & desktop entry into ~/.local (no root)
 	$(Q)if [ "$(HOST_OS)" != "Linux" ]; then \
@@ -683,6 +732,7 @@ install-user: build dict ## Install binaries, IBus component XML & desktop entry
 	$(Q)$(INSTALL) -m 755 "$(TARGET_DIR)/bangla-ibus" "$(XDG_BIN_HOME)/bangla-ibus"
 	$(Q)$(INSTALL) -m 755 "$(TARGET_DIR)/bangla-wayland" "$(XDG_BIN_HOME)/bangla-wayland"
 	$(Q)$(INSTALL) -m 755 "$(TARGET_DIR)/bangla_voice_cli" "$(XDG_BIN_HOME)/bangla-voice-cli"
+	$(Q)$(INSTALL) -m 755 scripts/shadhin-enable-input.sh "$(XDG_BIN_HOME)/shadhin-enable-input"
 	$(Q)$(INSTALL) -m 644 data/icons/shadhin.svg "$(XDG_DATA_HOME)/icons/hicolor/scalable/apps/shadhin.svg"
 	$(Q)$(INSTALL) -m 644 data/icons/shadhin.svg "$(XDG_DATA_HOME)/icons/hicolor/scalable/status/shadhin.svg"
 	$(Q)$(INSTALL) -m 644 data/icons/shadhin.svg "$(XDG_DATA_HOME)/icons/hicolor/scalable/apps/fcitx-shadhin.svg"
@@ -692,11 +742,17 @@ install-user: build dict ## Install binaries, IBus component XML & desktop entry
 	$(Q)rm -f "$(XDG_DATA_HOME)/ibus/component/bangla.xml" "$(XDG_DATA_HOME)/applications/bangla-ime.desktop"
 	$(Q)if [ -x "$(TARGET_DIR)/shadhin" ]; then \
 		$(INSTALL) -m 755 "$(TARGET_DIR)/shadhin" "$(XDG_BIN_HOME)/shadhin"; \
-		printf '[Desktop Entry]\nType=Application\nName=Shadhin\nComment=Offline Bengali Input Method & Voice\nExec=%s/shadhin\nIcon=shadhin\nTerminal=false\nCategories=Utility;Settings;\nStartupWMClass=shadhin\n' \
+		printf '[Desktop Entry]\nType=Application\nName=Shadhin\nComment=Offline Bengali Input Method & Voice\nExec=%s/shadhin\nIcon=shadhin\nTerminal=false\nCategories=Utility;\nStartupWMClass=shadhin\n' \
 			"$(XDG_BIN_HOME)" > "$(XDG_DATA_HOME)/applications/shadhin.desktop"; \
 		chmod 644 "$(XDG_DATA_HOME)/applications/shadhin.desktop"; \
 	else \
 		$(call log_warn,Skipping shadhin binary & launcher entry (not built)); \
+	fi
+	$(Q)if command -v update-desktop-database >/dev/null 2>&1; then \
+		update-desktop-database -q "$(XDG_DATA_HOME)/applications" || true; \
+	fi
+	$(Q)if command -v gtk-update-icon-cache >/dev/null 2>&1; then \
+		gtk-update-icon-cache -q -t -f "$(XDG_DATA_HOME)/icons/hicolor" || true; \
 	fi
 	$(Q)$(call log_ok,User installation complete (run `ibus restart` on GNOME/X11 if using IBus))
 
@@ -706,7 +762,9 @@ uninstall-user: ## Remove ~/.local binaries, IBus XML, FST dict & desktop entry
 	$(Q)rm -f \
 		"$(XDG_BIN_HOME)/bangla-ibus" \
 		"$(XDG_BIN_HOME)/bangla-wayland" \
+		"$(XDG_BIN_HOME)/bangla_voice_cli" \
 		"$(XDG_BIN_HOME)/bangla-voice-cli" \
+		"$(XDG_BIN_HOME)/shadhin-enable-input" \
 		"$(XDG_BIN_HOME)/bangla-gui" \
 		"$(XDG_BIN_HOME)/shadhin" \
 		"$(XDG_DATA_HOME)/ibus/component/bangla.xml" \
@@ -740,6 +798,7 @@ install: build dict ## Install/stage binaries, C FFI lib/header & IBus XML (supp
 	$(Q)$(INSTALL) -m 755 "$(TARGET_DIR)/bangla-ibus$(EXE_EXT)" "$(DESTDIR)$(LIBDIR)/shadhin/bangla-ibus$(EXE_EXT)"
 	$(Q)$(INSTALL) -m 755 "$(TARGET_DIR)/bangla-wayland$(EXE_EXT)" "$(DESTDIR)$(BINDIR)/bangla-wayland$(EXE_EXT)"
 	$(Q)$(INSTALL) -m 755 "$(TARGET_DIR)/bangla_voice_cli$(EXE_EXT)" "$(DESTDIR)$(BINDIR)/bangla-voice-cli$(EXE_EXT)"
+	$(Q)if [ "$(HOST_OS)" = "Linux" ]; then $(INSTALL) -m 755 scripts/shadhin-enable-input.sh "$(DESTDIR)$(BINDIR)/shadhin-enable-input"; fi
 	$(Q)if [ -f "$(FFI_STATIC_LIB)" ]; then $(INSTALL) -m 644 "$(FFI_STATIC_LIB)" "$(DESTDIR)$(LIBDIR)/libbangla_ffi.a"; fi
 	$(Q)if [ -f "$(FFI_SHARED_LIB)" ]; then $(INSTALL) -m 755 "$(FFI_SHARED_LIB)" "$(DESTDIR)$(LIBDIR)/libbangla_ffi.$(SHLIB_EXT)"; fi
 	$(Q)$(INSTALL) -m 644 "$(FFI_HEADER_CORE)" "$(DESTDIR)$(INCLUDEDIR)/bangla_core.h"
@@ -753,7 +812,7 @@ install: build dict ## Install/stage binaries, C FFI lib/header & IBus XML (supp
 	$(Q)chmod 644 "$(DESTDIR)$(DATADIR)/ibus/component/shadhin.xml"
 	$(Q)if [ -x "$(TARGET_DIR)/shadhin$(EXE_EXT)" ]; then \
 		$(INSTALL) -m 755 "$(TARGET_DIR)/shadhin$(EXE_EXT)" "$(DESTDIR)$(BINDIR)/shadhin$(EXE_EXT)"; \
-		printf '[Desktop Entry]\nType=Application\nName=Shadhin\nComment=Offline Bengali Input Method & Voice\nExec=%s/shadhin\nIcon=shadhin\nTerminal=false\nCategories=Utility;Settings;\nStartupWMClass=shadhin\n' \
+		printf '[Desktop Entry]\nType=Application\nName=Shadhin\nComment=Offline Bengali Input Method & Voice\nExec=%s/shadhin\nIcon=shadhin\nTerminal=false\nCategories=Utility;\nStartupWMClass=shadhin\n' \
 			"$(BINDIR)" > "$(DESTDIR)$(DATADIR)/applications/shadhin.desktop"; \
 		chmod 644 "$(DESTDIR)$(DATADIR)/applications/shadhin.desktop"; \
 	fi
@@ -761,9 +820,19 @@ install: build dict ## Install/stage binaries, C FFI lib/header & IBus XML (supp
 		if [ -f "$(FCITX5_BUILD_DIR)/cmake_install.cmake" ]; then \
 			DESTDIR="$(DESTDIR)" $(CMAKE) --install "$(FCITX5_BUILD_DIR)" --prefix "$(PREFIX)"; \
 		elif [ -f "$(FCITX5_BUILD_DIR)/libshadhin.so" ]; then \
+			pc_addondir="$$($(PKG_CONFIG) --variable=addondir Fcitx5Core 2>/dev/null || true)"; \
 			multiarch=$$(dpkg-architecture -qDEB_HOST_MULTIARCH 2>/dev/null || case "$(HOST_ARCH)" in aarch64|arm64) echo aarch64-linux-gnu ;; *) echo x86_64-linux-gnu ;; esac); \
-			fcitx_addon_dir="$(PREFIX)/lib/$$multiarch/fcitx5"; \
-			if [ ! -d "/usr/lib/$$multiarch/fcitx5" ] && [ -d /usr/lib/fcitx5 ]; then fcitx_addon_dir="$(LIBDIR)/fcitx5"; fi; \
+			if [ "$(LIBDIR)" = "$(PREFIX)/lib64" ] || [ -d /usr/lib64/fcitx5 ]; then \
+				fcitx_addon_dir="$(LIBDIR)/fcitx5"; \
+			elif [ -n "$$pc_addondir" ]; then \
+				fcitx_addon_dir="$(PREFIX)$${pc_addondir#/usr}"; \
+			elif [ -d "/usr/lib/$$multiarch/fcitx5" ]; then \
+				fcitx_addon_dir="$(PREFIX)/lib/$$multiarch/fcitx5"; \
+			elif [ -d /usr/lib/fcitx5 ]; then \
+				fcitx_addon_dir="$(LIBDIR)/fcitx5"; \
+			else \
+				fcitx_addon_dir="$(PREFIX)/lib/$$multiarch/fcitx5"; \
+			fi; \
 			$(INSTALL) -d "$(DESTDIR)$$fcitx_addon_dir" "$(DESTDIR)$(DATADIR)/fcitx5/addon" "$(DESTDIR)$(DATADIR)/fcitx5/inputmethod"; \
 			$(INSTALL) -m 755 "$(FCITX5_BUILD_DIR)/libshadhin.so" "$(DESTDIR)$$fcitx_addon_dir/libshadhin.so"; \
 			$(INSTALL) -m 644 "$(FCITX5_BUILD_DIR)/shadhin-addon.conf" "$(DESTDIR)$(DATADIR)/fcitx5/addon/shadhin.conf"; \
@@ -779,6 +848,7 @@ uninstall: ## Remove installed artifacts under $(DESTDIR)$(PREFIX)
 		"$(DESTDIR)$(LIBDIR)/shadhin/bangla-ibus$(EXE_EXT)" \
 		"$(DESTDIR)$(BINDIR)/bangla-wayland$(EXE_EXT)" \
 		"$(DESTDIR)$(BINDIR)/bangla-voice-cli$(EXE_EXT)" \
+		"$(DESTDIR)$(BINDIR)/shadhin-enable-input" \
 		"$(DESTDIR)$(BINDIR)/shadhin$(EXE_EXT)" \
 		"$(DESTDIR)$(LIBDIR)/libbangla_ffi.a" \
 		"$(DESTDIR)$(LIBDIR)/libbangla_ffi.$(SHLIB_EXT)" \
@@ -794,23 +864,47 @@ uninstall: ## Remove installed artifacts under $(DESTDIR)$(PREFIX)
 	$(Q)$(call log_ok,Uninstall complete)
 
 .PHONY: dist
-dist: build dict ffi-header-check ## Stage release bundle tarball & SHA-256 checksum under $(DIST_DIR)
+dist: build dict ffi-header-check ## Stage portable cross-distro release tarball & SHA-256 checksum under $(DIST_DIR)
+	$(Q)if [ "$(HOST_OS)" = "Linux" ] && $(probe_fcitx5); then \
+		$(MAKE) build-fcitx5 V=$(V) || true; \
+	fi
 	$(Q)pkg_name="shadhin-$(PROJECT_VERSION)-$(HOST_OS)-$(HOST_ARCH)"; \
 	stage="$(DIST_DIR)/$$pkg_name"; \
 	tarball="$(DIST_DIR)/$$pkg_name.tar.gz"; \
 	$(call log_step,Staging distribution archive -> $$tarball...); \
 	rm -rf "$$stage"; \
-	mkdir -p "$$stage/bin" "$$stage/lib" "$$stage/include" "$$stage/share/shadhin" "$$stage/share/ibus/component"; \
+	mkdir -p "$$stage/bin" "$$stage/lib" "$$stage/include" "$$stage/share/shadhin" "$$stage/share/ibus/component" \
+		"$$stage/share/applications" "$$stage/share/icons/hicolor/scalable/apps" "$$stage/share/icons/hicolor/scalable/status" "$$stage/share/pixmaps"; \
 	cp "$(TARGET_DIR)/bangla-ibus$(EXE_EXT)" "$$stage/bin/"; \
 	cp "$(TARGET_DIR)/bangla-wayland$(EXE_EXT)" "$$stage/bin/"; \
-	cp "$(TARGET_DIR)/bangla_voice_cli$(EXE_EXT)" "$$stage/bin/"; \
+	cp "$(TARGET_DIR)/bangla_voice_cli$(EXE_EXT)" "$$stage/bin/bangla-voice-cli$(EXE_EXT)"; \
 	if [ -x "$(TARGET_DIR)/shadhin$(EXE_EXT)" ]; then cp "$(TARGET_DIR)/shadhin$(EXE_EXT)" "$$stage/bin/"; fi; \
+	if [ "$(HOST_OS)" = "Linux" ]; then \
+		$(INSTALL) -m 755 scripts/shadhin-enable-input.sh "$$stage/bin/shadhin-enable-input"; \
+		printf '[Desktop Entry]\nType=Application\nName=Shadhin\nComment=Offline Bengali Input Method & Voice\nExec=shadhin\nIcon=shadhin\nTerminal=false\nCategories=Utility;\nStartupWMClass=shadhin\n' \
+			> "$$stage/share/applications/shadhin.desktop"; \
+		chmod 644 "$$stage/share/applications/shadhin.desktop"; \
+	fi; \
 	cp "$(FFI_STATIC_LIB)" "$$stage/lib/"; \
 	if [ -f "$(FFI_SHARED_LIB)" ]; then cp "$(FFI_SHARED_LIB)" "$$stage/lib/"; fi; \
 	cp "$(FFI_HEADER_CORE)" "$$stage/include/"; \
 	cp "$(DICT_OUT)" "$$stage/share/shadhin/bn_seed.fst"; \
 	cp platforms/linux-ibus/data/shadhin.xml "$$stage/share/ibus/component/"; \
-	cp README.md THIRD_PARTY_NOTICES.md "$$stage/"; \
+	cp data/icons/shadhin.svg "$$stage/share/icons/hicolor/scalable/apps/shadhin.svg"; \
+	cp data/icons/shadhin.svg "$$stage/share/icons/hicolor/scalable/status/shadhin.svg"; \
+	cp data/icons/shadhin.svg "$$stage/share/icons/hicolor/scalable/apps/fcitx-shadhin.svg"; \
+	cp data/icons/shadhin.svg "$$stage/share/pixmaps/shadhin.svg"; \
+	if [ -f "$(FCITX5_BUILD_DIR)/libshadhin.so" ]; then \
+		mkdir -p "$$stage/lib/fcitx5" "$$stage/share/fcitx5/addon" "$$stage/share/fcitx5/inputmethod"; \
+		cp "$(FCITX5_BUILD_DIR)/libshadhin.so" "$$stage/lib/fcitx5/"; \
+		cp "$(FCITX5_BUILD_DIR)/shadhin-addon.conf" "$$stage/share/fcitx5/addon/shadhin.conf"; \
+		cp platforms/linux-fcitx5/data/shadhin.conf "$$stage/share/fcitx5/inputmethod/shadhin.conf"; \
+	fi; \
+	if [ "$(HOST_OS)" = "Linux" ]; then \
+		$(INSTALL) -m 755 packaging/linux/tarball-install.sh "$$stage/install.sh"; \
+		$(INSTALL) -m 755 packaging/linux/tarball-uninstall.sh "$$stage/uninstall.sh"; \
+	fi; \
+	cp README.md LICENSE-MIT LICENSE-APACHE THIRD_PARTY_NOTICES.md "$$stage/"; \
 	tar -C "$(DIST_DIR)" -czf "$$tarball" "$$pkg_name"; \
 	if command -v sha256sum >/dev/null 2>&1; then \
 		(cd "$(DIST_DIR)" && sha256sum "$$pkg_name.tar.gz" > "$$pkg_name.tar.gz.sha256"); \
@@ -821,7 +915,7 @@ dist: build dict ffi-header-check ## Stage release bundle tarball & SHA-256 chec
 	$(call log_ok,Created $$tarball)
 
 .PHONY: deb
-deb: build dict ffi-header-check ## Build zero-setup Debian/Ubuntu .deb package under $(DIST_DIR)
+deb: build dict ffi-header-check ## Build zero-setup Debian/Ubuntu/Mint/Deepin .deb package under $(DIST_DIR)
 	$(Q)if ! command -v dpkg-deb >/dev/null 2>&1; then \
 		$(call log_warn,dpkg-deb not installed (Debian/Ubuntu packaging requires dpkg)); \
 		exit 1; \
@@ -840,7 +934,7 @@ deb: build dict ffi-header-check ## Build zero-setup Debian/Ubuntu .deb package 
 	mkdir -p "$$stage/DEBIAN" "$$stage/etc/xdg/autostart" "$(DIST_DIR)"; \
 	$(MAKE) install DESTDIR="$$stage" PREFIX=/usr PROFILE=$(PROFILE) V=$(V); \
 	if [ "$(ALLOW_NO_FCITX5)" != "1" ]; then \
-		if [ ! -f "$$stage/usr/share/fcitx5/addon/shadhin.conf" ] || [ ! -f "$$stage/usr/share/fcitx5/inputmethod/shadhin.conf" ] || [ -z "$$(find "$$stage/usr/lib" -name libshadhin.so 2>/dev/null)" ]; then \
+		if [ ! -f "$$stage/usr/share/fcitx5/addon/shadhin.conf" ] || [ ! -f "$$stage/usr/share/fcitx5/inputmethod/shadhin.conf" ] || [ -z "$$(find "$$stage/usr" -name libshadhin.so 2>/dev/null)" ]; then \
 			$(call log_warn,Fcitx5 addon artifacts missing in deb staging! Pass ALLOW_NO_FCITX5=1 only for non-Fcitx5 builds.); \
 			exit 1; \
 		fi; \
@@ -853,20 +947,189 @@ deb: build dict ffi-header-check ## Build zero-setup Debian/Ubuntu .deb package 
 	printf '[Desktop Entry]\nType=Application\nName=Shadhin Input Setup\nComment=Enables Shadhin input source for zero-setup F12 typing\nExec=/usr/bin/shadhin-enable-input --no-gui\nTerminal=false\nNoDisplay=true\nX-GNOME-Autostart-enabled=true\n' \
 		> "$$stage/etc/xdg/autostart/shadhin-setup.desktop"; \
 	chmod 644 "$$stage/etc/xdg/autostart/shadhin-setup.desktop"; \
-	printf '[Desktop Entry]\nType=Application\nName=Shadhin\nComment=Offline Bengali Input Method & Voice\nExec=/usr/bin/shadhin --tray\nIcon=shadhin\nTerminal=false\nCategories=Utility;Settings;\nStartupWMClass=shadhin\nX-GNOME-Autostart-enabled=true\n' \
+	printf '[Desktop Entry]\nType=Application\nName=Shadhin\nComment=Offline Bengali Input Method & Voice\nExec=/usr/bin/shadhin --tray\nIcon=shadhin\nTerminal=false\nCategories=Utility;\nStartupWMClass=shadhin\nX-GNOME-Autostart-enabled=true\n' \
 		> "$$stage/etc/xdg/autostart/shadhin.desktop"; \
 	chmod 644 "$$stage/etc/xdg/autostart/shadhin.desktop"; \
 	printf 'Package: shadhin\nVersion: %s\nSection: utils\nPriority: optional\nArchitecture: %s\nMaintainer: Shadhin Contributors <dev@shadhin.local>\nReplaces: bangla-ime\nBreaks: bangla-ime\nProvides: bangla-ime\nDepends: libxcb1, libxkbcommon0, libxkbcommon-x11-0\nRecommends: fcitx5 | ibus\nDescription: Shadhin offline-first Bengali IME and Voice engine\n Press F12 in any application to toggle English pass-through and বাংলা.\n Supports Phonetic, Probhat, Jatiya, Smart Word-Guess Cache, and Voice.\n' \
 		"$$pkg_ver" "$$deb_arch" > "$$stage/DEBIAN/control"; \
 	printf '#!/bin/sh\nset -e\nif command -v update-desktop-database >/dev/null 2>&1; then\n  update-desktop-database -q /usr/share/applications || true\nfi\nif command -v gtk-update-icon-cache >/dev/null 2>&1; then\n  gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true\nfi\nrm -f /usr/lib/*/fcitx5/libbangla.so /usr/lib/fcitx5/libbangla.so \\\n  /usr/share/fcitx5/addon/bangla.conf /usr/share/fcitx5/inputmethod/bangla.conf \\\n  /usr/share/ibus/component/bangla.xml /etc/xdg/autostart/bangla-ime.desktop \\\n  /etc/xdg/autostart/bangla-ime-setup.desktop 2>/dev/null || true\nfor bus in /run/user/*/bus; do\n  [ -S "$$bus" ] || continue\n  uid=$$(basename "$$(dirname "$$bus")")\n  case "$$uid" in ""|*[!0-9]*) continue ;; esac\n  [ "$$uid" -ge 1000 ] || continue\n  usr=$$(id -nu "$$uid" 2>/dev/null || true)\n  [ -n "$$usr" ] && [ "$$usr" != "root" ] || continue\n  homedir=$$(getent passwd "$$usr" 2>/dev/null | cut -d: -f6 || true)\n  [ -n "$$homedir" ] || continue\n  disp="$${DISPLAY:-}"\n  if [ -z "$$disp" ]; then\n    for xs in /tmp/.X11-unix/X*; do\n      [ -S "$$xs" ] || continue\n      xnum="$${xs##*/X}"\n      case "$$xnum" in *[!0-9]*|"") continue ;; esac\n      disp=":$$xnum"\n      break\n    done\n  fi\n  disp="$${disp:-:0}"\n  pkill -u "$$usr" -x bangla-gui >/dev/null 2>&1 || true\n  pkill -u "$$usr" -x shadhin >/dev/null 2>&1 || true\n  su -s /bin/sh "$$usr" -c '\''HOME="$$1" XDG_RUNTIME_DIR="/run/user/$$2" DBUS_SESSION_BUS_ADDRESS="unix:path=$$3" DISPLAY="$$4" /usr/bin/shadhin-enable-input --force --no-gui && if command -v systemd-run >/dev/null 2>&1; then systemd-run --user --collect --quiet /usr/bin/shadhin --tray >/dev/null 2>&1 || nohup /usr/bin/shadhin --tray </dev/null >/dev/null 2>&1 & else nohup /usr/bin/shadhin --tray </dev/null >/dev/null 2>&1 & fi'\'' sh "$$homedir" "$$uid" "$$bus" "$$disp" </dev/null >/dev/null 2>&1 || true\ndone\nexit 0\n' \
 		> "$$stage/DEBIAN/postinst"; \
-	chmod 755 "$$stage/DEBIAN/postinst"; \
+	printf '#!/bin/sh\nset -e\nif [ "$$1" = "remove" ] || [ "$$1" = "deconfigure" ]; then\n  pkill -x shadhin >/dev/null 2>&1 || true\n  pkill -x bangla-wayland >/dev/null 2>&1 || true\n  pkill -x bangla-ibus >/dev/null 2>&1 || true\nfi\nexit 0\n' \
+		> "$$stage/DEBIAN/prerm"; \
+	chmod 755 "$$stage/DEBIAN/postinst" "$$stage/DEBIAN/prerm"; \
 	dpkg-deb --build --root-owner-group "$$stage" "$$deb_out"; \
 	rm -rf "$$stage"; \
 	if command -v sha256sum >/dev/null 2>&1; then \
 		(cd "$(DIST_DIR)" && sha256sum "shadhin_$${pkg_ver}_$${deb_arch}.deb" > "shadhin_$${pkg_ver}_$${deb_arch}.deb.sha256"); \
 	fi; \
 	$(call log_ok,Created $$deb_out)
+
+.PHONY: rpm
+rpm: build dict ffi-header-check ## Build Fedora/RHEL/openSUSE/Mageia .rpm package under $(DIST_DIR)
+	$(Q)if ! command -v $(RPMBUILD) >/dev/null 2>&1; then \
+		$(call log_warn,$(RPMBUILD) not installed -> Debian/Ubuntu: sudo apt-get install -y rpm | Fedora: sudo dnf install -y rpm-build | openSUSE: sudo zypper install -y rpm-build | Arch: sudo pacman -S rpm-tools); \
+		exit 1; \
+	fi
+	$(Q)if [ "$(HOST_OS)" = "Linux" ] && [ "$(ALLOW_NO_FCITX5)" != "1" ]; then \
+		$(MAKE) build-fcitx5 V=$(V); \
+	elif [ "$(HOST_OS)" = "Linux" ] && $(probe_fcitx5); then \
+		$(MAKE) build-fcitx5 V=$(V); \
+	fi
+	$(Q)rpm_arch=$$(rpm --eval '%{_target_cpu}' 2>/dev/null || case "$(HOST_ARCH)" in aarch64|arm64) echo aarch64 ;; *) echo x86_64 ;; esac); \
+	rpm_libdir=$$(rpm --eval '%{_libdir}' 2>/dev/null || echo /usr/lib64); \
+	pkg_ver="$(PROJECT_VERSION)"; \
+	stage="$(DIST_DIR)/rpm-stage-$$rpm_arch"; \
+	rpm_top="$(DIST_DIR)/rpmbuild-$$rpm_arch"; \
+	with_fcitx5=0; \
+	if [ -f "$(FCITX5_BUILD_DIR)/libshadhin.so" ]; then with_fcitx5=1; fi; \
+	if [ "$(ALLOW_NO_FCITX5)" != "1" ] && [ "$$with_fcitx5" != "1" ]; then \
+		$(call log_warn,Fcitx5 addon artifacts missing in rpm staging! Pass ALLOW_NO_FCITX5=1 only for non-Fcitx5 builds.); \
+		exit 1; \
+	fi; \
+	$(call log_step,Staging RPM layout (libdir=$$rpm_libdir, fcitx5=$$with_fcitx5)...); \
+	rm -rf "$$stage" "$$rpm_top"; \
+	mkdir -p "$$stage/etc/xdg/autostart" "$$rpm_top/BUILD" "$$rpm_top/RPMS" "$$rpm_top/SOURCES" "$$rpm_top/SPECS" "$$rpm_top/SRPMS" "$(DIST_DIR)"; \
+	$(MAKE) install DESTDIR="$$stage" PREFIX=/usr LIBDIR="$$rpm_libdir" PROFILE=$(PROFILE) V=$(V); \
+	if [ ! -x "$$stage/usr/bin/shadhin" ]; then \
+		$(call log_warn,Shadhin GUI binary missing in rpm staging!); \
+		exit 1; \
+	fi; \
+	$(INSTALL) -m 755 scripts/shadhin-enable-input.sh "$$stage/usr/bin/shadhin-enable-input"; \
+	printf '[Desktop Entry]\nType=Application\nName=Shadhin Input Setup\nComment=Enables Shadhin input source for zero-setup F12 typing\nExec=/usr/bin/shadhin-enable-input --no-gui\nTerminal=false\nNoDisplay=true\nX-GNOME-Autostart-enabled=true\n' \
+		> "$$stage/etc/xdg/autostart/shadhin-setup.desktop"; \
+	printf '[Desktop Entry]\nType=Application\nName=Shadhin\nComment=Offline Bengali Input Method & Voice\nExec=/usr/bin/shadhin --tray\nIcon=shadhin\nTerminal=false\nCategories=Utility;\nStartupWMClass=shadhin\nX-GNOME-Autostart-enabled=true\n' \
+		> "$$stage/etc/xdg/autostart/shadhin.desktop"; \
+	chmod 644 "$$stage/etc/xdg/autostart/shadhin-setup.desktop" "$$stage/etc/xdg/autostart/shadhin.desktop"; \
+	$(RPMBUILD) -bb \
+		--define "_topdir $$(pwd)/$$rpm_top" \
+		--define "_rpmdir $$(pwd)/$(DIST_DIR)" \
+		--define "_stage_dir $$(pwd)/$$stage" \
+		--define "_ver $$pkg_ver" \
+		--define "_with_fcitx5 $$with_fcitx5" \
+		--define "_rpmfilename %%{NAME}-%%{VERSION}-1.%%{ARCH}.rpm" \
+		packaging/linux/shadhin.spec; \
+	rm -rf "$$stage" "$$rpm_top"; \
+	rpm_out="$(DIST_DIR)/shadhin-$${pkg_ver}-1.$${rpm_arch}.rpm"; \
+	if [ -f "$$rpm_out" ] && command -v sha256sum >/dev/null 2>&1; then \
+		(cd "$(DIST_DIR)" && sha256sum "shadhin-$${pkg_ver}-1.$${rpm_arch}.rpm" > "shadhin-$${pkg_ver}-1.$${rpm_arch}.rpm.sha256"); \
+	fi; \
+	$(call log_ok,Created $$rpm_out)
+
+.PHONY: appdir
+appdir: build dict ffi-header-check ## Stage portable cross-distro AppDir under $(DIST_DIR)
+	$(Q)if [ "$(HOST_OS)" != "Linux" ]; then \
+		$(call log_warn,AppDir/AppImage packaging targets Linux hosts); \
+		exit 1; \
+	fi
+	$(Q)pkg_ver="$(PROJECT_VERSION)"; \
+	app_arch="$$(uname -m 2>/dev/null || echo $(HOST_ARCH))"; \
+	appdir="$(DIST_DIR)/Shadhin-$${pkg_ver}-$${app_arch}.AppDir"; \
+	$(call log_step,Staging portable AppDir -> $$appdir...); \
+	rm -rf "$$appdir"; \
+	mkdir -p "$$appdir/usr/bin" "$$appdir/usr/share/icons/hicolor/128x128/apps" "$(DIST_DIR)"; \
+	$(MAKE) install DESTDIR="$$appdir" PREFIX=/usr LIBDIR=/usr/lib PROFILE=$(PROFILE) V=$(V); \
+	if [ ! -x "$$appdir/usr/bin/shadhin" ]; then \
+		$(call log_warn,Shadhin GUI binary missing in AppDir staging!); \
+		exit 1; \
+	fi; \
+	if [ -x "$$appdir/usr/lib/shadhin/bangla-ibus" ]; then \
+		mv "$$appdir/usr/lib/shadhin/bangla-ibus" "$$appdir/usr/bin/bangla-ibus"; \
+		rmdir "$$appdir/usr/lib/shadhin" 2>/dev/null || true; \
+	fi; \
+	sed -i "s|/usr/lib/shadhin/bangla-ibus|/usr/bin/bangla-ibus|g" "$$appdir/usr/share/ibus/component/shadhin.xml"; \
+	$(INSTALL) -m 755 scripts/shadhin-enable-input.sh "$$appdir/usr/bin/shadhin-enable-input"; \
+	$(INSTALL) -m 755 packaging/linux/AppRun "$$appdir/AppRun"; \
+	$(INSTALL) -m 644 data/icons/shadhin.svg "$$appdir/shadhin.svg"; \
+	$(INSTALL) -m 644 platforms/macos-imk/Resources/Shadhin.png "$$appdir/.DirIcon"; \
+	$(INSTALL) -m 644 platforms/macos-imk/Resources/Shadhin.png "$$appdir/usr/share/icons/hicolor/128x128/apps/shadhin.png"; \
+	printf '[Desktop Entry]\nType=Application\nName=Shadhin\nComment=Offline Bengali Input Method & Voice\nExec=shadhin\nIcon=shadhin\nTerminal=false\nCategories=Utility;\nStartupWMClass=shadhin\nX-AppImage-Version=%s\n' \
+		"$$pkg_ver" > "$$appdir/shadhin.desktop"; \
+	cp "$$appdir/shadhin.desktop" "$$appdir/usr/share/applications/shadhin.desktop"; \
+	chmod 644 "$$appdir/shadhin.desktop" "$$appdir/usr/share/applications/shadhin.desktop"; \
+	if command -v desktop-file-validate >/dev/null 2>&1; then \
+		desktop-file-validate "$$appdir/shadhin.desktop"; \
+	fi; \
+	$(call log_ok,Staged $$appdir)
+
+.PHONY: appimage
+appimage: appdir ## Build universal single-file .AppImage (uses appimagetool or APPIMAGE_RUNTIME + mksquashfs)
+	$(Q)pkg_ver="$(PROJECT_VERSION)"; \
+	app_arch="$$(uname -m 2>/dev/null || echo $(HOST_ARCH))"; \
+	appdir="$(DIST_DIR)/Shadhin-$${pkg_ver}-$${app_arch}.AppDir"; \
+	out_appimage="$(DIST_DIR)/Shadhin-$${pkg_ver}-$${app_arch}.AppImage"; \
+	if command -v $(APPIMAGETOOL) >/dev/null 2>&1; then \
+		$(call log_step,Packaging AppImage via $(APPIMAGETOOL) -> $$out_appimage...); \
+		ARCH="$$app_arch" $(APPIMAGETOOL) --no-appstream "$$appdir" "$$out_appimage"; \
+	elif [ -n "$(APPIMAGE_RUNTIME)" ] && [ -f "$(APPIMAGE_RUNTIME)" ] && command -v mksquashfs >/dev/null 2>&1; then \
+		$(call log_step,Packaging AppImage via APPIMAGE_RUNTIME + mksquashfs -> $$out_appimage...); \
+		sqfs="$(DIST_DIR)/Shadhin-$${pkg_ver}-$${app_arch}.AppDir.squashfs"; \
+		rm -f "$$sqfs" "$$out_appimage"; \
+		mksquashfs "$$appdir" "$$sqfs" -root-owned -noappend -comp zstd >/dev/null 2>&1 || mksquashfs "$$appdir" "$$sqfs" -root-owned -noappend >/dev/null; \
+		cat "$(APPIMAGE_RUNTIME)" "$$sqfs" > "$$out_appimage"; \
+		chmod 755 "$$out_appimage"; \
+		rm -f "$$sqfs"; \
+	else \
+		if command -v mksquashfs >/dev/null 2>&1; then \
+			sqfs="$(DIST_DIR)/Shadhin-$${pkg_ver}-$${app_arch}.AppDir.squashfs"; \
+			mksquashfs "$$appdir" "$$sqfs" -root-owned -noappend >/dev/null; \
+			$(call log_warn,Built $$appdir + $$sqfs; install appimagetool or pass APPIMAGE_RUNTIME=/path/to/runtime-x86_64 to finalize .AppImage); \
+		else \
+			$(call log_warn,Built $$appdir; install appimagetool (or set APPIMAGE_RUNTIME + mksquashfs) to package .AppImage); \
+		fi; \
+		exit 1; \
+	fi; \
+	if command -v sha256sum >/dev/null 2>&1; then \
+		(cd "$(DIST_DIR)" && sha256sum "Shadhin-$${pkg_ver}-$${app_arch}.AppImage" > "Shadhin-$${pkg_ver}-$${app_arch}.AppImage.sha256"); \
+	fi; \
+	$(call log_ok,Created $$out_appimage)
+
+.PHONY: arch-pkg
+arch-pkg: ## Stage Arch/Manjaro PKGBUILD bundle under $(DIST_DIR)/arch-pkg (and run makepkg if available)
+	$(Q)pkg_ver="$(PROJECT_VERSION)"; \
+	arch_dir="$(DIST_DIR)/arch-pkg"; \
+	src_tar="shadhin-$${pkg_ver}.tar.gz"; \
+	$(call log_step,Staging Arch Linux PKGBUILD bundle -> $$arch_dir...); \
+	rm -rf "$$arch_dir"; \
+	mkdir -p "$$arch_dir"; \
+	tar --exclude='./target' --exclude='./.git' --exclude='./.cache' \
+		--transform="s|^\.|shadhin-$${pkg_ver}|" -czf "$$arch_dir/$$src_tar" .; \
+	cp packaging/linux/PKGBUILD packaging/linux/shadhin.install "$$arch_dir/"; \
+	if command -v sha256sum >/dev/null 2>&1; then \
+		src_sha=$$(sha256sum "$$arch_dir/$$src_tar" | awk '{print $$1}'); \
+		sed -i "s|^pkgver=.*|pkgver=$${pkg_ver}|; s|^sha256sums=.*|sha256sums=('$${src_sha}')|" "$$arch_dir/PKGBUILD"; \
+	fi; \
+	if command -v makepkg >/dev/null 2>&1 && [ "$$(id -u)" -ne 0 ]; then \
+		(cd "$$arch_dir" && makepkg -f --noconfirm); \
+		$(call log_ok,Built Arch package in $$arch_dir); \
+	else \
+		$(call log_ok,Staged ready-to-build Arch PKGBUILD in $$arch_dir (run: cd $$arch_dir && makepkg -si)); \
+	fi
+
+.PHONY: desktop-validate
+desktop-validate: ## Validate Linux scripts, IBus XML, RPM spec, PKGBUILD & desktop entries
+	$(Q)$(call log_step,Validating Linux packaging manifests and scripts...); \
+	bash -n scripts/install-linux.sh scripts/shadhin-enable-input.sh scripts/setup-voice-linux.sh \
+		packaging/linux/AppRun packaging/linux/shadhin.install packaging/linux/PKGBUILD \
+		packaging/linux/tarball-install.sh packaging/linux/tarball-uninstall.sh \
+		platforms/macos-imk/scripts/build-macos-universal.sh platforms/macos-imk/scripts/package-macos-pkg.sh; \
+	$(PYTHON) -c 'import xml.etree.ElementTree as ET; ET.parse("platforms/linux-ibus/data/shadhin.xml")'; \
+	if command -v desktop-file-validate >/dev/null 2>&1; then \
+		tmp_desktop="$$(mktemp /tmp/shadhin-validate-XXXXXX.desktop)"; \
+		printf '[Desktop Entry]\nType=Application\nName=Shadhin\nComment=Offline Bengali Input Method & Voice\nExec=shadhin\nIcon=shadhin\nTerminal=false\nCategories=Utility;\nStartupWMClass=shadhin\n' > "$$tmp_desktop"; \
+		desktop-file-validate "$$tmp_desktop"; \
+		rm -f "$$tmp_desktop"; \
+	fi; \
+	if command -v rpmspec >/dev/null 2>&1; then \
+		rpmspec -P packaging/linux/shadhin.spec >/dev/null; \
+	fi; \
+	$(call log_ok,Linux packaging manifests and scripts validated cleanly)
+
+.PHONY: packages
+packages: dist appdir arch-pkg ## Build all available Linux distro packages on this host (.tar.gz, AppDir, PKGBUILD, .deb, .rpm, .AppImage)
+	$(Q)if command -v dpkg-deb >/dev/null 2>&1; then $(MAKE) deb PROFILE=$(PROFILE) V=$(V); fi
+	$(Q)if command -v $(RPMBUILD) >/dev/null 2>&1; then $(MAKE) rpm PROFILE=$(PROFILE) V=$(V); fi
+	$(Q)if command -v $(APPIMAGETOOL) >/dev/null 2>&1 || [ -n "$(APPIMAGE_RUNTIME)" ]; then $(MAKE) appimage PROFILE=$(PROFILE) V=$(V); fi
+	$(Q)$(call log_ok,Available Linux packages staged in $(DIST_DIR))
 
 .PHONY: clean-local
 clean-local: ## Clean staged binaries/dicts/dist/CMake builds while keeping Cargo cache
