@@ -22,4 +22,4 @@ xgpui-shader = { version = "0.7.0", features = ["portable-shaders", "wgpu"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 raw-window-handle = "0.6"
-x11rb = { version = "0.13", default-features = false }
+x11rb = { version = "0.14", default-features = false }
