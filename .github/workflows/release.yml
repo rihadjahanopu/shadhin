@@ -52,7 +52,7 @@ jobs:
       draft: ${{ steps.meta.outputs.draft }}
       release_notes: ${{ steps.changelog.outputs.notes }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -135,7 +135,7 @@ jobs:
             target: aarch64-unknown-linux-gnu
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -180,7 +180,7 @@ jobs:
             cp target/dist/arch-pkg/shadhin.install "target/release-stage/shadhin.install"
           fi
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: release-linux-${{ matrix.arch }}
           path: target/release-stage/*
@@ -191,7 +191,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc
@@ -222,7 +222,7 @@ jobs:
           }
           & $iscc "/DAppVersion=${{ needs.prepare-release.outputs.version }}" platforms\windows-tsf\installer\Shadhin.iss
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: release-windows-x64
           path: target/dist/Shadhin-Setup-Windows-x64.exe
@@ -233,7 +233,7 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
@@ -254,7 +254,7 @@ jobs:
           ./platforms/macos-imk/scripts/build-macos-universal.sh
           ./platforms/macos-imk/scripts/package-macos-pkg.sh
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: release-macos-universal
           path: target/dist/Shadhin-macOS-Universal.pkg
@@ -269,11 +269,11 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: release-assets
           merge-multiple: true
@@ -289,12 +289,12 @@ jobs:
           sha256sum $(ls -1 | grep -v '\.sha256$' | grep -v '^SHA256SUMS\.txt$') > SHA256SUMS.txt
 
       - name: Generate SLSA Build Provenance Attestation
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: release-assets/SHA256SUMS.txt
 
       - name: Publish unified GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.prepare-release.outputs.tag }}
           name: Shadhin ${{ needs.prepare-release.outputs.tag }}
