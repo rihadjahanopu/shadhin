@@ -63,6 +63,17 @@ pub fn parse_tag_from_redirect_location(location: &str) -> Option<String> {
     Some(tag.to_owned())
 }
 
+fn sha256_hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+
+    let digest = Sha256::digest(bytes);
+    let mut out = String::with_capacity(digest.len() * 2);
+    for &byte in digest.as_slice() {
+        let _ = write!(out, "{byte:02x}");
+    }
+    out
+}
+
 /// Strictly verifies `bytes` against a `.sha256` manifest line (fail-closed on missing,
 /// malformed, non-64-hex, or mismatched digests).
 pub fn verify_sha256_strict(bytes: &[u8], sha256_manifest: &str) -> Result<(), VoiceError> {
@@ -77,7 +88,7 @@ pub fn verify_sha256_strict(bytes: &[u8], sha256_manifest: &str) -> Result<(), V
             "Invalid or missing 64-char SHA-256 checksum manifest (fail-closed)".to_owned(),
         ));
     }
-    let actual = format!("{:x}", Sha256::digest(bytes));
+    let actual = sha256_hex(bytes);
     if actual != expected {
         return Err(VoiceError::IntegrityMismatch { expected, actual });
     }
@@ -172,7 +183,7 @@ mod tests {
         assert!(verify_sha256_strict(&payload, "deadbeef").is_err());
         assert!(verify_sha256_strict(&payload, &"0".repeat(64)).is_err());
 
-        let good_hex = format!("{:x}", Sha256::digest(&payload));
+        let good_hex = sha256_hex(&payload);
         let manifest = format!("{good_hex}  shadhin-linux-x86_64\n");
         assert!(verify_sha256_strict(&payload, &manifest).is_ok());
 
@@ -195,7 +206,7 @@ mod tests {
         fs::write(&target, b"OLD_BIN").unwrap();
 
         let payload = valid_fake_elf_payload();
-        let good_hex = format!("{:x}", Sha256::digest(&payload));
+        let good_hex = sha256_hex(&payload);
         let res = stage_and_swap_with_rollback(&payload, &good_hex, &target, |_| {
             Err(VoiceError::Config("smoke test failed".to_owned()))
         });

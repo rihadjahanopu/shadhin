@@ -31,6 +31,9 @@ fn build_tls_agent() -> Result<ureq::Agent, VoiceError> {
         .map(|c| ureq::tls::Certificate::from_der(c.as_ref()).to_owned())
         .collect();
 
+    // Cross-platform CI/release builds (including Windows GNU cross-checks) intentionally keep
+    // `*ring*` to avoid requiring NASM/CMake toolchains for `aws-lc-sys`.
+    #[allow(deprecated)]
     let crypto = Arc::new(rustls::crypto::ring::default_provider());
     let tls = ureq::tls::TlsConfig::builder()
         .provider(ureq::tls::TlsProvider::Rustls)
