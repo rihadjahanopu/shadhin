@@ -5,9 +5,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bangla_core::{
-    default_config_dir, load_config_dir, Dict, VoiceInboundCommand, VoiceIpcOp, VoiceIpcPublisher,
+    Dict, VoiceInboundCommand, VoiceIpcOp, VoiceIpcPublisher, default_config_dir, load_config_dir,
 };
-use bangla_voice::audio::{list_input_devices, load_wav_mono_f32, AudioCaptureHandle, VoiceResampler};
+use bangla_voice::audio::{
+    AudioCaptureHandle, VoiceResampler, list_input_devices, load_wav_mono_f32,
+};
 use bangla_voice::commands::VoiceCommand;
 use bangla_voice::config::VoiceEngineConfig;
 use bangla_voice::eval::{builtin_eval_suite, run_eval_fixtures};
@@ -29,18 +31,51 @@ fn main() -> ExitCode {
 
     match cmd.as_str() {
         "doctor" => {
-            println!("Bangla Voice Engine Diagnostics");
-            println!("  Models Dir : {}", voice_cfg.models_dir.display());
-            println!("  Strictness : {:?} (abstain >= {:.0}%)", voice_cfg.strictness, voice_cfg.abstain_threshold * 100.0);
-            println!("  Neural VM  : Pure-Rust pure_nn (0 external binaries; SIMD via matrixmultiply)");
-            println!("  Microphones:");
-            for m in list_input_devices() {
-                println!("    - {m}");
+            let as_json = args.any(|a| a == "--json");
+            let mics = list_input_devices();
+            let packs = inspect_all_packs(&voice_cfg.models_dir);
+            let installed_count = packs.iter().filter(|p| p.installed).count();
+            if as_json {
+                let doc = serde_json::json!({
+                    "models_dir": voice_cfg.models_dir.display().to_string(),
+                    "strictness": format!("{:?}", voice_cfg.strictness),
+                    "abstain_threshold_pct": (voice_cfg.abstain_threshold * 100.0).round(),
+                    "neural_vm": "pure_nn",
+                    "installed_packs": installed_count,
+                    "total_packs": packs.len(),
+                    "input_devices": mics,
+                });
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&doc).unwrap_or_else(|_| "{}".to_owned())
+                );
+            } else {
+                println!("Bangla Voice Engine Diagnostics");
+                println!(
+                    "  Models Dir : {} ({installed_count}/{} packs installed)",
+                    voice_cfg.models_dir.display(),
+                    packs.len()
+                );
+                println!(
+                    "  Strictness : {:?} (abstain >= {:.0}%)",
+                    voice_cfg.strictness,
+                    voice_cfg.abstain_threshold * 100.0
+                );
+                println!(
+                    "  Neural VM  : Pure-Rust pure_nn (0 external binaries; SIMD via matrixmultiply)"
+                );
+                println!("  Microphones:");
+                for m in &mics {
+                    println!("    - {m}");
+                }
             }
             ExitCode::SUCCESS
         }
         "setup" => {
-            println!("Setting up offline Bengali Voice Engine in {}...", voice_cfg.models_dir.display());
+            println!(
+                "Setting up offline Bengali Voice Engine in {}...",
+                voice_cfg.models_dir.display()
+            );
             match setup_offline_voice(&voice_cfg.models_dir) {
                 Ok(rep) => {
                     println!("  [ok] Neural VM    : {}", rep.runtime);
@@ -48,11 +83,16 @@ fn main() -> ExitCode {
                     println!("  [ok] Zipformer BN : {}", rep.asr_dir.display());
                     match VoicePipeline::new(&app_cfg, Arc::new(Dict::embedded())) {
                         Ok(pipe) => {
-                            println!("  [ok] Pipeline     : {} (ready={})", pipe.stats.runtime_note, pipe.stats.runtime_ready);
+                            println!(
+                                "  [ok] Pipeline     : {} (ready={})",
+                                pipe.stats.runtime_note, pipe.stats.runtime_ready
+                            );
                             ExitCode::SUCCESS
                         }
                         Err(err) => {
-                            eprintln!("Setup files ready, but pipeline failed to initialize: {err}");
+                            eprintln!(
+                                "Setup files ready, but pipeline failed to initialize: {err}"
+                            );
                             ExitCode::FAILURE
                         }
                     }
@@ -68,7 +108,11 @@ fn main() -> ExitCode {
             for pack in inspect_all_packs(&voice_cfg.models_dir) {
                 println!(
                     "[{}] {} ({}, ~{} MB) -> {}",
-                    if pack.installed { "INSTALLED" } else { "MISSING" },
+                    if pack.installed {
+                        "INSTALLED"
+                    } else {
+                        "MISSING"
+                    },
                     pack.id,
                     pack.license,
                     pack.approx_size_mb,
@@ -107,7 +151,8 @@ fn main() -> ExitCode {
                         rep.zero_hallucination_rate_pct,
                         rep.mean_cer
                     );
-                    if rep.silence_hallucinations == 0 && rep.clean_exact_matches == rep.clean_total {
+                    if rep.silence_hallucinations == 0 && rep.clean_exact_matches == rep.clean_total
+                    {
                         ExitCode::SUCCESS
                     } else {
                         ExitCode::FAILURE
@@ -137,12 +182,21 @@ fn main() -> ExitCode {
                 eprintln!("Resampling failed");
                 return ExitCode::FAILURE;
             };
-            eprintln!("WAV resampled: {} @ {} Hz -> {} @ 16000 Hz ({:.2}s)", samples.len(), rate, samples_16k.len(), samples_16k.len() as f32 / 16_000.0);
+            eprintln!(
+                "WAV resampled: {} @ {} Hz -> {} @ 16000 Hz ({:.2}s)",
+                samples.len(),
+                rate,
+                samples_16k.len(),
+                samples_16k.len() as f32 / 16_000.0
+            );
             let Ok(mut pipe) = VoicePipeline::new(&app_cfg, Arc::new(Dict::embedded())) else {
                 eprintln!("Failed initializing pipeline");
                 return ExitCode::FAILURE;
             };
-            eprintln!("Pipeline runtime: {} (ready={})", pipe.stats.runtime_note, pipe.stats.runtime_ready);
+            eprintln!(
+                "Pipeline runtime: {} (ready={})",
+                pipe.stats.runtime_note, pipe.stats.runtime_ready
+            );
             let mut events = pipe.push_16k_audio(&samples_16k);
             if let Ok(tail) = pipe.flush() {
                 events.extend(tail);
@@ -155,11 +209,31 @@ fn main() -> ExitCode {
             }
             for ev in events {
                 match ev {
-                    VoicePipelineEvent::Commit { text, confidence, verified_ratio, lexicon_corrections, latency_ms, .. } => {
-                        println!("[COMMIT conf={:.0}% lex={:.0}% fix={} {latency_ms}ms] {text}", confidence * 100.0, verified_ratio * 100.0, lexicon_corrections);
+                    VoicePipelineEvent::Commit {
+                        text,
+                        confidence,
+                        verified_ratio,
+                        lexicon_corrections,
+                        latency_ms,
+                        ..
+                    } => {
+                        println!(
+                            "[COMMIT conf={:.0}% lex={:.0}% fix={} {latency_ms}ms] {text}",
+                            confidence * 100.0,
+                            verified_ratio * 100.0,
+                            lexicon_corrections
+                        );
                     }
-                    VoicePipelineEvent::Abstained { reason, message_bn, confidence } => {
-                        eprintln!("[ABSTAINED {:?} conf={:.0}%] {message_bn}", reason, confidence * 100.0);
+                    VoicePipelineEvent::Abstained {
+                        reason,
+                        message_bn,
+                        confidence,
+                    } => {
+                        eprintln!(
+                            "[ABSTAINED {:?} conf={:.0}%] {message_bn}",
+                            reason,
+                            confidence * 100.0
+                        );
                     }
                     _ => {}
                 }
@@ -172,7 +246,24 @@ fn main() -> ExitCode {
                 println!("=== {} ===", p.display());
                 match PureSession::from_file(&p) {
                     Ok(sess) => {
-                        for key in ["model_type", "version", "comment", "T", "decode_chunk_len", "num_encoder_layers", "encoder_dims", "attention_dims", "left_context_len", "cnn_module_kernels", "context_size", "vocab_size", "feature_dim", "subsampling_factor", "normalize_samples", "sample_rate"] {
+                        for key in [
+                            "model_type",
+                            "version",
+                            "comment",
+                            "T",
+                            "decode_chunk_len",
+                            "num_encoder_layers",
+                            "encoder_dims",
+                            "attention_dims",
+                            "left_context_len",
+                            "cnn_module_kernels",
+                            "context_size",
+                            "vocab_size",
+                            "feature_dim",
+                            "subsampling_factor",
+                            "normalize_samples",
+                            "sample_rate",
+                        ] {
                             if let Some(val) = sess.metadata_value(key) {
                                 println!("  meta[{key}] = {val}");
                             }
@@ -225,7 +316,10 @@ fn run_live_listen(app_cfg: &bangla_core::AppConfig, flags: Vec<String>) -> Exit
         }
     };
     let mut listening = true;
-    println!("Bangla Voice Live Dictation active ({}).", pipe.stats.runtime_note);
+    println!(
+        "Bangla Voice Live Dictation active ({}).",
+        pipe.stats.runtime_note
+    );
     println!(
         "  IME IPC   : {}",
         if ipc.is_some() {
@@ -234,7 +328,10 @@ fn run_live_listen(app_cfg: &bangla_core::AppConfig, flags: Vec<String>) -> Exit
             "Disabled (--no-ipc)"
         }
     );
-    println!("  Strictness: {:?} (99% safe abstain; Ctrl+C to quit)", pipe.config().strictness);
+    println!(
+        "  Strictness: {:?} (99% safe abstain; Ctrl+C to quit)",
+        pipe.config().strictness
+    );
 
     loop {
         if let Some(pub_ipc) = ipc.as_mut() {
@@ -269,7 +366,12 @@ fn run_live_listen(app_cfg: &bangla_core::AppConfig, flags: Vec<String>) -> Exit
                                 print!("\r[Live {:.0}%] {text}          ", confidence * 100.0);
                                 let _ = std::io::stdout().flush();
                                 if let Some(p) = ipc.as_mut() {
-                                    p.publish(VoiceIpcOp::Preedit, 0, &text, (confidence * 10_000.0) as u16);
+                                    p.publish(
+                                        VoiceIpcOp::Preedit,
+                                        0,
+                                        &text,
+                                        (confidence * 10_000.0) as u16,
+                                    );
                                 }
                             }
                             VoicePipelineEvent::Commit {
@@ -279,13 +381,28 @@ fn run_live_listen(app_cfg: &bangla_core::AppConfig, flags: Vec<String>) -> Exit
                                 latency_ms,
                                 ..
                             } => {
-                                println!("\n[COMMIT #{utterance_id} conf={:.0}% {latency_ms}ms] {text}", confidence * 100.0);
+                                println!(
+                                    "\n[COMMIT #{utterance_id} conf={:.0}% {latency_ms}ms] {text}",
+                                    confidence * 100.0
+                                );
                                 if let Some(p) = ipc.as_mut() {
-                                    p.publish(VoiceIpcOp::Commit, utterance_id, &text, (confidence * 10_000.0) as u16);
+                                    p.publish(
+                                        VoiceIpcOp::Commit,
+                                        utterance_id,
+                                        &text,
+                                        (confidence * 10_000.0) as u16,
+                                    );
                                 }
                             }
-                            VoicePipelineEvent::Abstained { message_bn, confidence, .. } => {
-                                println!("\n[SAFE ABSTAIN {:.0}%] {message_bn}", confidence * 100.0);
+                            VoicePipelineEvent::Abstained {
+                                message_bn,
+                                confidence,
+                                ..
+                            } => {
+                                println!(
+                                    "\n[SAFE ABSTAIN {:.0}%] {message_bn}",
+                                    confidence * 100.0
+                                );
                                 if let Some(p) = ipc.as_mut() {
                                     p.publish(VoiceIpcOp::ClearPreedit, 0, "", 0);
                                 }
@@ -315,5 +432,7 @@ fn run_live_listen(app_cfg: &bangla_core::AppConfig, flags: Vec<String>) -> Exit
 }
 
 fn print_usage() {
-    println!("bangla_voice_cli <doctor|setup|models|download <id>|eval|transcribe <wav>|listen [--no-ipc]|inspect <onnx...>>");
+    println!(
+        "bangla_voice_cli <doctor|setup|models|download <id>|eval|transcribe <wav>|listen [--no-ipc]|inspect <onnx...>>"
+    );
 }

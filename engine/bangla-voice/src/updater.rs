@@ -1,0 +1,213 @@
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use sha2::{Digest, Sha256};
+
+use crate::error::VoiceError;
+
+/// Minimum plausible size for a compiled Shadhin executable binary (prevents HTML error pages
+/// or truncated responses from replacing a working install).
+pub const MIN_UPGRADE_BINARY_BYTES: usize = 256 * 1024;
+
+/// RAII cleanup guard ensuring temporary update artifacts are removed on early failure.
+pub struct TempStageGuard {
+    path: Option<PathBuf>,
+}
+
+impl TempStageGuard {
+    pub fn new(path: PathBuf) -> Self {
+        Self { path: Some(path) }
+    }
+
+    /// Disarms automatic deletion after the staged file has been atomically promoted.
+    pub fn disarm(&mut self) {
+        self.path = None;
+    }
+}
+
+impl Drop for TempStageGuard {
+    fn drop(&mut self) {
+        if let Some(p) = self.path.take() {
+            let _ = fs::remove_file(p);
+        }
+    }
+}
+
+/// Validates that a downloaded binary matches ELF, Mach-O (32/64/Fat), or PE (`MZ`) headers.
+pub fn is_valid_binary_magic(bytes: &[u8]) -> bool {
+    if bytes.len() < 4 {
+        return false;
+    }
+    let m = [bytes[0], bytes[1], bytes[2], bytes[3]];
+    matches!(
+        m,
+        [0x7f, b'E', b'L', b'F'] // ELF
+            | [0xFE, 0xED, 0xFA, 0xCE] // Mach-O 32 BE
+            | [0xFE, 0xED, 0xFA, 0xCF] // Mach-O 64 BE
+            | [0xCE, 0xFA, 0xED, 0xFE] // Mach-O 32 LE
+            | [0xCF, 0xFA, 0xED, 0xFE] // Mach-O 64 LE
+            | [0xCA, 0xFE, 0xBA, 0xBE] // Mach-O Fat BE
+            | [0xBE, 0xBA, 0xFE, 0xCA] // Mach-O Fat LE
+    ) || (bytes[0] == b'M' && bytes[1] == b'Z') // Windows PE
+}
+
+/// Parses a `vX.Y.Z` tag cleanly from a GitHub redirect `Location` header without API quota.
+pub fn parse_tag_from_redirect_location(location: &str) -> Option<String> {
+    let trimmed = location.trim().trim_end_matches('/');
+    let tag = trimmed.rsplit('/').next()?;
+    let ver = tag.strip_prefix('v').unwrap_or(tag);
+    if ver.is_empty() || !ver.chars().next()?.is_ascii_digit() {
+        return None;
+    }
+    Some(tag.to_owned())
+}
+
+/// Strictly verifies `bytes` against a `.sha256` manifest line (fail-closed on missing,
+/// malformed, non-64-hex, or mismatched digests).
+pub fn verify_sha256_strict(bytes: &[u8], sha256_manifest: &str) -> Result<(), VoiceError> {
+    let expected = sha256_manifest
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    if expected.len() != 64 || !expected.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(VoiceError::Config(
+            "Invalid or missing 64-char SHA-256 checksum manifest (fail-closed)".to_owned(),
+        ));
+    }
+    let actual = format!("{:x}", Sha256::digest(bytes));
+    if actual != expected {
+        return Err(VoiceError::IntegrityMismatch { expected, actual });
+    }
+    Ok(())
+}
+
+/// Stages a verified binary on the same filesystem as `target_path`, runs `pre_swap_verify`
+/// against the staged path, swaps atomically via `.old` rename, and rolls back on error.
+pub fn stage_and_swap_with_rollback<F>(
+    bytes: &[u8],
+    sha256_manifest: &str,
+    target_path: &Path,
+    pre_swap_verify: F,
+) -> Result<(), VoiceError>
+where
+    F: FnOnce(&Path) -> Result<(), VoiceError>,
+{
+    if bytes.len() < MIN_UPGRADE_BINARY_BYTES || !is_valid_binary_magic(bytes) {
+        return Err(VoiceError::Config(
+            "Downloaded artifact failed size or binary magic header check".to_owned(),
+        ));
+    }
+    verify_sha256_strict(bytes, sha256_manifest)?;
+
+    let parent = target_path
+        .parent()
+        .ok_or_else(|| VoiceError::Config("Target binary has no parent directory".to_owned()))?;
+    fs::create_dir_all(parent)?;
+    let name = target_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("shadhin");
+
+    let staged = parent.join(format!(".{name}.staged.{}", std::process::id()));
+    let backup = parent.join(format!(".{name}.old"));
+    let _ = fs::remove_file(&staged);
+    let _ = fs::remove_file(&backup);
+
+    let mut guard = TempStageGuard::new(staged.clone());
+    {
+        let mut f = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&staged)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&staged, fs::Permissions::from_mode(0o755))?;
+    }
+
+    pre_swap_verify(&staged)?;
+
+    let had_existing = target_path.exists();
+    if had_existing {
+        fs::rename(target_path, &backup)?;
+    }
+
+    if let Err(err) = fs::rename(&staged, target_path) {
+        if had_existing {
+            let _ = fs::rename(&backup, target_path);
+        }
+        return Err(VoiceError::Io(err));
+    }
+
+    guard.disarm();
+    let _ = fs::remove_file(&backup);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn valid_fake_elf_payload() -> Vec<u8> {
+        let mut v = vec![0x7f, b'E', b'L', b'F'];
+        v.resize(MIN_UPGRADE_BINARY_BYTES + 128, 0xAB);
+        v
+    }
+
+    #[test]
+    fn fail_closed_sha256_and_magic_reject_corrupt_or_html_artifacts() {
+        assert!(!is_valid_binary_magic(b"<html>404</html>"));
+        assert!(is_valid_binary_magic(b"MZ\x90\x00"));
+        assert!(is_valid_binary_magic(&[0xCF, 0xFA, 0xED, 0xFE]));
+
+        let payload = valid_fake_elf_payload();
+        assert!(verify_sha256_strict(&payload, "").is_err());
+        assert!(verify_sha256_strict(&payload, "deadbeef").is_err());
+        assert!(verify_sha256_strict(&payload, &"0".repeat(64)).is_err());
+
+        let good_hex = format!("{:x}", Sha256::digest(&payload));
+        let manifest = format!("{good_hex}  shadhin-linux-x86_64\n");
+        assert!(verify_sha256_strict(&payload, &manifest).is_ok());
+
+        assert_eq!(
+            parse_tag_from_redirect_location("https://github.com/org/repo/releases/tag/v0.2.0/"),
+            Some("v0.2.0".to_owned())
+        );
+        assert_eq!(
+            parse_tag_from_redirect_location("https://github.com/org/repo/releases"),
+            None
+        );
+    }
+
+    #[test]
+    fn stage_and_swap_rolls_back_on_verify_failure() {
+        let dir = std::env::temp_dir().join(format!("shadhin_updater_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("shadhin");
+        fs::write(&target, b"OLD_BIN").unwrap();
+
+        let payload = valid_fake_elf_payload();
+        let good_hex = format!("{:x}", Sha256::digest(&payload));
+        let res = stage_and_swap_with_rollback(&payload, &good_hex, &target, |_| {
+            Err(VoiceError::Config("smoke test failed".to_owned()))
+        });
+        assert!(res.is_err());
+        assert_eq!(fs::read(&target).unwrap(), b"OLD_BIN");
+
+        stage_and_swap_with_rollback(&payload, &good_hex, &target, |p| {
+            assert!(p.exists());
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(fs::read(&target).unwrap().len(), payload.len());
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

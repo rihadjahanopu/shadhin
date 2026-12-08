@@ -1,0 +1,13 @@
+---
+description: Authoritative Shadhin workspace invariants, safety audits, and verification workflow synced with AGENTS.md
+alwaysApply: true
+---
+
+Follow the workspace rules defined in `AGENTS.md`, `.agents/rules/core-invariants.md`, and `.agents/rules/license-hygiene.md`:
+
+- **Single Source of Truth:** All Bengali phonetic rules, fixed layouts (`Probhat` / `Jatiya`), conjunct normalization, NFC folding, dictionary ranking, and `SmartCache` belong solely in `core/bangla-core/`.
+- **Forbidden Patterns:**
+  - Never install OS-wide global keyboard hooks (`WH_KEYBOARD_LL`, `CGEventTapCreate`, `XGrabKey`, `XRecord`, `/dev/input/event*`).
+  - Never pass or store native OS/UI handles (`IMKInputController`, `IMKTextInput`, `NSEvent`, `NSPanel`, `ITfContext`, `HWND`) in Rust structs or FFI state.
+  - Never add `GPL-3.0` / `AGPL-3.0` code or wordlists anywhere; keep `MPL-2.0` isolated to the GUI binary and `LGPL-2.1-or-later` isolated to `platforms/linux-fcitx5/`.
+- **Verification before finishing any change:** Run `make fmt-check`, `make safety-audit`, `make ffi-header-check`, `make license-audit`, and relevant tests (`make test-full` or targeted `make ci` / `cargo test`).

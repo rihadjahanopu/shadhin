@@ -211,11 +211,7 @@ impl ZipformerCtcEngine {
             {
                 chunk_t = first.shape[1] as usize;
             }
-            let out_names: Vec<String> = encoder
-                .outputs()
-                .iter()
-                .map(|o| o.name.clone())
-                .collect();
+            let out_names: Vec<String> = encoder.outputs().iter().map(|o| o.name.clone()).collect();
 
             for (pos, inp) in encoder.inputs().iter().enumerate().skip(1) {
                 let name = inp.name.clone();
@@ -274,7 +270,9 @@ impl ZipformerCtcEngine {
             ));
         }
         let Some(slice) = logits.as_slice() else {
-            return Err(VoiceError::Inference("Non-contiguous CTC logit tensor".to_owned()));
+            return Err(VoiceError::Inference(
+                "Non-contiguous CTC logit tensor".to_owned(),
+            ));
         };
 
         let mut ids = Vec::with_capacity(frames);
@@ -330,7 +328,9 @@ impl ZipformerCtcEngine {
         let frames = shape[1];
         let enc_dim = shape[2];
         let Some(enc_slice) = enc_out.as_slice() else {
-            return Err(VoiceError::Inference("Non-contiguous transducer tensor".to_owned()));
+            return Err(VoiceError::Inference(
+                "Non-contiguous transducer tensor".to_owned(),
+            ));
         };
 
         let mut context = [self.vocab.blank_id as i64; 2];
@@ -388,7 +388,10 @@ impl ZipformerCtcEngine {
 
             let join_out = joiner.run(vec![
                 (join_enc_name.clone(), NnTensor::F32(enc_frame.into_dyn())),
-                (join_dec_name.clone(), NnTensor::F32(dec_frame.clone().into_dyn())),
+                (
+                    join_dec_name.clone(),
+                    NnTensor::F32(dec_frame.clone().into_dyn()),
+                ),
             ])?;
             let first_join = join_out.first().ok_or_else(|| {
                 VoiceError::Inference("Transducer joiner produced zero outputs".to_owned())
@@ -453,13 +456,18 @@ impl ZipformerCtcEngine {
 }
 
 impl ZipformerCtcEngine {
-    fn decode_streaming_zipformer(&mut self, samples_16k: &[f32]) -> Result<RawHypothesis, VoiceError> {
+    fn decode_streaming_zipformer(
+        &mut self,
+        samples_16k: &[f32],
+    ) -> Result<RawHypothesis, VoiceError> {
         let mut padded_audio = Vec::with_capacity(samples_16k.len() + 8_000);
         padded_audio.extend_from_slice(samples_16k);
         // Append 0.5 s of silence tail so Zipformer right-context chunks flush the final word.
         padded_audio.resize(samples_16k.len() + 8_000, 0.0);
 
-        let feats_2d = self.fbank.extract_with_options(&padded_audio, self.apply_cmvn, false);
+        let feats_2d = self
+            .fbank
+            .extract_with_options(&padded_audio, self.apply_cmvn, false);
         let n_frames = feats_2d.nrows();
         if n_frames == 0 {
             return Ok(RawHypothesis {
@@ -598,7 +606,9 @@ impl AsrDecoderBackend for ZipformerCtcEngine {
         if !self.streaming_states.is_empty() {
             return self.decode_streaming_zipformer(samples_16k);
         }
-        let feats_2d = self.fbank.extract_with_options(samples_16k, self.apply_cmvn, false);
+        let feats_2d = self
+            .fbank
+            .extract_with_options(samples_16k, self.apply_cmvn, false);
         let n_frames = feats_2d.nrows();
         if n_frames == 0 {
             return Ok(RawHypothesis {
@@ -646,15 +656,21 @@ impl AsrDecoderBackend for ZipformerCtcEngine {
         let mut feed = vec![(first_name, NnTensor::F32(feats_3d.into_dyn()))];
         if let Some((len_name, is_i32)) = second_spec {
             if is_i32 {
-                feed.push((len_name, NnTensor::I32(Array1::from_vec(vec![n_frames as i32]).into_dyn())));
+                feed.push((
+                    len_name,
+                    NnTensor::I32(Array1::from_vec(vec![n_frames as i32]).into_dyn()),
+                ));
             } else {
-                feed.push((len_name, NnTensor::I64(Array1::from_vec(vec![n_frames as i64]).into_dyn())));
+                feed.push((
+                    len_name,
+                    NnTensor::I64(Array1::from_vec(vec![n_frames as i64]).into_dyn()),
+                ));
             }
         }
         let outputs = self.encoder.run(feed)?;
-        let first_out = outputs.first().ok_or_else(|| {
-            VoiceError::Inference("Encoder returned zero outputs".to_owned())
-        })?;
+        let first_out = outputs
+            .first()
+            .ok_or_else(|| VoiceError::Inference("Encoder returned zero outputs".to_owned()))?;
         let owned = first_out.1.as_f32()?.clone();
 
         if self.decoder.is_some() && self.joiner.is_some() {

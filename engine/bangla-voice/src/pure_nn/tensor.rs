@@ -41,7 +41,9 @@ impl NnTensor {
             OnnxDtype::Float32 => {
                 let data = if !p.raw_data.is_empty() {
                     if !p.raw_data.len().is_multiple_of(4) {
-                        return Err(VoiceError::Inference("Invalid f32 raw_data size".to_owned()));
+                        return Err(VoiceError::Inference(
+                            "Invalid f32 raw_data size".to_owned(),
+                        ));
                     }
                     p.raw_data
                         .as_chunks::<4>()
@@ -54,14 +56,17 @@ impl NnTensor {
                 } else {
                     vec![0.0; elems]
                 };
-                let arr = ArrayD::from_shape_vec(shape, data)
-                    .map_err(|e| VoiceError::Inference(format!("f32 shape mismatch ({}): {e}", p.name)))?;
+                let arr = ArrayD::from_shape_vec(shape, data).map_err(|e| {
+                    VoiceError::Inference(format!("f32 shape mismatch ({}): {e}", p.name))
+                })?;
                 Ok(Self::F32(arr))
             }
             OnnxDtype::Int64 => {
                 let data = if !p.raw_data.is_empty() {
                     if !p.raw_data.len().is_multiple_of(8) {
-                        return Err(VoiceError::Inference("Invalid i64 raw_data size".to_owned()));
+                        return Err(VoiceError::Inference(
+                            "Invalid i64 raw_data size".to_owned(),
+                        ));
                     }
                     p.raw_data
                         .as_chunks::<8>()
@@ -74,14 +79,17 @@ impl NnTensor {
                 } else {
                     vec![0; elems]
                 };
-                let arr = ArrayD::from_shape_vec(shape, data)
-                    .map_err(|e| VoiceError::Inference(format!("i64 shape mismatch ({}): {e}", p.name)))?;
+                let arr = ArrayD::from_shape_vec(shape, data).map_err(|e| {
+                    VoiceError::Inference(format!("i64 shape mismatch ({}): {e}", p.name))
+                })?;
                 Ok(Self::I64(arr))
             }
             OnnxDtype::Int32 => {
                 let data = if !p.raw_data.is_empty() {
                     if !p.raw_data.len().is_multiple_of(4) {
-                        return Err(VoiceError::Inference("Invalid i32 raw_data size".to_owned()));
+                        return Err(VoiceError::Inference(
+                            "Invalid i32 raw_data size".to_owned(),
+                        ));
                     }
                     p.raw_data
                         .as_chunks::<4>()
@@ -94,8 +102,9 @@ impl NnTensor {
                 } else {
                     vec![0; elems]
                 };
-                let arr = ArrayD::from_shape_vec(shape, data)
-                    .map_err(|e| VoiceError::Inference(format!("i32 shape mismatch ({}): {e}", p.name)))?;
+                let arr = ArrayD::from_shape_vec(shape, data).map_err(|e| {
+                    VoiceError::Inference(format!("i32 shape mismatch ({}): {e}", p.name))
+                })?;
                 Ok(Self::I32(arr))
             }
             OnnxDtype::Bool => {
@@ -106,8 +115,9 @@ impl NnTensor {
                 } else {
                     vec![false; elems]
                 };
-                let arr = ArrayD::from_shape_vec(shape, data)
-                    .map_err(|e| VoiceError::Inference(format!("bool shape mismatch ({}): {e}", p.name)))?;
+                let arr = ArrayD::from_shape_vec(shape, data).map_err(|e| {
+                    VoiceError::Inference(format!("bool shape mismatch ({}): {e}", p.name))
+                })?;
                 Ok(Self::Bool(arr))
             }
             OnnxDtype::Int8 => {
@@ -118,8 +128,9 @@ impl NnTensor {
                 } else {
                     vec![0i8; elems]
                 };
-                let arr = ArrayD::from_shape_vec(shape, data)
-                    .map_err(|e| VoiceError::Inference(format!("i8 shape mismatch ({}): {e}", p.name)))?;
+                let arr = ArrayD::from_shape_vec(shape, data).map_err(|e| {
+                    VoiceError::Inference(format!("i8 shape mismatch ({}): {e}", p.name))
+                })?;
                 Ok(Self::I8(arr))
             }
             OnnxDtype::Uint8 => {
@@ -130,8 +141,9 @@ impl NnTensor {
                 } else {
                     vec![0u8; elems]
                 };
-                let arr = ArrayD::from_shape_vec(shape, data)
-                    .map_err(|e| VoiceError::Inference(format!("u8 shape mismatch ({}): {e}", p.name)))?;
+                let arr = ArrayD::from_shape_vec(shape, data).map_err(|e| {
+                    VoiceError::Inference(format!("u8 shape mismatch ({}): {e}", p.name))
+                })?;
                 Ok(Self::U8(arr))
             }
             other => Err(VoiceError::Inference(format!(
@@ -265,7 +277,11 @@ impl NnTensor {
 /// Normalizes an ONNX negative axis into `0..rank`.
 pub fn normalize_axis(axis: i64, rank: usize) -> Result<usize, VoiceError> {
     let r = rank as isize;
-    let a = if axis < 0 { r + axis as isize } else { axis as isize };
+    let a = if axis < 0 {
+        r + axis as isize
+    } else {
+        axis as isize
+    };
     if a < 0 || a >= r {
         return Err(VoiceError::Inference(format!(
             "Axis {axis} out of bounds for rank {rank}"

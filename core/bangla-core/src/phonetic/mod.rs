@@ -55,131 +55,521 @@ struct Rule {
 // Follows the official `Bangla Typing with Avro Phonetic` (OmicronLab) specification.
 static PHONETIC_RULES: &[Rule] = &[
     // 5-char
-    Rule { pattern: "chchh", action: Action::Cluster("চ্ছ") },
-    Rule { pattern: "shchh", action: Action::Cluster("শ্ছ") },
+    Rule {
+        pattern: "chchh",
+        action: Action::Cluster("চ্ছ"),
+    },
+    Rule {
+        pattern: "shchh",
+        action: Action::Cluster("শ্ছ"),
+    },
     // 4-char
-    Rule { pattern: "rri`", action: Action::ForcedKar('ৃ') },
-    Rule { pattern: "shch", action: Action::Cluster("শ্ছ") },
-    Rule { pattern: "nchh", action: Action::Cluster("ঞ্ছ") },
+    Rule {
+        pattern: "rri`",
+        action: Action::ForcedKar('ৃ'),
+    },
+    Rule {
+        pattern: "shch",
+        action: Action::Cluster("শ্ছ"),
+    },
+    Rule {
+        pattern: "nchh",
+        action: Action::Cluster("ঞ্ছ"),
+    },
     // 3-char
-    Rule { pattern: "OI`", action: Action::ForcedKar('ৈ') },
-    Rule { pattern: "OU`", action: Action::ForcedKar('ৌ') },
-    Rule { pattern: "ee`", action: Action::ForcedKar('ী') },
-    Rule { pattern: "oo`", action: Action::ForcedKar('ু') },
-    Rule { pattern: "t``", action: Action::Sign("ৎ") },
-    Rule { pattern: "cch", action: Action::Cluster("চ্ছ") },
-    Rule { pattern: "chh", action: Action::Consonant('ছ') },
-    Rule { pattern: "jjh", action: Action::Cluster("জ্ঝ") },
-    Rule { pattern: "jhh", action: Action::Cluster("জ্ঝ") },
-    Rule { pattern: "rri", action: Action::Vowel { independent: 'ঋ', kar: 'ৃ' } },
-    Rule { pattern: "kSh", action: Action::Cluster("ক্ষ") },
-    Rule { pattern: "kkh", action: Action::Cluster("ক্ষ") },
-    Rule { pattern: "jNG", action: Action::Cluster("জ্ঞ") },
-    Rule { pattern: "nng", action: Action::Cluster("ঙ্গ") },
-    Rule { pattern: "ngg", action: Action::Cluster("ঙ্গ") },
-    Rule { pattern: "ngk", action: Action::Cluster("ঙ্ক") },
-    Rule { pattern: "nch", action: Action::Cluster("ঞ্ছ") },
-    Rule { pattern: "njh", action: Action::Cluster("ঞ্ঝ") },
-    Rule { pattern: "shc", action: Action::Cluster("শ্চ") },
-    Rule { pattern: "...", action: Action::Punct("…") },
+    Rule {
+        pattern: "OI`",
+        action: Action::ForcedKar('ৈ'),
+    },
+    Rule {
+        pattern: "OU`",
+        action: Action::ForcedKar('ৌ'),
+    },
+    Rule {
+        pattern: "ee`",
+        action: Action::ForcedKar('ী'),
+    },
+    Rule {
+        pattern: "oo`",
+        action: Action::ForcedKar('ু'),
+    },
+    Rule {
+        pattern: "t``",
+        action: Action::Sign("ৎ"),
+    },
+    Rule {
+        pattern: "cch",
+        action: Action::Cluster("চ্ছ"),
+    },
+    Rule {
+        pattern: "chh",
+        action: Action::Consonant('ছ'),
+    },
+    Rule {
+        pattern: "jjh",
+        action: Action::Cluster("জ্ঝ"),
+    },
+    Rule {
+        pattern: "jhh",
+        action: Action::Cluster("জ্ঝ"),
+    },
+    Rule {
+        pattern: "rri",
+        action: Action::Vowel {
+            independent: 'ঋ',
+            kar: 'ৃ',
+        },
+    },
+    Rule {
+        pattern: "kSh",
+        action: Action::Cluster("ক্ষ"),
+    },
+    Rule {
+        pattern: "kkh",
+        action: Action::Cluster("ক্ষ"),
+    },
+    Rule {
+        pattern: "jNG",
+        action: Action::Cluster("জ্ঞ"),
+    },
+    Rule {
+        pattern: "nng",
+        action: Action::Cluster("ঙ্গ"),
+    },
+    Rule {
+        pattern: "ngg",
+        action: Action::Cluster("ঙ্গ"),
+    },
+    Rule {
+        pattern: "ngk",
+        action: Action::Cluster("ঙ্ক"),
+    },
+    Rule {
+        pattern: "nch",
+        action: Action::Cluster("ঞ্ছ"),
+    },
+    Rule {
+        pattern: "njh",
+        action: Action::Cluster("ঞ্ঝ"),
+    },
+    Rule {
+        pattern: "shc",
+        action: Action::Cluster("শ্চ"),
+    },
+    Rule {
+        pattern: "...",
+        action: Action::Punct("…"),
+    },
     // 2-char forced kars & escaped punctuation
-    Rule { pattern: "o`", action: Action::ForcedEmpty },
-    Rule { pattern: "a`", action: Action::ForcedKar('া') },
-    Rule { pattern: "i`", action: Action::ForcedKar('ি') },
-    Rule { pattern: "I`", action: Action::ForcedKar('ী') },
-    Rule { pattern: "u`", action: Action::ForcedKar('ু') },
-    Rule { pattern: "U`", action: Action::ForcedKar('ূ') },
-    Rule { pattern: "e`", action: Action::ForcedKar('ে') },
-    Rule { pattern: "O`", action: Action::ForcedKar('ো') },
-    Rule { pattern: ".`", action: Action::Punct(".") },
-    Rule { pattern: ":`", action: Action::Punct(":") },
-    Rule { pattern: ",,", action: Action::Sign("্") },
-    Rule { pattern: "..", action: Action::Punct(".") },
-    Rule { pattern: "t'", action: Action::Sign("ৎ") },
+    Rule {
+        pattern: "o`",
+        action: Action::ForcedEmpty,
+    },
+    Rule {
+        pattern: "a`",
+        action: Action::ForcedKar('া'),
+    },
+    Rule {
+        pattern: "i`",
+        action: Action::ForcedKar('ি'),
+    },
+    Rule {
+        pattern: "I`",
+        action: Action::ForcedKar('ী'),
+    },
+    Rule {
+        pattern: "u`",
+        action: Action::ForcedKar('ু'),
+    },
+    Rule {
+        pattern: "U`",
+        action: Action::ForcedKar('ূ'),
+    },
+    Rule {
+        pattern: "e`",
+        action: Action::ForcedKar('ে'),
+    },
+    Rule {
+        pattern: "O`",
+        action: Action::ForcedKar('ো'),
+    },
+    Rule {
+        pattern: ".`",
+        action: Action::Punct("."),
+    },
+    Rule {
+        pattern: ":`",
+        action: Action::Punct(":"),
+    },
+    Rule {
+        pattern: ",,",
+        action: Action::Sign("্"),
+    },
+    Rule {
+        pattern: "..",
+        action: Action::Punct("."),
+    },
+    Rule {
+        pattern: "t'",
+        action: Action::Sign("ৎ"),
+    },
     // 2-char vowels, glides & conjuncts
-    Rule { pattern: "OU", action: Action::Vowel { independent: 'ঔ', kar: 'ৌ' } },
-    Rule { pattern: "OI", action: Action::Vowel { independent: 'ঐ', kar: 'ৈ' } },
-    Rule { pattern: "ee", action: Action::Vowel { independent: 'ঈ', kar: 'ী' } },
-    Rule { pattern: "oo", action: Action::Vowel { independent: 'উ', kar: 'ু' } },
-    Rule { pattern: "aZ", action: Action::ContextualAZ },
-    Rule { pattern: "rr", action: Action::Reph },
-    Rule { pattern: "kh", action: Action::Consonant('খ') },
-    Rule { pattern: "gh", action: Action::Consonant('ঘ') },
-    Rule { pattern: "Ng", action: Action::Consonant('ঙ') },
-    Rule { pattern: "NG", action: Action::Consonant('ঞ') },
-    Rule { pattern: "ch", action: Action::Consonant('ছ') },
-    Rule { pattern: "jh", action: Action::Consonant('ঝ') },
-    Rule { pattern: "Th", action: Action::Consonant('ঠ') },
-    Rule { pattern: "Dh", action: Action::Consonant('ঢ') },
-    Rule { pattern: "th", action: Action::Consonant('থ') },
-    Rule { pattern: "dh", action: Action::Consonant('ধ') },
-    Rule { pattern: "ph", action: Action::Consonant('ফ') },
-    Rule { pattern: "bh", action: Action::Consonant('ভ') },
-    Rule { pattern: "sh", action: Action::Consonant('শ') },
-    Rule { pattern: "Sh", action: Action::Consonant('ষ') },
-    Rule { pattern: "Rh", action: Action::Consonant('\u{09DD}') },
-    Rule { pattern: "ng", action: Action::ContextualNg },
-    Rule { pattern: "kx", action: Action::Cluster("ক্ষ") },
-    Rule { pattern: "gg", action: Action::Cluster("জ্ঞ") },
-    Rule { pattern: "nk", action: Action::Cluster("ঙ্ক") },
-    Rule { pattern: "nc", action: Action::Cluster("ঞ্চ") },
-    Rule { pattern: "nj", action: Action::Cluster("ঞ্জ") },
-    Rule { pattern: "Nn", action: Action::Cluster("ণ্ণ") },
+    Rule {
+        pattern: "OU",
+        action: Action::Vowel {
+            independent: 'ঔ',
+            kar: 'ৌ',
+        },
+    },
+    Rule {
+        pattern: "OI",
+        action: Action::Vowel {
+            independent: 'ঐ',
+            kar: 'ৈ',
+        },
+    },
+    Rule {
+        pattern: "ee",
+        action: Action::Vowel {
+            independent: 'ঈ',
+            kar: 'ী',
+        },
+    },
+    Rule {
+        pattern: "oo",
+        action: Action::Vowel {
+            independent: 'উ',
+            kar: 'ু',
+        },
+    },
+    Rule {
+        pattern: "aZ",
+        action: Action::ContextualAZ,
+    },
+    Rule {
+        pattern: "rr",
+        action: Action::Reph,
+    },
+    Rule {
+        pattern: "kh",
+        action: Action::Consonant('খ'),
+    },
+    Rule {
+        pattern: "gh",
+        action: Action::Consonant('ঘ'),
+    },
+    Rule {
+        pattern: "Ng",
+        action: Action::Consonant('ঙ'),
+    },
+    Rule {
+        pattern: "NG",
+        action: Action::Consonant('ঞ'),
+    },
+    Rule {
+        pattern: "ch",
+        action: Action::Consonant('ছ'),
+    },
+    Rule {
+        pattern: "jh",
+        action: Action::Consonant('ঝ'),
+    },
+    Rule {
+        pattern: "Th",
+        action: Action::Consonant('ঠ'),
+    },
+    Rule {
+        pattern: "Dh",
+        action: Action::Consonant('ঢ'),
+    },
+    Rule {
+        pattern: "th",
+        action: Action::Consonant('থ'),
+    },
+    Rule {
+        pattern: "dh",
+        action: Action::Consonant('ধ'),
+    },
+    Rule {
+        pattern: "ph",
+        action: Action::Consonant('ফ'),
+    },
+    Rule {
+        pattern: "bh",
+        action: Action::Consonant('ভ'),
+    },
+    Rule {
+        pattern: "sh",
+        action: Action::Consonant('শ'),
+    },
+    Rule {
+        pattern: "Sh",
+        action: Action::Consonant('ষ'),
+    },
+    Rule {
+        pattern: "Rh",
+        action: Action::Consonant('\u{09DD}'),
+    },
+    Rule {
+        pattern: "ng",
+        action: Action::ContextualNg,
+    },
+    Rule {
+        pattern: "kx",
+        action: Action::Cluster("ক্ষ"),
+    },
+    Rule {
+        pattern: "gg",
+        action: Action::Cluster("জ্ঞ"),
+    },
+    Rule {
+        pattern: "nk",
+        action: Action::Cluster("ঙ্ক"),
+    },
+    Rule {
+        pattern: "nc",
+        action: Action::Cluster("ঞ্চ"),
+    },
+    Rule {
+        pattern: "nj",
+        action: Action::Cluster("ঞ্জ"),
+    },
+    Rule {
+        pattern: "Nn",
+        action: Action::Cluster("ণ্ণ"),
+    },
     // 1-char vowels & controls
-    Rule { pattern: "`", action: Action::Break },
-    Rule { pattern: "^", action: Action::Sign("ঁ") },
-    Rule { pattern: ":", action: Action::Sign("ঃ") },
-    Rule { pattern: ".", action: Action::Punct("।") },
-    Rule { pattern: "$", action: Action::Punct("৳") },
-    Rule { pattern: "o", action: Action::InherentO },
-    Rule { pattern: "O", action: Action::Vowel { independent: 'ও', kar: 'ো' } },
-    Rule { pattern: "a", action: Action::Vowel { independent: 'আ', kar: 'া' } },
-    Rule { pattern: "i", action: Action::Vowel { independent: 'ই', kar: 'ি' } },
-    Rule { pattern: "I", action: Action::Vowel { independent: 'ঈ', kar: 'ী' } },
-    Rule { pattern: "u", action: Action::Vowel { independent: 'উ', kar: 'ু' } },
-    Rule { pattern: "U", action: Action::Vowel { independent: 'ঊ', kar: 'ূ' } },
-    Rule { pattern: "e", action: Action::Vowel { independent: 'এ', kar: 'ে' } },
+    Rule {
+        pattern: "`",
+        action: Action::Break,
+    },
+    Rule {
+        pattern: "^",
+        action: Action::Sign("ঁ"),
+    },
+    Rule {
+        pattern: ":",
+        action: Action::Sign("ঃ"),
+    },
+    Rule {
+        pattern: ".",
+        action: Action::Punct("।"),
+    },
+    Rule {
+        pattern: "$",
+        action: Action::Punct("৳"),
+    },
+    Rule {
+        pattern: "o",
+        action: Action::InherentO,
+    },
+    Rule {
+        pattern: "O",
+        action: Action::Vowel {
+            independent: 'ও',
+            kar: 'ো',
+        },
+    },
+    Rule {
+        pattern: "a",
+        action: Action::Vowel {
+            independent: 'আ',
+            kar: 'া',
+        },
+    },
+    Rule {
+        pattern: "i",
+        action: Action::Vowel {
+            independent: 'ই',
+            kar: 'ি',
+        },
+    },
+    Rule {
+        pattern: "I",
+        action: Action::Vowel {
+            independent: 'ঈ',
+            kar: 'ী',
+        },
+    },
+    Rule {
+        pattern: "u",
+        action: Action::Vowel {
+            independent: 'উ',
+            kar: 'ু',
+        },
+    },
+    Rule {
+        pattern: "U",
+        action: Action::Vowel {
+            independent: 'ঊ',
+            kar: 'ূ',
+        },
+    },
+    Rule {
+        pattern: "e",
+        action: Action::Vowel {
+            independent: 'এ',
+            kar: 'ে',
+        },
+    },
     // 1-char consonants
-    Rule { pattern: "k", action: Action::Consonant('ক') },
-    Rule { pattern: "q", action: Action::Consonant('ক') },
-    Rule { pattern: "g", action: Action::Consonant('গ') },
-    Rule { pattern: "c", action: Action::Consonant('চ') },
-    Rule { pattern: "j", action: Action::Consonant('জ') },
-    Rule { pattern: "z", action: Action::Consonant('য') },
-    Rule { pattern: "T", action: Action::Consonant('ট') },
-    Rule { pattern: "D", action: Action::Consonant('ড') },
-    Rule { pattern: "N", action: Action::Consonant('ণ') },
-    Rule { pattern: "t", action: Action::Consonant('ত') },
-    Rule { pattern: "d", action: Action::Consonant('দ') },
-    Rule { pattern: "n", action: Action::Consonant('ন') },
-    Rule { pattern: "p", action: Action::Consonant('প') },
-    Rule { pattern: "f", action: Action::Consonant('ফ') },
-    Rule { pattern: "b", action: Action::Consonant('ব') },
-    Rule { pattern: "v", action: Action::Consonant('ভ') },
-    Rule { pattern: "m", action: Action::Consonant('ম') },
-    Rule { pattern: "y", action: Action::ContextualY },
-    Rule { pattern: "J", action: Action::Cluster("\u{099C}\u{09BC}") },
-    Rule { pattern: "Z", action: Action::ForcedJophola },
-    Rule { pattern: "r", action: Action::Consonant('র') },
-    Rule { pattern: "l", action: Action::Consonant('ল') },
-    Rule { pattern: "S", action: Action::Consonant('শ') },
-    Rule { pattern: "s", action: Action::Consonant('স') },
-    Rule { pattern: "h", action: Action::Consonant('হ') },
-    Rule { pattern: "R", action: Action::Consonant('\u{09DC}') },
-    Rule { pattern: "Y", action: Action::UnjoinedConsonant('\u{09DF}') },
-    Rule { pattern: "w", action: Action::ContextualW },
-    Rule { pattern: "x", action: Action::Cluster("ক্স") },
+    Rule {
+        pattern: "k",
+        action: Action::Consonant('ক'),
+    },
+    Rule {
+        pattern: "q",
+        action: Action::Consonant('ক'),
+    },
+    Rule {
+        pattern: "g",
+        action: Action::Consonant('গ'),
+    },
+    Rule {
+        pattern: "c",
+        action: Action::Consonant('চ'),
+    },
+    Rule {
+        pattern: "j",
+        action: Action::Consonant('জ'),
+    },
+    Rule {
+        pattern: "z",
+        action: Action::Consonant('য'),
+    },
+    Rule {
+        pattern: "T",
+        action: Action::Consonant('ট'),
+    },
+    Rule {
+        pattern: "D",
+        action: Action::Consonant('ড'),
+    },
+    Rule {
+        pattern: "N",
+        action: Action::Consonant('ণ'),
+    },
+    Rule {
+        pattern: "t",
+        action: Action::Consonant('ত'),
+    },
+    Rule {
+        pattern: "d",
+        action: Action::Consonant('দ'),
+    },
+    Rule {
+        pattern: "n",
+        action: Action::Consonant('ন'),
+    },
+    Rule {
+        pattern: "p",
+        action: Action::Consonant('প'),
+    },
+    Rule {
+        pattern: "f",
+        action: Action::Consonant('ফ'),
+    },
+    Rule {
+        pattern: "b",
+        action: Action::Consonant('ব'),
+    },
+    Rule {
+        pattern: "v",
+        action: Action::Consonant('ভ'),
+    },
+    Rule {
+        pattern: "m",
+        action: Action::Consonant('ম'),
+    },
+    Rule {
+        pattern: "y",
+        action: Action::ContextualY,
+    },
+    Rule {
+        pattern: "J",
+        action: Action::Cluster("\u{099C}\u{09BC}"),
+    },
+    Rule {
+        pattern: "Z",
+        action: Action::ForcedJophola,
+    },
+    Rule {
+        pattern: "r",
+        action: Action::Consonant('র'),
+    },
+    Rule {
+        pattern: "l",
+        action: Action::Consonant('ল'),
+    },
+    Rule {
+        pattern: "S",
+        action: Action::Consonant('শ'),
+    },
+    Rule {
+        pattern: "s",
+        action: Action::Consonant('স'),
+    },
+    Rule {
+        pattern: "h",
+        action: Action::Consonant('হ'),
+    },
+    Rule {
+        pattern: "R",
+        action: Action::Consonant('\u{09DC}'),
+    },
+    Rule {
+        pattern: "Y",
+        action: Action::UnjoinedConsonant('\u{09DF}'),
+    },
+    Rule {
+        pattern: "w",
+        action: Action::ContextualW,
+    },
+    Rule {
+        pattern: "x",
+        action: Action::Cluster("ক্স"),
+    },
     // Bengali digits
-    Rule { pattern: "0", action: Action::Punct("০") },
-    Rule { pattern: "1", action: Action::Punct("১") },
-    Rule { pattern: "2", action: Action::Punct("২") },
-    Rule { pattern: "3", action: Action::Punct("৩") },
-    Rule { pattern: "4", action: Action::Punct("৪") },
-    Rule { pattern: "5", action: Action::Punct("৫") },
-    Rule { pattern: "6", action: Action::Punct("৬") },
-    Rule { pattern: "7", action: Action::Punct("৭") },
-    Rule { pattern: "8", action: Action::Punct("৮") },
-    Rule { pattern: "9", action: Action::Punct("৯") },
+    Rule {
+        pattern: "0",
+        action: Action::Punct("০"),
+    },
+    Rule {
+        pattern: "1",
+        action: Action::Punct("১"),
+    },
+    Rule {
+        pattern: "2",
+        action: Action::Punct("২"),
+    },
+    Rule {
+        pattern: "3",
+        action: Action::Punct("৩"),
+    },
+    Rule {
+        pattern: "4",
+        action: Action::Punct("৪"),
+    },
+    Rule {
+        pattern: "5",
+        action: Action::Punct("৫"),
+    },
+    Rule {
+        pattern: "6",
+        action: Action::Punct("৬"),
+    },
+    Rule {
+        pattern: "7",
+        action: Action::Punct("৭"),
+    },
+    Rule {
+        pattern: "8",
+        action: Action::Punct("৮"),
+    },
+    Rule {
+        pattern: "9",
+        action: Action::Punct("৯"),
+    },
 ];
 
 /// Clean-room Bengali phonetic transliterator and candidate ranker.
@@ -453,8 +843,9 @@ impl PhoneticTransliterator {
         let explicit_exact_primary =
             has_explicit_avro_marker(input) && dict.exact_freq(&primary).is_some();
         let pure_conjunct_stem = is_pure_conjunct_stem(&primary);
-        let explicit_initial_o =
-            input.starts_with('o') && primary.starts_with('অ') && dict.exact_freq(&primary).is_some();
+        let explicit_initial_o = input.starts_with('o')
+            && primary.starts_with('অ')
+            && dict.exact_freq(&primary).is_some();
         let lock_primary_first = opts.character_mode_default
             || single_rule
             || short_syllable
@@ -583,7 +974,10 @@ fn push_consonant(out: &mut String, state: &mut PrevState, ch: char) {
 }
 
 const fn is_ascii_vowel(b: u8) -> bool {
-    matches!(b, b'a' | b'e' | b'i' | b'o' | b'u' | b'A' | b'E' | b'I' | b'O' | b'U')
+    matches!(
+        b,
+        b'a' | b'e' | b'i' | b'o' | b'u' | b'A' | b'E' | b'I' | b'O' | b'U'
+    )
 }
 
 /// Normalizes non-case-sensitive uppercase ASCII letters to lowercase while preserving
@@ -623,8 +1017,21 @@ fn has_explicit_avro_marker(raw_ascii: &str) -> bool {
     raw_ascii.bytes().any(|b| {
         matches!(
             b,
-            b'D' | b'I' | b'J' | b'N' | b'O' | b'R' | b'S' | b'T' | b'U' | b'Y' | b'Z' | b'v'
-                | b'V' | b'z' | b'q' | b'Q'
+            b'D' | b'I'
+                | b'J'
+                | b'N'
+                | b'O'
+                | b'R'
+                | b'S'
+                | b'T'
+                | b'U'
+                | b'Y'
+                | b'Z'
+                | b'v'
+                | b'V'
+                | b'z'
+                | b'q'
+                | b'Q'
         )
     }) || raw_ascii.contains("ee")
         || raw_ascii.contains("oo")
@@ -656,7 +1063,19 @@ fn should_auto_conjunct(prev: char, next: char) -> bool {
     if prev == next
         && matches!(
             prev,
-            'ক' | 'চ' | 'জ' | 'ট' | 'ড' | 'ত' | 'দ' | 'ন' | 'প' | 'ব' | 'ম' | 'য' | 'ল' | 'স'
+            'ক' | 'চ'
+                | 'জ'
+                | 'ট'
+                | 'ড'
+                | 'ত'
+                | 'দ'
+                | 'ন'
+                | 'প'
+                | 'ব'
+                | 'ম'
+                | 'য'
+                | 'ল'
+                | 'স'
         )
     {
         return true;
@@ -665,24 +1084,28 @@ fn should_auto_conjunct(prev: char, next: char) -> bool {
     match (prev, next) {
         // Phalas (post-consonant র, য, ল, ব, ন, ম), matched strictly against PDF pages 14-17.
         (
-            'ক' | 'খ' | 'গ' | 'ঘ' | 'চ' | 'জ' | 'ট' | 'ড' | 'ঢ' | 'ত' | 'থ' | 'দ' | 'ধ'
-            | 'প' | 'ফ' | 'ব' | 'ভ' | 'ম' | 'শ' | 'ষ' | 'স' | 'হ',
+            'ক' | 'খ' | 'গ' | 'ঘ' | 'চ' | 'জ' | 'ট' | 'ড' | 'ঢ' | 'ত' | 'থ' | 'দ' | 'ধ' | 'প' | 'ফ'
+            | 'ব' | 'ভ' | 'ম' | 'শ' | 'ষ' | 'স' | 'হ',
             'র' | 'য',
         ) => true,
         ('ছ', 'র') => true,
         ('ঠ' | 'ণ' | 'ন' | 'য' | 'ল', 'য') => true,
-        ('ক' | 'গ' | 'প' | 'ফ' | 'ব' | 'ভ' | 'ম' | 'শ' | 'স' | 'হ', 'ল') => true,
+        ('ক' | 'গ' | 'প' | 'ফ' | 'ব' | 'ভ' | 'ম' | 'শ' | 'স' | 'হ', 'ল') => {
+            true
+        }
         (
-            'ক' | 'গ' | 'চ' | 'ছ' | 'জ' | 'ট' | 'ণ' | 'ত' | 'থ' | 'দ' | 'ধ' | 'ন' | 'প'
-            | 'ব' | 'ম' | 'ল' | 'শ' | 'ষ' | 'স' | 'হ',
+            'ক' | 'গ' | 'চ' | 'ছ' | 'জ' | 'ট' | 'ণ' | 'ত' | 'থ' | 'দ' | 'ধ' | 'ন' | 'প' | 'ব' | 'ম'
+            | 'ল' | 'শ' | 'ষ' | 'স' | 'হ',
             'ব',
         ) => true,
         (
-            'ক' | 'গ' | 'ঙ' | 'ট' | 'ণ' | 'ত' | 'দ' | 'ধ' | 'ন' | 'প' | 'ব' | 'ম' | 'ল'
-            | 'শ' | 'ষ' | 'স' | 'হ',
+            'ক' | 'গ' | 'ঙ' | 'ট' | 'ণ' | 'ত' | 'দ' | 'ধ' | 'ন' | 'প' | 'ব' | 'ম' | 'ল' | 'শ' | 'ষ'
+            | 'স' | 'হ',
             'ম',
         ) => true,
-        ('গ' | 'ঘ' | 'ত' | 'দ' | 'ধ' | 'ন' | 'প' | 'ম' | 'শ' | 'স' | 'হ', 'ন') => true,
+        ('গ' | 'ঘ' | 'ত' | 'দ' | 'ধ' | 'ন' | 'প' | 'ম' | 'শ' | 'স' | 'হ', 'ন') => {
+            true
+        }
         ('গ' | 'হ', 'ণ') => true,
         // Nasal + homorganic stops
         ('ঙ', 'ক' | 'খ' | 'গ' | 'ঘ') => true,
@@ -997,14 +1420,36 @@ mod tests {
         assert_eq!(sonar_cands.first().map(String::as_str), Some("সোনার"));
 
         // IndicCorp V2 (CC-0) expanded vocabulary & equivalence variants:
-        assert_eq!(tr.candidates("dukkho", &dict, 5).first().map(String::as_str), Some("দুঃখ"));
         assert_eq!(
-            tr.candidates("shadhinota", &dict, 5).first().map(String::as_str),
+            tr.candidates("dukkho", &dict, 5)
+                .first()
+                .map(String::as_str),
+            Some("দুঃখ")
+        );
+        assert_eq!(
+            tr.candidates("shadhinota", &dict, 5)
+                .first()
+                .map(String::as_str),
             Some("স্বাধীনতা")
         );
-        assert_eq!(tr.candidates("shokti", &dict, 5).first().map(String::as_str), Some("শক্তি"));
-        assert_eq!(tr.candidates("lalrong", &dict, 5).first().map(String::as_str), Some("লালরং"));
-        assert_eq!(tr.candidates("ongshocched", &dict, 5).first().map(String::as_str), Some("অংশচ্ছেদ"));
+        assert_eq!(
+            tr.candidates("shokti", &dict, 5)
+                .first()
+                .map(String::as_str),
+            Some("শক্তি")
+        );
+        assert_eq!(
+            tr.candidates("lalrong", &dict, 5)
+                .first()
+                .map(String::as_str),
+            Some("লালরং")
+        );
+        assert_eq!(
+            tr.candidates("ongshocched", &dict, 5)
+                .first()
+                .map(String::as_str),
+            Some("অংশচ্ছেদ")
+        );
         assert_eq!(
             tr.candidates("baRi", &dict, 5).first().map(String::as_str),
             Some("বাড\u{09BC}ি")
@@ -1031,17 +1476,51 @@ mod tests {
         assert_eq!(tr.transliterate("bou"), "বউ");
 
         // Casual lowercase `boishakh`/`nouka` still lift `বৈশাখ`/`নৌকা` via dictionary variants
-        assert_eq!(tr.candidates("boishakh", &dict, 5).first().map(String::as_str), Some("বৈশাখ"));
-        assert_eq!(tr.candidates("nouka", &dict, 5).first().map(String::as_str), Some("নৌকা"));
-        assert_eq!(tr.candidates("boi", &dict, 5).first().map(String::as_str), Some("বই"));
-        assert_eq!(tr.candidates("bou", &dict, 5).first().map(String::as_str), Some("বউ"));
+        assert_eq!(
+            tr.candidates("boishakh", &dict, 5)
+                .first()
+                .map(String::as_str),
+            Some("বৈশাখ")
+        );
+        assert_eq!(
+            tr.candidates("nouka", &dict, 5).first().map(String::as_str),
+            Some("নৌকা")
+        );
+        assert_eq!(
+            tr.candidates("boi", &dict, 5).first().map(String::as_str),
+            Some("বই")
+        );
+        assert_eq!(
+            tr.candidates("bou", &dict, 5).first().map(String::as_str),
+            Some("বউ")
+        );
 
         // Multi-site Reph + shortcuts + productive suffix synthesis
-        assert_eq!(tr.candidates("kormokorta", &dict, 5).first().map(String::as_str), Some("কর্মকর্তা"));
-        assert_eq!(tr.candidates("durniti", &dict, 5).first().map(String::as_str), Some("দুর্নীতি"));
-        assert_eq!(tr.candidates("gyan", &dict, 5).first().map(String::as_str), Some("জ্ঞান"));
-        assert_eq!(tr.candidates("byakoron", &dict, 5).first().map(String::as_str), Some("ব্যাকরণ"));
-        assert!(tr.candidates("somossagulo", &dict, 5).contains(&"সমস্যাগুলো".to_owned()));
+        assert_eq!(
+            tr.candidates("kormokorta", &dict, 5)
+                .first()
+                .map(String::as_str),
+            Some("কর্মকর্তা")
+        );
+        assert_eq!(
+            tr.candidates("durniti", &dict, 5)
+                .first()
+                .map(String::as_str),
+            Some("দুর্নীতি")
+        );
+        assert_eq!(
+            tr.candidates("gyan", &dict, 5).first().map(String::as_str),
+            Some("জ্ঞান")
+        );
+        assert_eq!(
+            tr.candidates("byakoron", &dict, 5)
+                .first()
+                .map(String::as_str),
+            Some("ব্যাকরণ")
+        );
+        assert!(tr
+            .candidates("somossagulo", &dict, 5)
+            .contains(&"সমস্যাগুলো".to_owned()));
     }
 
     #[test]
@@ -1067,18 +1546,41 @@ mod tests {
         assert_eq!(tr.transliterate("bOU"), "বৌ");
         assert_eq!(tr.transliterate("ek`i"), "একই");
         assert_eq!(tr.transliterate("`o `a `i `I"), "অ আ ই ঈ");
-        assert_eq!(tr.transliterate("o` a` i` I` e` OI` O` OU` rri`"), " া ি ী ে ৈ ো ৌ ৃ");
+        assert_eq!(
+            tr.transliterate("o` a` i` I` e` OI` O` OU` rri`"),
+            " া ি ী ে ৈ ো ৌ ৃ"
+        );
 
         // Case-insensitive non-special capitals & q->ক (PDF + Avro 5)
         assert_eq!(tr.transliterate("Amar"), "আমার");
         assert_eq!(tr.transliterate("Bangladesh"), "বাংলাদেশ");
         assert_eq!(tr.transliterate("Khulna"), "খুলনা");
         assert_eq!(tr.transliterate("Kolkata"), "কল\u{09CD}কাতা");
-        assert_eq!(tr.candidates("Kolkata", &Dict::embedded(), 5).first().map(String::as_str), Some("কলকাতা"));
+        assert_eq!(
+            tr.candidates("Kolkata", &Dict::embedded(), 5)
+                .first()
+                .map(String::as_str),
+            Some("কলকাতা")
+        );
         assert_eq!(tr.transliterate("Feni Pabna GOpal"), "ফেনি পাবনা গোপাল");
-        assert_eq!(tr.candidates("Gopal", &Dict::embedded(), 5).first().map(String::as_str), Some("গোপাল"));
-        assert_eq!(tr.candidates("kinte", &Dict::embedded(), 5).first().map(String::as_str), Some("কিনতে"));
-        assert_eq!(tr.candidates("ekTa", &Dict::embedded(), 5).first().map(String::as_str), Some("একটা"));
+        assert_eq!(
+            tr.candidates("Gopal", &Dict::embedded(), 5)
+                .first()
+                .map(String::as_str),
+            Some("গোপাল")
+        );
+        assert_eq!(
+            tr.candidates("kinte", &Dict::embedded(), 5)
+                .first()
+                .map(String::as_str),
+            Some("কিনতে")
+        );
+        assert_eq!(
+            tr.candidates("ekTa", &Dict::embedded(), 5)
+                .first()
+                .map(String::as_str),
+            Some("একটা")
+        );
         assert_eq!(tr.transliterate("qurani Q"), "কুরানি ক");
 
         // Rule 2 & 3 Consonants, z/Z/J/c/ch/y/Y/w/t`` (PDF pp. 6-8)
@@ -1117,7 +1619,9 @@ mod tests {
         assert_eq!(tr.transliterate("sombol"), "সম্বল");
         assert_eq!(tr.transliterate("ag`lano"), "আগলান");
         assert_eq!(tr.transliterate("ag`lanO"), "আগলানো");
-        assert!(tr.candidates("ag`lano", &Dict::embedded(), 5).contains(&"আগলানো".to_owned()));
+        assert!(tr
+            .candidates("ag`lano", &Dict::embedded(), 5)
+            .contains(&"আগলানো".to_owned()));
         assert_eq!(tr.transliterate("ek`Ta"), "একটা");
         assert_eq!(tr.transliterate("am`ra"), "আমরা");
         assert_eq!(tr.transliterate("glOb"), "গ্লোব");
@@ -1125,55 +1629,225 @@ mod tests {
 
         // Full PDF Table Sample across all cluster groups (pages 14-17)
         for (roman, bn) in [
-            ("kk", "ক্ক"), ("kT", "ক্ট"), ("kt", "ক্ত"), ("ktr", "ক্ত্র"), ("kw", "ক্ব"),
-            ("km", "ক্ম"), ("ky", "ক্য"), ("kr", "ক্র"), ("kl", "ক্ল"), ("kkh", "ক্ষ"),
-            ("kx", "ক্ষ"), ("kkhw", "ক্ষ্ব"), ("kkhN", "ক্ষ্ণ"), ("kkhm", "ক্ষ্ম"),
-            ("kkhy", "ক্ষ্য"), ("ks", "ক্স"), ("khy", "খ্য"), ("khr", "খ্র"),
-            ("gN", "গ্ণ"), ("gdh", "গ্ধ"), ("gn", "গ্ন"), ("gny", "গ্ন্য"), ("gw", "গ্ব"),
-            ("gm", "গ্ম"), ("gy", "গ্য"), ("gr", "গ্র"), ("gl", "গ্ল"),
-            ("ghn", "ঘ্ন"), ("ghy", "ঘ্য"), ("ghr", "ঘ্র"),
-            ("nk", "ঙ্ক"), ("Ngk", "ঙ্ক"), ("Ngkkh", "ঙ্ক্ষ"), ("Ngkh", "ঙ্খ"),
-            ("Ngg", "ঙ্গ"), ("Nggy", "ঙ্গ্য"), ("Nggh", "ঙ্ঘ"), ("Ngghr", "ঙ্ঘ্র"),
-            ("Ngm", "ঙ্ম"), ("cc", "চ্চ"), ("cch", "চ্ছ"), ("cchw", "চ্ছ্ব"),
-            ("cchr", "চ্ছ্র"), ("cNG", "চ্ঞ"), ("cy", "চ্য"),
-            ("jj", "জ্জ"), ("jjw", "জ্জ্ব"), ("jjh", "জ্ঝ"), ("gg", "জ্ঞ"),
-            ("jNG", "জ্ঞ"), ("jw", "জ্ব"), ("jy", "জ্য"), ("jr", "জ্র"),
-            ("nc", "ঞ্চ"), ("nch", "ঞ্ছ"), ("nj", "ঞ্জ"), ("njh", "ঞ্ঝ"),
-            ("TT", "ট্ট"), ("Tw", "ট্ব"), ("Tm", "ট্ম"), ("Ty", "ট্য"), ("Tr", "ট্র"),
-            ("DD", "ড্ড"), ("Dy", "ড্য"), ("Dr", "ড্র"), ("Dhy", "ঢ্য"), ("Dhr", "ঢ্র"),
-            ("NT", "ণ্ট"), ("NTh", "ণ্ঠ"), ("ND", "ণ্ড"), ("NDr", "ণ্ড্র"), ("NDh", "ণ্ঢ"),
-            ("Nn", "ণ্ণ"), ("Nw", "ণ্ব"), ("Nm", "ণ্ম"), ("Ny", "ণ্য"),
-            ("tt", "ত্ত"), ("ttw", "ত্ত্ব"), ("tth", "ত্থ"), ("tn", "ত্ন"), ("tw", "ত্ব"),
-            ("tm", "ত্ম"), ("tmy", "ত্ম্য"), ("ty", "ত্য"), ("tr", "ত্র"),
-            ("thw", "থ্ব"), ("thy", "থ্য"), ("thr", "থ্র"),
-            ("dg", "দ্গ"), ("dgh", "দ্ঘ"), ("dd", "দ্দ"), ("ddw", "দ্দ্ব"), ("ddh", "দ্ধ"),
-            ("dw", "দ্ব"), ("dv", "দ্ভ"), ("dbh", "দ্ভ"), ("dm", "দ্ম"), ("dy", "দ্য"), ("dr", "দ্র"),
-            ("dhn", "ধ্ন"), ("dhw", "ধ্ব"), ("dhm", "ধ্ম"), ("dhy", "ধ্য"), ("dhr", "ধ্র"),
-            ("nT", "ন্ট"), ("nTh", "ন্ঠ"), ("nD", "ন্ড"), ("nt", "ন্ত"), ("ntw", "ন্ত্ব"),
-            ("ntr", "ন্ত্র"), ("nth", "ন্থ"), ("nd", "ন্দ"), ("ndw", "ন্দ্ব"), ("ndr", "ন্দ্র"),
-            ("ndh", "ন্ধ"), ("ndhr", "ন্ধ্র"), ("nn", "ন্ন"), ("nw", "ন্ব"), ("nm", "ন্ম"),
-            ("ny", "ন্য"), ("ns", "ন্স"),
-            ("pT", "প্ট"), ("pt", "প্ত"), ("pn", "প্ন"), ("pp", "প্প"), ("py", "প্য"),
-            ("pr", "প্র"), ("pl", "প্ল"), ("ps", "প্স"), ("fr", "ফ্র"), ("fl", "ফ্ল"),
-            ("bj", "ব্জ"), ("bd", "ব্দ"), ("bdh", "ব্ধ"), ("bb", "ব্ব"), ("by", "ব্য"),
-            ("br", "ব্র"), ("bl", "ব্ল"), ("vy", "ভ্য"), ("vr", "ভ্র"), ("vl", "ভ্ল"),
-            ("mth", "ম্থ"), ("mn", "ম্ন"), ("mp", "ম্প"), ("mpr", "ম্প্র"), ("mf", "ম্ফ"),
-            ("mb", "ম্ব"), ("mv", "ম্ভ"), ("mvr", "ম্ভ্র"), ("mm", "ম্ম"), ("my", "ম্য"),
-            ("mr", "ম্র"), ("ml", "ম্ল"), ("zy", "য্য"),
-            ("lk", "ল্ক"), ("lg", "ল্গ"), ("lT", "ল্ট"), ("lD", "ল্ড"), ("ldh", "ল্ধ"),
-            ("lp", "ল্প"), ("lb", "ল্ব"), ("lv", "ল্ভ"), ("lm", "ল্ম"), ("ly", "ল্য"), ("ll", "ল্ল"),
-            ("shc", "শ্চ"), ("Sc", "শ্চ"), ("shch", "শ্ছ"), ("Sch", "শ্ছ"), ("sht", "শ্ত"),
-            ("shn", "শ্ন"), ("shw", "শ্ব"), ("shm", "শ্ম"), ("shy", "শ্য"), ("shr", "শ্র"), ("shl", "শ্ল"),
-            ("Shk", "ষ্ক"), ("Shkr", "ষ্ক্র"), ("ShT", "ষ্ট"), ("ShTr", "ষ্ট্র"), ("ShTh", "ষ্ঠ"),
-            ("ShThy", "ষ্ঠ্য"), ("ShN", "ষ্ণ"), ("Shp", "ষ্প"), ("Shpr", "ষ্প্র"), ("Shph", "ষ্ফ"),
-            ("Shw", "ষ্ব"), ("Shm", "ষ্ম"),
-            ("sk", "স্ক"), ("skr", "স্ক্র"), ("sT", "স্ট"), ("sTr", "স্ট্র"), ("skh", "স্খ"),
-            ("st", "স্ত"), ("stw", "স্ত্ব"), ("sty", "স্ত্য"), ("sth", "স্থ"), ("sthy", "স্থ্য"),
-            ("sn", "স্ন"), ("sp", "স্প"), ("sf", "স্ফ"), ("sw", "স্ব"), ("sm", "স্ম"),
-            ("sy", "স্য"), ("sr", "স্র"), ("sl", "স্ল"), ("skl", "স্ক্ল"),
-            ("hN", "হ্ণ"), ("hn", "হ্ন"), ("hw", "হ্ব"), ("hm", "হ্ম"), ("hy", "হ্য"),
-            ("hr", "হ্র"), ("hl", "হ্ল"), ("hrri", "হৃ"), ("rrky", "র্ক্য"),
-            ("ucchrito", "উচ্ছ্রিত"), ("bighno", "বিঘ্ন"), ("prrithwI", "পৃথ্বী"),
+            ("kk", "ক্ক"),
+            ("kT", "ক্ট"),
+            ("kt", "ক্ত"),
+            ("ktr", "ক্ত্র"),
+            ("kw", "ক্ব"),
+            ("km", "ক্ম"),
+            ("ky", "ক্য"),
+            ("kr", "ক্র"),
+            ("kl", "ক্ল"),
+            ("kkh", "ক্ষ"),
+            ("kx", "ক্ষ"),
+            ("kkhw", "ক্ষ্ব"),
+            ("kkhN", "ক্ষ্ণ"),
+            ("kkhm", "ক্ষ্ম"),
+            ("kkhy", "ক্ষ্য"),
+            ("ks", "ক্স"),
+            ("khy", "খ্য"),
+            ("khr", "খ্র"),
+            ("gN", "গ্ণ"),
+            ("gdh", "গ্ধ"),
+            ("gn", "গ্ন"),
+            ("gny", "গ্ন্য"),
+            ("gw", "গ্ব"),
+            ("gm", "গ্ম"),
+            ("gy", "গ্য"),
+            ("gr", "গ্র"),
+            ("gl", "গ্ল"),
+            ("ghn", "ঘ্ন"),
+            ("ghy", "ঘ্য"),
+            ("ghr", "ঘ্র"),
+            ("nk", "ঙ্ক"),
+            ("Ngk", "ঙ্ক"),
+            ("Ngkkh", "ঙ্ক্ষ"),
+            ("Ngkh", "ঙ্খ"),
+            ("Ngg", "ঙ্গ"),
+            ("Nggy", "ঙ্গ্য"),
+            ("Nggh", "ঙ্ঘ"),
+            ("Ngghr", "ঙ্ঘ্র"),
+            ("Ngm", "ঙ্ম"),
+            ("cc", "চ্চ"),
+            ("cch", "চ্ছ"),
+            ("cchw", "চ্ছ্ব"),
+            ("cchr", "চ্ছ্র"),
+            ("cNG", "চ্ঞ"),
+            ("cy", "চ্য"),
+            ("jj", "জ্জ"),
+            ("jjw", "জ্জ্ব"),
+            ("jjh", "জ্ঝ"),
+            ("gg", "জ্ঞ"),
+            ("jNG", "জ্ঞ"),
+            ("jw", "জ্ব"),
+            ("jy", "জ্য"),
+            ("jr", "জ্র"),
+            ("nc", "ঞ্চ"),
+            ("nch", "ঞ্ছ"),
+            ("nj", "ঞ্জ"),
+            ("njh", "ঞ্ঝ"),
+            ("TT", "ট্ট"),
+            ("Tw", "ট্ব"),
+            ("Tm", "ট্ম"),
+            ("Ty", "ট্য"),
+            ("Tr", "ট্র"),
+            ("DD", "ড্ড"),
+            ("Dy", "ড্য"),
+            ("Dr", "ড্র"),
+            ("Dhy", "ঢ্য"),
+            ("Dhr", "ঢ্র"),
+            ("NT", "ণ্ট"),
+            ("NTh", "ণ্ঠ"),
+            ("ND", "ণ্ড"),
+            ("NDr", "ণ্ড্র"),
+            ("NDh", "ণ্ঢ"),
+            ("Nn", "ণ্ণ"),
+            ("Nw", "ণ্ব"),
+            ("Nm", "ণ্ম"),
+            ("Ny", "ণ্য"),
+            ("tt", "ত্ত"),
+            ("ttw", "ত্ত্ব"),
+            ("tth", "ত্থ"),
+            ("tn", "ত্ন"),
+            ("tw", "ত্ব"),
+            ("tm", "ত্ম"),
+            ("tmy", "ত্ম্য"),
+            ("ty", "ত্য"),
+            ("tr", "ত্র"),
+            ("thw", "থ্ব"),
+            ("thy", "থ্য"),
+            ("thr", "থ্র"),
+            ("dg", "দ্গ"),
+            ("dgh", "দ্ঘ"),
+            ("dd", "দ্দ"),
+            ("ddw", "দ্দ্ব"),
+            ("ddh", "দ্ধ"),
+            ("dw", "দ্ব"),
+            ("dv", "দ্ভ"),
+            ("dbh", "দ্ভ"),
+            ("dm", "দ্ম"),
+            ("dy", "দ্য"),
+            ("dr", "দ্র"),
+            ("dhn", "ধ্ন"),
+            ("dhw", "ধ্ব"),
+            ("dhm", "ধ্ম"),
+            ("dhy", "ধ্য"),
+            ("dhr", "ধ্র"),
+            ("nT", "ন্ট"),
+            ("nTh", "ন্ঠ"),
+            ("nD", "ন্ড"),
+            ("nt", "ন্ত"),
+            ("ntw", "ন্ত্ব"),
+            ("ntr", "ন্ত্র"),
+            ("nth", "ন্থ"),
+            ("nd", "ন্দ"),
+            ("ndw", "ন্দ্ব"),
+            ("ndr", "ন্দ্র"),
+            ("ndh", "ন্ধ"),
+            ("ndhr", "ন্ধ্র"),
+            ("nn", "ন্ন"),
+            ("nw", "ন্ব"),
+            ("nm", "ন্ম"),
+            ("ny", "ন্য"),
+            ("ns", "ন্স"),
+            ("pT", "প্ট"),
+            ("pt", "প্ত"),
+            ("pn", "প্ন"),
+            ("pp", "প্প"),
+            ("py", "প্য"),
+            ("pr", "প্র"),
+            ("pl", "প্ল"),
+            ("ps", "প্স"),
+            ("fr", "ফ্র"),
+            ("fl", "ফ্ল"),
+            ("bj", "ব্জ"),
+            ("bd", "ব্দ"),
+            ("bdh", "ব্ধ"),
+            ("bb", "ব্ব"),
+            ("by", "ব্য"),
+            ("br", "ব্র"),
+            ("bl", "ব্ল"),
+            ("vy", "ভ্য"),
+            ("vr", "ভ্র"),
+            ("vl", "ভ্ল"),
+            ("mth", "ম্থ"),
+            ("mn", "ম্ন"),
+            ("mp", "ম্প"),
+            ("mpr", "ম্প্র"),
+            ("mf", "ম্ফ"),
+            ("mb", "ম্ব"),
+            ("mv", "ম্ভ"),
+            ("mvr", "ম্ভ্র"),
+            ("mm", "ম্ম"),
+            ("my", "ম্য"),
+            ("mr", "ম্র"),
+            ("ml", "ম্ল"),
+            ("zy", "য্য"),
+            ("lk", "ল্ক"),
+            ("lg", "ল্গ"),
+            ("lT", "ল্ট"),
+            ("lD", "ল্ড"),
+            ("ldh", "ল্ধ"),
+            ("lp", "ল্প"),
+            ("lb", "ল্ব"),
+            ("lv", "ল্ভ"),
+            ("lm", "ল্ম"),
+            ("ly", "ল্য"),
+            ("ll", "ল্ল"),
+            ("shc", "শ্চ"),
+            ("Sc", "শ্চ"),
+            ("shch", "শ্ছ"),
+            ("Sch", "শ্ছ"),
+            ("sht", "শ্ত"),
+            ("shn", "শ্ন"),
+            ("shw", "শ্ব"),
+            ("shm", "শ্ম"),
+            ("shy", "শ্য"),
+            ("shr", "শ্র"),
+            ("shl", "শ্ল"),
+            ("Shk", "ষ্ক"),
+            ("Shkr", "ষ্ক্র"),
+            ("ShT", "ষ্ট"),
+            ("ShTr", "ষ্ট্র"),
+            ("ShTh", "ষ্ঠ"),
+            ("ShThy", "ষ্ঠ্য"),
+            ("ShN", "ষ্ণ"),
+            ("Shp", "ষ্প"),
+            ("Shpr", "ষ্প্র"),
+            ("Shph", "ষ্ফ"),
+            ("Shw", "ষ্ব"),
+            ("Shm", "ষ্ম"),
+            ("sk", "স্ক"),
+            ("skr", "স্ক্র"),
+            ("sT", "স্ট"),
+            ("sTr", "স্ট্র"),
+            ("skh", "স্খ"),
+            ("st", "স্ত"),
+            ("stw", "স্ত্ব"),
+            ("sty", "স্ত্য"),
+            ("sth", "স্থ"),
+            ("sthy", "স্থ্য"),
+            ("sn", "স্ন"),
+            ("sp", "স্প"),
+            ("sf", "স্ফ"),
+            ("sw", "স্ব"),
+            ("sm", "স্ম"),
+            ("sy", "স্য"),
+            ("sr", "স্র"),
+            ("sl", "স্ল"),
+            ("skl", "স্ক্ল"),
+            ("hN", "হ্ণ"),
+            ("hn", "হ্ন"),
+            ("hw", "হ্ব"),
+            ("hm", "হ্ম"),
+            ("hy", "হ্য"),
+            ("hr", "হ্র"),
+            ("hl", "হ্ল"),
+            ("hrri", "হৃ"),
+            ("rrky", "র্ক্য"),
+            ("ucchrito", "উচ্ছ্রিত"),
+            ("bighno", "বিঘ্ন"),
+            ("prrithwI", "পৃথ্বী"),
         ] {
             assert_eq!(tr.transliterate(roman), bn, "failed for cluster `{roman}`");
         }

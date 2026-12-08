@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use sha2::{Digest, Sha256};
 
 use crate::error::VoiceError;
-use crate::pure_fetch::{extract_tar_bz2, fetch_url_to_file, MAX_MODEL_DOWNLOAD_BYTES};
+use crate::pure_fetch::{MAX_MODEL_DOWNLOAD_BYTES, extract_tar_bz2, fetch_url_to_file};
 
 /// Offline model bundle descriptor strictly using permissive (`MIT` / `Apache-2.0`) weights.
 #[derive(Debug, Clone, PartialEq, Eq)]

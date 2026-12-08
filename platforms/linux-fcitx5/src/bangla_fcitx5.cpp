@@ -288,6 +288,7 @@ void BanglaEnginePlugin::keyEvent(const fcitx::InputMethodEntry& entry, fcitx::K
         return;
     }
     session->setLastVoiceChars(0);
+    bangla_engine_reload_default_config(session->handle());
 
     const uint8_t entryLayout = layoutFromEntry(entry);
     if (session->updateEntryLayout(entryLayout)) {

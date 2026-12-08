@@ -1,0 +1,52 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Shadhin: Build All",
+      "type": "shell",
+      "command": "make build",
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "problemMatcher": ["$rustc"]
+    },
+    {
+      "label": "Shadhin: Build GUI (shadhin)",
+      "type": "shell",
+      "command": "make build-gui",
+      "group": "build",
+      "problemMatcher": ["$rustc"]
+    },
+    {
+      "label": "Shadhin: Run Full 7-Gate Suite (test-full)",
+      "type": "shell",
+      "command": "make test-full",
+      "group": {
+        "kind": "test",
+        "isDefault": true
+      },
+      "problemMatcher": ["$rustc"]
+    },
+    {
+      "label": "Shadhin: Run Core & FFI Tests",
+      "type": "shell",
+      "command": "make test-core && make ffi-smoke",
+      "group": "test",
+      "problemMatcher": ["$rustc"]
+    },
+    {
+      "label": "Shadhin: Build & Test Fcitx5 C++20 Addon",
+      "type": "shell",
+      "command": "make build-fcitx5 && make test-fcitx5",
+      "group": "test",
+      "problemMatcher": ["$gcc"]
+    },
+    {
+      "label": "Shadhin: Quick CI & Security Audits",
+      "type": "shell",
+      "command": "make check && make license-audit && make audit",
+      "problemMatcher": ["$rustc"]
+    }
+  ]
+}

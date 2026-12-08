@@ -21,6 +21,7 @@ pub const BANGLA_CMD_NONE: i32 = 0;
 pub const BANGLA_CMD_TOGGLE_VOICE: i32 = 1;
 pub const BANGLA_CMD_TOGGLE_TOPBAR: i32 = 2;
 pub const BANGLA_CMD_OPEN_LAYOUT_VIEWER: i32 = 3;
+pub const BANGLA_CMD_OPEN_EMOJI_PICKER: i32 = 4;
 
 /// C-compatible input key event.
 #[repr(C)]
@@ -72,7 +73,8 @@ pub struct BanglaEngine {
     last_config_mtime: Option<SystemTime>,
     preedit_buf: Vec<u8>,
     commit_buf: Vec<u8>,
-    candidate_bufs: Vec<Vec<u8>>,
+    candidate_arena: Vec<u8>,
+    candidate_ranges: Vec<(usize, usize)>,
 }
 
 impl BanglaEngine {
@@ -82,22 +84,29 @@ impl BanglaEngine {
         Self {
             inner,
             last_config_mtime,
-            preedit_buf: Vec::new(),
-            commit_buf: Vec::new(),
-            candidate_bufs: Vec::new(),
+            preedit_buf: Vec::with_capacity(128),
+            commit_buf: Vec::with_capacity(128),
+            candidate_arena: Vec::with_capacity(512),
+            candidate_ranges: Vec::with_capacity(10),
         }
     }
 
     fn sync_output(&mut self, action: EngineAction) -> BanglaOutput {
         self.preedit_buf.clear();
-        self.preedit_buf.extend_from_slice(action.preedit.as_bytes());
+        self.preedit_buf
+            .extend_from_slice(action.preedit.as_bytes());
 
         self.commit_buf.clear();
         self.commit_buf.extend_from_slice(action.commit.as_bytes());
 
-        self.candidate_bufs.clear();
+        self.candidate_arena.clear();
+        self.candidate_ranges.clear();
         for cand in &action.candidates {
-            self.candidate_bufs.push(cand.as_bytes().to_vec());
+            let bytes = cand.as_bytes();
+            let start = self.candidate_arena.len();
+            self.candidate_arena.extend_from_slice(bytes);
+            let end = self.candidate_arena.len();
+            self.candidate_ranges.push((start, end));
         }
 
         BanglaOutput {
@@ -115,7 +124,7 @@ impl BanglaEngine {
                 self.commit_buf.as_ptr()
             },
             commit_len: self.commit_buf.len(),
-            candidate_count: self.candidate_bufs.len(),
+            candidate_count: self.candidate_ranges.len(),
             selected_candidate: action.selected_candidate,
             cursor_chars: action.cursor_chars,
         }
@@ -180,10 +189,7 @@ pub unsafe extern "C" fn bangla_engine_free(engine: *mut BanglaEngine) {
 /// # Safety
 /// `engine` must be a valid non-null pointer to `BanglaEngine`.
 #[no_mangle]
-pub unsafe extern "C" fn bangla_engine_set_layout(
-    engine: *mut BanglaEngine,
-    layout: u8,
-) -> i32 {
+pub unsafe extern "C" fn bangla_engine_set_layout(engine: *mut BanglaEngine, layout: u8) -> i32 {
     catch_unwind(AssertUnwindSafe(|| {
         if engine.is_null() {
             return BANGLA_ERR_NULL;
@@ -278,7 +284,7 @@ pub unsafe extern "C" fn bangla_engine_set_bangla_mode_with_output(
 }
 
 /// Returns a `BANGLA_CMD_*` constant matching configured non-text host hotkeys
-/// (`voice_hotkey`, `toggle_topbar_hotkey`, `layout_viewer_hotkey`), or `< 0` on error.
+/// (`voice_hotkey`, `toggle_topbar_hotkey`, `layout_viewer_hotkey`, `emoji_picker_hotkey`), or `< 0` on error.
 ///
 /// # Safety
 /// `engine` must be a valid non-null pointer to `BanglaEngine`.
@@ -304,6 +310,7 @@ pub unsafe extern "C" fn bangla_engine_match_host_command(
             Some(VoiceInboundCommand::ToggleListening) => BANGLA_CMD_TOGGLE_VOICE,
             Some(VoiceInboundCommand::ToggleTopBar) => BANGLA_CMD_TOGGLE_TOPBAR,
             Some(VoiceInboundCommand::OpenLayoutViewer) => BANGLA_CMD_OPEN_LAYOUT_VIEWER,
+            Some(VoiceInboundCommand::OpenEmojiPicker) => BANGLA_CMD_OPEN_EMOJI_PICKER,
             None => BANGLA_CMD_NONE,
         }
     }))
@@ -397,9 +404,7 @@ pub unsafe extern "C" fn bangla_engine_reset(engine: *mut BanglaEngine) -> Bangl
 /// # Safety
 /// `engine` must be a valid non-null pointer to `BanglaEngine`.
 #[no_mangle]
-pub unsafe extern "C" fn bangla_engine_commit_preedit(
-    engine: *mut BanglaEngine,
-) -> BanglaOutput {
+pub unsafe extern "C" fn bangla_engine_commit_preedit(engine: *mut BanglaEngine) -> BanglaOutput {
     catch_unwind(AssertUnwindSafe(|| {
         if engine.is_null() {
             return error_output(BANGLA_ERR_NULL);
@@ -725,7 +730,11 @@ pub unsafe extern "C" fn bangla_engine_get_candidate(
         }
         // SAFETY: Caller guarantees valid pointer to `engine` and `out_len`.
         let handle = unsafe { &*engine };
-        let Some(buf) = handle.candidate_bufs.get(index) else {
+        let Some(&(start, end)) = handle.candidate_ranges.get(index) else {
+            unsafe { *out_len = 0 };
+            return ptr::null();
+        };
+        let Some(buf) = handle.candidate_arena.get(start..end) else {
             unsafe { *out_len = 0 };
             return ptr::null();
         };
@@ -953,7 +962,10 @@ mod tests {
             )
         };
         assert_eq!(out.status, BANGLA_ERR_NULL);
-        assert_eq!(unsafe { bangla_engine_set_layout(ptr::null_mut(), 0) }, BANGLA_ERR_NULL);
+        assert_eq!(
+            unsafe { bangla_engine_set_layout(ptr::null_mut(), 0) },
+            BANGLA_ERR_NULL
+        );
         assert_eq!(
             unsafe { bangla_engine_add_user_word(ptr::null_mut(), ptr::null(), 1) },
             BANGLA_ERR_NULL
@@ -1005,9 +1017,7 @@ mod tests {
         let roman = std::ffi::CString::new("tyvm").expect("cstr");
         let bangla = std::ffi::CString::new("অনেক ধন্যবাদ").expect("cstr");
         assert_eq!(
-            unsafe {
-                bangla_engine_add_autocorrect_rule(engine, roman.as_ptr(), bangla.as_ptr())
-            },
+            unsafe { bangla_engine_add_autocorrect_rule(engine, roman.as_ptr(), bangla.as_ptr()) },
             BANGLA_OK
         );
 
@@ -1036,8 +1046,10 @@ mod tests {
             BANGLA_OK
         );
 
-        let cache_dir = std::env::temp_dir().join(format!("bangla_ffi_cache_{}", std::process::id()));
-        let cache_cstr = std::ffi::CString::new(cache_dir.to_string_lossy().as_ref()).expect("cstr");
+        let cache_dir =
+            std::env::temp_dir().join(format!("bangla_ffi_cache_{}", std::process::id()));
+        let cache_cstr =
+            std::ffi::CString::new(cache_dir.to_string_lossy().as_ref()).expect("cstr");
         assert_eq!(
             unsafe { bangla_engine_set_cache_dir(engine, cache_cstr.as_ptr()) },
             BANGLA_OK
@@ -1049,7 +1061,10 @@ mod tests {
                 modifiers: 0,
                 is_press: 1,
             };
-            assert_eq!(unsafe { bangla_engine_process_key(engine, kev) }.status, BANGLA_OK);
+            assert_eq!(
+                unsafe { bangla_engine_process_key(engine, kev) }.status,
+                BANGLA_OK
+            );
         }
         assert_eq!(unsafe { bangla_engine_flush_cache(engine) }, BANGLA_OK);
         let (mut u, mut bi, mut tri, mut bytes) = (0u64, 0u64, 0u64, 0u64);
@@ -1058,7 +1073,10 @@ mod tests {
             BANGLA_OK
         );
         assert!(u >= 1 && bytes > 20);
-        assert_eq!(unsafe { bangla_engine_clear_learned_cache(engine) }, BANGLA_OK);
+        assert_eq!(
+            unsafe { bangla_engine_clear_learned_cache(engine) },
+            BANGLA_OK
+        );
         assert_eq!(
             unsafe { bangla_engine_cache_stats(engine, &mut u, &mut bi, &mut tri, &mut bytes) },
             BANGLA_OK
@@ -1066,9 +1084,31 @@ mod tests {
         assert_eq!(u, 0);
         let _ = std::fs::remove_dir_all(&cache_dir);
 
+        // Verify Ctrl+Alt+E emoji picker host hotkey and F12 mode toggle over C ABI.
+        let default_ini = b"emoji_picker_hotkey=Ctrl+Alt+E\n";
+        assert_eq!(
+            unsafe {
+                bangla_engine_apply_config_ini_utf8(engine, default_ini.as_ptr(), default_ini.len())
+            },
+            BANGLA_OK
+        );
+        let ctrl_alt_e = BanglaKeyEvent {
+            keyval: 0,
+            ascii: b'e',
+            modifiers: (1 << 1) | (1 << 2),
+            is_press: 1,
+        };
+        assert_eq!(
+            unsafe { bangla_engine_match_host_command(engine, ctrl_alt_e) },
+            BANGLA_CMD_OPEN_EMOJI_PICKER
+        );
+
         // Verify F12 mode toggle & mode getters/setters over C ABI.
         assert_eq!(unsafe { bangla_engine_get_bangla_mode(engine) }, 1);
-        assert_eq!(unsafe { bangla_engine_set_bangla_mode(engine, 0) }, BANGLA_OK);
+        assert_eq!(
+            unsafe { bangla_engine_set_bangla_mode(engine, 0) },
+            BANGLA_OK
+        );
         assert_eq!(unsafe { bangla_engine_get_bangla_mode(engine) }, 0);
         let en_out = unsafe {
             bangla_engine_process_key(
@@ -1106,7 +1146,10 @@ mod tests {
             unsafe { bangla_engine_clear_overlay_fst(ptr::null_mut()) },
             BANGLA_ERR_NULL
         );
-        assert_eq!(unsafe { bangla_engine_clear_overlay_fst(engine) }, BANGLA_OK);
+        assert_eq!(
+            unsafe { bangla_engine_clear_overlay_fst(engine) },
+            BANGLA_OK
+        );
 
         unsafe { bangla_engine_free(engine) };
     }

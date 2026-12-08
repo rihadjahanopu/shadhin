@@ -118,7 +118,10 @@ fn main() {
 
     let libs = [
         ("libxcb.so", &["libxcb.so.1", "libxcb.so"][..]),
-        ("libxkbcommon.so", &["libxkbcommon.so.0", "libxkbcommon.so"][..]),
+        (
+            "libxkbcommon.so",
+            &["libxkbcommon.so.0", "libxkbcommon.so"][..],
+        ),
         (
             "libxkbcommon-x11.so",
             &["libxkbcommon-x11.so.0", "libxkbcommon-x11.so"][..],

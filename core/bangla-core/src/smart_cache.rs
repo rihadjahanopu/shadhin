@@ -188,7 +188,9 @@ impl SmartCache {
     /// Decodes a `BNWC0002` binary payload, validating header magic, length, and CRC32.
     pub fn decode_bytes(bytes: &[u8]) -> Result<Self, BanglaError> {
         if bytes.len() < HEADER_BYTES || bytes.len() > MAX_CACHE_FILE_BYTES {
-            return Err(BanglaError::InvalidDictionary("invalid smart cache header size"));
+            return Err(BanglaError::InvalidDictionary(
+                "invalid smart cache header size",
+            ));
         }
         if &bytes[..8] != SMART_CACHE_MAGIC {
             return Err(BanglaError::InvalidDictionary("missing BNWC0002 header"));
@@ -197,10 +199,14 @@ impl SmartCache {
         let expected_crc = u32::from_le_bytes([bytes[12], bytes[13], bytes[14], bytes[15]]);
         let end = HEADER_BYTES
             .checked_add(payload_len)
-            .ok_or(BanglaError::InvalidDictionary("smart cache payload length overflow"))?;
+            .ok_or(BanglaError::InvalidDictionary(
+                "smart cache payload length overflow",
+            ))?;
         let payload = bytes
             .get(HEADER_BYTES..end)
-            .ok_or(BanglaError::InvalidDictionary("truncated smart cache payload"))?;
+            .ok_or(BanglaError::InvalidDictionary(
+                "truncated smart cache payload",
+            ))?;
         if payload.len() != bytes.len() - HEADER_BYTES || crc32_ieee(payload) != expected_crc {
             return Err(BanglaError::InvalidDictionary("smart cache CRC32 mismatch"));
         }
@@ -271,7 +277,11 @@ impl SmartCache {
         }
         let u_entry = self.unigrams.entry(w.to_owned()).or_default();
         bump_entry(u_entry, 1, delta, now_secs);
-        let d_u = self.pending_deltas.unigrams.entry(w.to_owned()).or_default();
+        let d_u = self
+            .pending_deltas
+            .unigrams
+            .entry(w.to_owned())
+            .or_default();
         d_u.0 = d_u.0.saturating_add(1);
         d_u.1 += delta;
         d_u.2 = d_u.2.max(now_secs);
@@ -448,7 +458,12 @@ impl SmartCache {
     }
 
     /// Returns `O(log N)` prefix matches from personal cached words sorted by frecency.
-    pub fn prefix_matches(&mut self, prefix: &str, limit: usize, now_secs: u64) -> Vec<(String, f32)> {
+    pub fn prefix_matches(
+        &mut self,
+        prefix: &str,
+        limit: usize,
+        now_secs: u64,
+    ) -> Vec<(String, f32)> {
         let folded = fold_bengali_key(prefix.trim());
         let p = folded.as_ref();
         if p.is_empty() || limit == 0 || self.unigrams.is_empty() {
@@ -569,7 +584,10 @@ pub fn is_learnable_token(word: &str) -> bool {
         if ch.is_whitespace() || ch.is_control() || ch.is_ascii_digit() {
             return false;
         }
-        if matches!(ch, '@' | '/' | '\\' | '`' | '~' | '#' | '$' | '%' | '^' | '*' | '=' | '+') {
+        if matches!(
+            ch,
+            '@' | '/' | '\\' | '`' | '~' | '#' | '$' | '%' | '^' | '*' | '=' | '+'
+        ) {
             return false;
         }
         if is_bengali_letter(ch) {
@@ -606,7 +624,11 @@ fn bump_entry(entry: &mut LearnedEntry, add_count: u32, add_score: f32, now_secs
         0.0
     } else {
         let decayed = decayed_score_at(entry, now_secs);
-        if decayed.is_finite() { decayed } else { 0.0 }
+        if decayed.is_finite() {
+            decayed
+        } else {
+            0.0
+        }
     };
     let delta = if add_score.is_finite() {
         add_score.max(0.0)
@@ -667,11 +689,15 @@ impl<'a> ByteReader<'a> {
         let end = self
             .pos
             .checked_add(n)
-            .ok_or(BanglaError::InvalidDictionary("smart cache offset overflow"))?;
+            .ok_or(BanglaError::InvalidDictionary(
+                "smart cache offset overflow",
+            ))?;
         let s = self
             .buf
             .get(self.pos..end)
-            .ok_or(BanglaError::InvalidDictionary("truncated smart cache entry"))?;
+            .ok_or(BanglaError::InvalidDictionary(
+                "truncated smart cache entry",
+            ))?;
         self.pos = end;
         Ok(s)
     }
@@ -702,7 +728,9 @@ impl<'a> ByteReader<'a> {
     fn read_str(&mut self) -> Result<String, BanglaError> {
         let len = usize::from(self.read_u16()?);
         if len > MAX_TOKEN_BYTES * 2 {
-            return Err(BanglaError::InvalidDictionary("oversized smart cache token"));
+            return Err(BanglaError::InvalidDictionary(
+                "oversized smart cache token",
+            ));
         }
         let bytes = self.take(len)?;
         std::str::from_utf8(bytes)
@@ -797,7 +825,8 @@ mod tests {
         a.save_to_path(&path).expect("process A saves ঢাকা");
 
         b.record_word(None, None, "খুলনা", 2.0, t0 + 10);
-        b.save_to_path(&path).expect("process B merges খুলনা without overwriting ঢাকা");
+        b.save_to_path(&path)
+            .expect("process B merges খুলনা without overwriting ঢাকা");
 
         let final_c = SmartCache::open_in_dir(&dir);
         assert!(final_c.unigram_score("বাংলা", t0 + 10) > 0.0);

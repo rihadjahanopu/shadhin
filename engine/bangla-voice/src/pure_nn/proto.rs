@@ -97,8 +97,9 @@ pub struct OnnxModelProto {
 
 impl OnnxModelProto {
     pub fn from_file(path: &Path) -> Result<Self, VoiceError> {
-        let meta = fs::metadata(path)
-            .map_err(|e| VoiceError::Inference(format!("Failed reading {}: {e}", path.display())))?;
+        let meta = fs::metadata(path).map_err(|e| {
+            VoiceError::Inference(format!("Failed reading {}: {e}", path.display()))
+        })?;
         if !meta.is_file() {
             return Err(VoiceError::Inference(format!(
                 "ONNX path {} is not a regular file",
@@ -111,8 +112,9 @@ impl OnnxModelProto {
                 path.display()
             )));
         }
-        let file = File::open(path)
-            .map_err(|e| VoiceError::Inference(format!("Failed reading {}: {e}", path.display())))?;
+        let file = File::open(path).map_err(|e| {
+            VoiceError::Inference(format!("Failed reading {}: {e}", path.display()))
+        })?;
         if !file
             .metadata()
             .map_err(|e| VoiceError::Inference(format!("Failed stat {}: {e}", path.display())))?
@@ -127,7 +129,9 @@ impl OnnxModelProto {
         let mut bytes = Vec::with_capacity(cap);
         file.take(MAX_ONNX_FILE_BYTES.saturating_add(1))
             .read_to_end(&mut bytes)
-            .map_err(|e| VoiceError::Inference(format!("Failed reading {}: {e}", path.display())))?;
+            .map_err(|e| {
+                VoiceError::Inference(format!("Failed reading {}: {e}", path.display()))
+            })?;
         if bytes.len() as u64 > MAX_ONNX_FILE_BYTES {
             return Err(VoiceError::Inference(format!(
                 "ONNX file {} exceeded 1 GiB while reading",
@@ -143,7 +147,9 @@ fn read_varint(buf: &[u8], pos: &mut usize) -> Result<u64, VoiceError> {
     let mut shift = 0u32;
     loop {
         if *pos >= buf.len() {
-            return Err(VoiceError::Inference("Truncated protobuf varint".to_owned()));
+            return Err(VoiceError::Inference(
+                "Truncated protobuf varint".to_owned(),
+            ));
         }
         let b = buf[*pos];
         *pos += 1;
@@ -153,7 +159,9 @@ fn read_varint(buf: &[u8], pos: &mut usize) -> Result<u64, VoiceError> {
         }
         shift += 7;
         if shift >= 64 {
-            return Err(VoiceError::Inference("Overflowing protobuf varint".to_owned()));
+            return Err(VoiceError::Inference(
+                "Overflowing protobuf varint".to_owned(),
+            ));
         }
     }
 }
@@ -200,7 +208,9 @@ impl<'a> ProtoIter<'a> {
                     VoiceError::Inference("Length overflow in protobuf".to_owned())
                 })?;
                 if end > self.buf.len() {
-                    return Err(VoiceError::Inference("Truncated length-delimited field".to_owned()));
+                    return Err(VoiceError::Inference(
+                        "Truncated length-delimited field".to_owned(),
+                    ));
                 }
                 let slice = &self.buf[self.pos..end];
                 self.pos = end;
@@ -236,7 +246,9 @@ fn read_packed_varints_i64(bytes: &[u8]) -> Result<Vec<i64>, VoiceError> {
 
 fn read_packed_f32(bytes: &[u8]) -> Result<Vec<f32>, VoiceError> {
     if !bytes.len().is_multiple_of(4) {
-        return Err(VoiceError::Inference("Invalid packed f32 byte length".to_owned()));
+        return Err(VoiceError::Inference(
+            "Invalid packed f32 byte length".to_owned(),
+        ));
     }
     let mut out = Vec::with_capacity(bytes.len() / 4);
     for &[a, b, c, d] in bytes.as_chunks::<4>().0 {
@@ -401,9 +413,8 @@ fn parse_tensor_proto(bytes: &[u8]) -> Result<OnnxTensorProto, VoiceError> {
     while let Some((fn_id, val)) = it.next_field()? {
         match (fn_id, val) {
             (1, WireValue::Varint(v)) => {
-                let d = usize::try_from(v).map_err(|_| {
-                    VoiceError::Inference("Tensor dimension overflow".to_owned())
-                })?;
+                let d = usize::try_from(v)
+                    .map_err(|_| VoiceError::Inference("Tensor dimension overflow".to_owned()))?;
                 dims.push(d);
             }
             (1, WireValue::Bytes(pb)) => {

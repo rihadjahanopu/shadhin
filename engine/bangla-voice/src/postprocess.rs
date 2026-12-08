@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 
-use bangla_core::{rescore_asr_sentence, Dict};
+use bangla_core::{Dict, rescore_asr_sentence};
 
-use crate::commands::{apply_spoken_commands, VoiceCommand};
+use crate::commands::{VoiceCommand, apply_spoken_commands};
 
 /// Post-processed Bengali utterance output ready to preedit/commit into an OS application.
 #[derive(Debug, Clone, PartialEq)]
@@ -82,13 +82,25 @@ fn looks_interrogative(sentence: &str) -> bool {
 
     // Correlative clauses (`কি/কী ... তা ...`) and explicit negative commands (`করো না`) are declarative.
     let has_correlative_ta = words.contains(&"তা")
-        && words.iter().any(|&w| w == "কি" || w == "কী" || w == "কেমন" || w == "কত");
+        && words
+            .iter()
+            .any(|&w| w == "কি" || w == "কী" || w == "কেমন" || w == "কত");
     if has_correlative_ta {
         return false;
     }
     if matches!(
         words.last().copied(),
-        Some("না" | "নয়" | "নেই" | "নাই" | "হবে" | "হয়েছে" | "করেছেন" | "বলেন" | "করুন" | "করুম")
+        Some(
+            "না" | "নয়"
+                | "নেই"
+                | "নাই"
+                | "হবে"
+                | "হয়েছে"
+                | "করেছেন"
+                | "বলেন"
+                | "করুন"
+                | "করুম"
+        )
     ) && !words.ends_with(&["কি", "না"])
         && !words.ends_with(&["কী", "না"])
     {
@@ -98,13 +110,20 @@ fn looks_interrogative(sentence: &str) -> bool {
     if words.iter().any(|&w| {
         matches!(
             w,
-            "নাকি" | "কেন" | "কবে" | "কোথায়" | "কখন" | "কেমন" | "কীভাবে" | "কিভাবে"
+            "নাকি"
+                | "কেন"
+                | "কবে"
+                | "কোথায়"
+                | "কখন"
+                | "কেমন"
+                | "কীভাবে"
+                | "কিভাবে"
         )
     }) {
         return true;
     }
     let tail_start = words.len().saturating_sub(3);
-    words[tail_start..]
-        .iter()
-        .any(|&w| matches!(w, "কি" | "কী" | "কে" | "কারা" | "কাকে" | "কাদের" | "কত" | "কোন"))
+    words[tail_start..].iter().any(|&w| {
+        matches!(w, "কি" | "কী" | "কে" | "কারা" | "কাকে" | "কাদের" | "কত" | "কোন")
+    })
 }

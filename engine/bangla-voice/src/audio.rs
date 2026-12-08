@@ -1,7 +1,7 @@
 use std::f32::consts::PI;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::{Arc, mpsc};
 use std::thread::JoinHandle;
 
 use rubato::audioadapter::Adapter;
@@ -91,11 +91,7 @@ impl RingBufferF32 {
     pub fn snapshot(&self) -> Vec<f32> {
         let cap = self.buf.len();
         let mut out = Vec::with_capacity(self.filled);
-        let start = if self.filled < cap {
-            0
-        } else {
-            self.write_pos
-        };
+        let start = if self.filled < cap { 0 } else { self.write_pos };
         for idx in 0..self.filled {
             out.push(self.buf[(start + idx) % cap]);
         }
@@ -120,7 +116,9 @@ pub struct VoiceResampler {
 impl VoiceResampler {
     pub fn new(in_rate: usize, out_rate: usize) -> Result<Self, VoiceError> {
         if in_rate == 0 || out_rate == 0 {
-            return Err(VoiceError::Config("Sample rates must be positive".to_owned()));
+            return Err(VoiceError::Config(
+                "Sample rates must be positive".to_owned(),
+            ));
         }
         if in_rate == out_rate {
             return Ok(Self {
@@ -178,19 +176,19 @@ impl VoiceResampler {
         if !self.pending_in.is_empty()
             && let Some(resampler) = self.resampler.as_mut()
         {
-                let needed = resampler.input_frames_next();
-                let tail_len = self.pending_in.len();
-                let mut padded = std::mem::take(&mut self.pending_in);
-                padded.resize(needed, 0.0);
-                let input = InterleavedOwned::new_from(padded, 1, needed)
-                    .map_err(|e| VoiceError::Audio(format!("Adapter tail error: {e}")))?;
-                let resampled = resampler
-                    .process(&input, None)
-                    .map_err(|e| VoiceError::Audio(format!("Resample tail error: {e}")))?;
-                let keep = (tail_len * self.out_rate).div_ceil(self.in_rate);
-                let raw = resampled.take_data();
-                out.extend_from_slice(&raw[..keep.min(raw.len())]);
-            }
+            let needed = resampler.input_frames_next();
+            let tail_len = self.pending_in.len();
+            let mut padded = std::mem::take(&mut self.pending_in);
+            padded.resize(needed, 0.0);
+            let input = InterleavedOwned::new_from(padded, 1, needed)
+                .map_err(|e| VoiceError::Audio(format!("Adapter tail error: {e}")))?;
+            let resampled = resampler
+                .process(&input, None)
+                .map_err(|e| VoiceError::Audio(format!("Resample tail error: {e}")))?;
+            let keep = (tail_len * self.out_rate).div_ceil(self.in_rate);
+            let raw = resampled.take_data();
+            out.extend_from_slice(&raw[..keep.min(raw.len())]);
+        }
         Ok(out)
     }
 }
@@ -219,7 +217,11 @@ pub fn load_wav_mono_f32(path: &Path) -> Result<(Vec<f32>, usize), VoiceError> {
             .take(MAX_WAV_SAMPLES)
             .map(|r| {
                 let v = r.unwrap_or(0.0);
-                if v.is_finite() { v.clamp(-1.0, 1.0) } else { 0.0 }
+                if v.is_finite() {
+                    v.clamp(-1.0, 1.0)
+                } else {
+                    0.0
+                }
             })
             .collect(),
         (hound::SampleFormat::Int, 16) => reader
@@ -395,7 +397,9 @@ impl AudioCaptureHandle {
                 None,
             )
             .map_err(|e| VoiceError::Audio(e.to_string()))?;
-        stream.play().map_err(|e| VoiceError::Audio(e.to_string()))?;
+        stream
+            .play()
+            .map_err(|e| VoiceError::Audio(e.to_string()))?;
 
         Ok(Self {
             stop_flag,

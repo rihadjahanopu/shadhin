@@ -1,9 +1,9 @@
 use bangla_core::HotkeyBinding;
-use gpui::{div, prelude::*, AnyElement, Entity};
+use gpui::{AnyElement, Entity, div, prelude::*};
 
 use crate::app_state::AppState;
-use bangla_gui_support::theme::ThemePalette;
 use crate::ui_widgets::{info_banner, pill_chip, section_card, toggle_row};
+use bangla_gui_support::theme::ThemePalette;
 
 pub fn render_hotkeys_tab(
     state: &Entity<AppState>,
@@ -102,6 +102,24 @@ pub fn render_hotkeys_tab(
         ));
     }
 
+    let mut emoji_chips = div().flex().flex_wrap().gap_1p5().pt_1();
+    for &hk in HotkeyBinding::EMOJI_PRESETS {
+        let active = draft.emoji_picker_hotkey == hk;
+        let st = state.clone();
+        emoji_chips = emoji_chips.child(pill_chip(
+            format!("hk-emoji-{}", hk.as_str()),
+            hk.as_str(),
+            active,
+            palette,
+            move |_, _, cx| {
+                st.update(cx, |s, cx| {
+                    s.draft.emoji_picker_hotkey = hk;
+                    cx.notify();
+                });
+            },
+        ));
+    }
+
     let mode_card = section_card(
         "Keyboard Mode Switch Key (English <-> Bangla)",
         Some("Configure Keyboard Mode switch hotkey (default F12 or Ctrl+Space). Stored for OS IME & input switcher profiles."),
@@ -159,7 +177,32 @@ pub fn render_hotkeys_tab(
             .pt_2()
             .child(div().text_xs().text_color(palette.text_secondary).child("Toggle Offline Bengali Voice Typing (Mic)"))
             .child(voice_chips),
-    );
+    )
+    .child(
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .pt_2()
+            .child(div().text_xs().text_color(palette.text_secondary).child("Open Bilingual Emoji Picker"))
+            .child(emoji_chips),
+    )
+    .child(toggle_row(
+        "hk-emoji-copy-fallback",
+        "Copy picked emoji to clipboard as fallback",
+        "Keeps picked emojis in the clipboard alongside direct cursor insertion (handy for non-IME fields).",
+        draft.emoji_copy_fallback,
+        palette,
+        {
+            let st = state.clone();
+            move |_, _, cx| {
+                st.update(cx, |s, cx| {
+                    s.draft.emoji_copy_fallback = !s.draft.emoji_copy_fallback;
+                    cx.notify();
+                });
+            }
+        },
+    ));
 
     let conflict_banner = if draft.mode_hotkey == HotkeyBinding::SuperSpaceHint {
         info_banner(

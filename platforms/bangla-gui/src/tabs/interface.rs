@@ -1,12 +1,10 @@
 use bangla_core::{CandidateScale, CloseAction, ThemeKind};
-use gpui::{div, prelude::*, px, AnyElement, Entity, Window};
+use gpui::{AnyElement, Entity, Window, div, prelude::*, px};
 
 use crate::app_state::AppState;
-use crate::text_field::{render_text_field, TextField};
+use crate::text_field::{TextField, render_text_field};
+use crate::ui_widgets::{numeric_stepper, pill_chip, radio_row, section_card, toggle_row};
 use bangla_gui_support::theme::ThemePalette;
-use crate::ui_widgets::{
-    numeric_stepper, pill_chip, radio_row, section_card, toggle_row,
-};
 
 pub fn render_interface_tab(
     state: &Entity<AppState>,
@@ -119,7 +117,12 @@ pub fn render_interface_tab(
         palette,
         {
             let st = state.clone();
-            move |_, _, cx| st.update(cx, |s, cx| { s.draft.close_action = CloseAction::JumpToTray; cx.notify(); })
+            move |_, _, cx| {
+                st.update(cx, |s, cx| {
+                    s.draft.close_action = CloseAction::JumpToTray;
+                    cx.notify();
+                })
+            }
         },
     ))
     .child(radio_row(
@@ -130,7 +133,12 @@ pub fn render_interface_tab(
         palette,
         {
             let st = state.clone();
-            move |_, _, cx| st.update(cx, |s, cx| { s.draft.close_action = CloseAction::Exit; cx.notify(); })
+            move |_, _, cx| {
+                st.update(cx, |s, cx| {
+                    s.draft.close_action = CloseAction::Exit;
+                    cx.notify();
+                })
+            }
         },
     ))
     .child(toggle_row(
@@ -141,7 +149,12 @@ pub fn render_interface_tab(
         palette,
         {
             let st = state.clone();
-            move |_, _, cx| st.update(cx, |s, cx| { s.draft.confirm_on_exit = !s.draft.confirm_on_exit; cx.notify(); })
+            move |_, _, cx| {
+                st.update(cx, |s, cx| {
+                    s.draft.confirm_on_exit = !s.draft.confirm_on_exit;
+                    cx.notify();
+                })
+            }
         },
     ));
 
@@ -173,7 +186,12 @@ pub fn render_interface_tab(
             .flex()
             .flex_col()
             .gap_1p5()
-            .child(div().text_xs().text_color(palette.text_secondary).child("Candidate UI Density"))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(palette.text_secondary)
+                    .child("Candidate UI Density"),
+            )
             .child(scale_chips),
     )
     .child(
@@ -184,7 +202,12 @@ pub fn render_interface_tab(
             .flex_col()
             .gap_1()
             .pt_1()
-            .child(div().text_xs().text_color(palette.text_secondary).child("Preferred Bengali UI Font Family"))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(palette.text_secondary)
+                    .child("Preferred Bengali UI Font Family"),
+            )
             .child(div().w_full().max_w(px(320.)).child(render_text_field(
                 ui_font_field,
                 "ui-font-input",

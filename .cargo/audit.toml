@@ -1,0 +1,18 @@
+# Cargo Audit Configuration
+# Tracked informational unmaintained-crate notices from upstream UI/D-Bus crates.
+# Security vulnerabilities and yanked crates are strictly denied.
+
+[advisories]
+ignore = [
+    # Transitive unmaintained notices pulled by upstream xgpui / resvg / zbus / matrixmultiply:
+    # RUSTSEC-2026-0543: chrono (upstream time utilities in UI dependencies)
+    "RUSTSEC-2026-0543",
+    # RUSTSEC-2024-0436: paste (proc-macro helper in matrixmultiply / wgpu dependencies)
+    "RUSTSEC-2024-0436",
+    # RUSTSEC-2026-0192: ttf-parser (font parser in resvg)
+    "RUSTSEC-2026-0192",
+    # RUSTSEC-2026-0370..0372: zbus_names / zvariant / zvariant_derive (D-Bus v5 stack used by linux-ibus & ksni)
+    "RUSTSEC-2026-0370",
+    "RUSTSEC-2026-0371",
+    "RUSTSEC-2026-0372",
+]

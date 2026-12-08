@@ -155,8 +155,8 @@ pub fn normalize_voice_orthography(input: &str) -> String {
             continue;
         }
         if pending_spaces > 0 {
-            let attach_prev = is_dependent_bangla_sign(ch)
-                && joined.chars().last().is_some_and(is_bangla_char);
+            let attach_prev =
+                is_dependent_bangla_sign(ch) && joined.chars().last().is_some_and(is_bangla_char);
             if !attach_prev {
                 joined.push(' ');
             }
@@ -172,7 +172,20 @@ fn split_token_punct(token: &str) -> (&str, &str, &str) {
     let is_punct = |c: char| {
         matches!(
             c,
-            '।' | ',' | '.' | '?' | '!' | ';' | ':' | '"' | '\'' | '(' | ')' | '[' | ']' | '—' | '-'
+            '।' | ','
+                | '.'
+                | '?'
+                | '!'
+                | ';'
+                | ':'
+                | '"'
+                | '\''
+                | '('
+                | ')'
+                | '['
+                | ']'
+                | '—'
+                | '-'
         )
     };
     let start = token
@@ -190,11 +203,7 @@ fn split_token_punct(token: &str) -> (&str, &str, &str) {
     (&token[..start], &tail[..end], &tail[end..])
 }
 
-fn exact_or_user_freq(
-    candidate: &str,
-    dict: &Dict,
-    user_words: &[(String, u64)],
-) -> Option<u64> {
+fn exact_or_user_freq(candidate: &str, dict: &Dict, user_words: &[(String, u64)]) -> Option<u64> {
     let mut best = dict.exact_freq(candidate);
     for (uword, ufreq) in user_words {
         if uword == candidate {
@@ -509,7 +518,10 @@ mod tests {
         let dict = Dict::embedded();
         let spaced = normalize_voice_orthography("ব াংলা লিখ ি");
         assert_eq!(spaced, "বাংলা লিখি");
-        assert_eq!(normalize_voice_orthography("কর ে এবং লিখ ি"), "করে এবং লিখি");
+        assert_eq!(
+            normalize_voice_orthography("কর ে এবং লিখ ি"),
+            "করে এবং লিখি"
+        );
 
         // `শবদ` (missing hasanta) -> `শব্দ`, `মানুশ` (শ/ষ) -> `মানুষ`
         let sent = rescore_asr_sentence("আমার শবদ এবং মানুশ", &dict, &[], &[], None);

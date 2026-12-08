@@ -118,24 +118,27 @@ pub fn rank_phonetic_candidates(mut input: PhoneticGuessInput<'_>) -> Vec<String
 
     // Prefix completions across personal learned cache and FST dictionary.
     if input.opts.dictionary_prediction && input.raw_buffer.chars().count() >= 2 {
-        let mut stems: Vec<&str> = input
-            .variants
-            .iter()
-            .filter(|v| v.chars().count() >= 2)
-            .take(2)
-            .map(String::as_str)
-            .collect();
-        if stems.is_empty() {
-            if let Some(first) = pool.keys().find(|k| k.chars().count() >= 2).map(String::as_str) {
-                stems.push(first);
-            }
+        let mut fallback_stem: Option<String> = None;
+        let variant_stems: [&str; 2] = {
+            let mut it = input
+                .variants
+                .iter()
+                .filter(|v| v.chars().count() >= 2)
+                .map(String::as_str);
+            [it.next().unwrap_or(""), it.next().unwrap_or("")]
+        };
+        if variant_stems[0].is_empty() {
+            fallback_stem = pool.keys().find(|k| k.chars().count() >= 2).cloned();
         }
-        let stems_owned: Vec<String> = stems.into_iter().map(ToOwned::to_owned).collect();
 
-        for stem in &stems_owned {
+        for stem in variant_stems
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .chain(fallback_stem.as_deref())
+        {
             if input.opts.smart_cache_enabled {
                 for (word, _) in input.cache.prefix_matches(stem, limit * 2, input.now_secs) {
-                    if word == *stem {
+                    if word == stem {
                         continue;
                     }
                     let df = input.dict.exact_freq(&word).unwrap_or(0);
@@ -147,7 +150,7 @@ pub fn rank_phonetic_candidates(mut input: PhoneticGuessInput<'_>) -> Vec<String
             }
 
             for dc in input.dict.prefix_matches(stem, limit) {
-                if dc.word == *stem {
+                if dc.word == stem {
                     continue;
                 }
                 let entry = pool
@@ -219,7 +222,12 @@ fn score_phonetic_feature(
         if let Some(p1) = input.prev1.filter(|s| !s.is_empty()) {
             if input.opts.smart_cache_enabled {
                 if let Some(p2) = input.prev2.filter(|s| !s.is_empty()) {
-                    let ts = f64::from(input.cache.trigram_score(p2, p1, &feat.word, input.now_secs));
+                    let ts = f64::from(input.cache.trigram_score(
+                        p2,
+                        p1,
+                        &feat.word,
+                        input.now_secs,
+                    ));
                     if ts > 0.0 {
                         ctx_bonus += 14.0 * (1.0 + ts).ln();
                     }
@@ -306,7 +314,11 @@ pub fn rank_fixed_completions(input: FixedGuessInput<'_>) -> Vec<String> {
 
     let mut pool: HashMap<String, (u64, f64)> = HashMap::new();
     if input.use_cache {
-        for (word, f_score) in input.cache.prefix_matches(prefix, max_candidates * 2, input.now_secs) {
+        for (word, f_score) in
+            input
+                .cache
+                .prefix_matches(prefix, max_candidates * 2, input.now_secs)
+        {
             if word == prefix || word.strip_prefix(prefix).is_none() {
                 continue;
             }
@@ -327,10 +339,19 @@ pub fn rank_fixed_completions(input: FixedGuessInput<'_>) -> Vec<String> {
             let mut s = 0.7 * (1.0 + df as f64).ln() + 4.5 * (1.0 + personal).ln();
             if input.use_cache {
                 if let Some(p1) = input.prev1.filter(|x| !x.is_empty()) {
-                    s += 3.0 * (1.0 + f64::from(input.cache.bigram_score(p1, &word, input.now_secs))).ln();
+                    s += 3.0
+                        * (1.0 + f64::from(input.cache.bigram_score(p1, &word, input.now_secs)))
+                            .ln();
                     if let Some(p2) = input.prev2.filter(|x| !x.is_empty()) {
                         s += 4.5
-                            * (1.0 + f64::from(input.cache.trigram_score(p2, p1, &word, input.now_secs))).ln();
+                            * (1.0
+                                + f64::from(input.cache.trigram_score(
+                                    p2,
+                                    p1,
+                                    &word,
+                                    input.now_secs,
+                                )))
+                            .ln();
                     }
                 }
             }
@@ -343,7 +364,11 @@ pub fn rank_fixed_completions(input: FixedGuessInput<'_>) -> Vec<String> {
             .unwrap_or(Ordering::Equal)
             .then_with(|| a.0.cmp(&b.0))
     });
-    ranked.into_iter().take(max_candidates).map(|(w, _)| w).collect()
+    ranked
+        .into_iter()
+        .take(max_candidates)
+        .map(|(w, _)| w)
+        .collect()
 }
 
 /// Predicts top next words right after Space using learned trigrams/bigrams and starter priors.

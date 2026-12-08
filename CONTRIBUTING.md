@@ -18,12 +18,22 @@ Please review [AGENTS.md](AGENTS.md) and `.agents/rules/` before opening a PR:
 
 ## Required Local Checks
 
-Run the full CI verification suite before submitting a pull request:
+Install local Git hooks once (optional):
 
 ```bash
-make fmt-check
-make ci
+make hooks
 ```
+
+Run the full CI verification suite (or the visual 7-gate runner) before submitting a pull request:
+
+```bash
+make test-full
+make ci
+make audit
+make bench
+```
+
+See [architecture/adr/README.md](architecture/adr/README.md) and [SECURITY.md](SECURITY.md) for core design invariants and vulnerability disclosure rules.
 
 If you modify `core/bangla-ffi/include/bangla_core.h`, keep it byte-identical with `platforms/macos-imk/Sources/BanglaCBridge/include/bangla_core.h`:
 

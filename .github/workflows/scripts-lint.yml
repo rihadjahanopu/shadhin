@@ -1,0 +1,62 @@
+name: Scripts & Shell Linter
+
+on:
+  push:
+    branches: [main, dev]
+    paths:
+      - 'scripts/**'
+      - 'packaging/**'
+      - '.githooks/**'
+      - 'platforms/**/scripts/**'
+      - '.github/workflows/scripts-lint.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'scripts/**'
+      - 'packaging/**'
+      - '.githooks/**'
+      - 'platforms/**/scripts/**'
+      - '.github/workflows/scripts-lint.yml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  shellcheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run ShellCheck across Unix shell scripts & hooks
+        run: |
+          shellcheck -S warning \
+            scripts/*.sh \
+            packaging/linux/AppRun \
+            packaging/linux/tarball-*.sh \
+            platforms/macos-imk/scripts/*.sh \
+            .githooks/pre-commit \
+            .githooks/pre-push
+
+  psscriptanalyzer:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run PSScriptAnalyzer across PowerShell scripts
+        shell: pwsh
+        run: |
+          Install-Module -Name PSScriptAnalyzer -Force -Scope CurrentUser -Repository PSGallery
+          $files = Get-ChildItem -Path platforms\windows-tsf\scripts,scripts -Filter *.ps1 -Recurse -ErrorAction SilentlyContinue
+          if ($files.Count -gt 0) {
+            $results = foreach ($f in $files) {
+              Invoke-ScriptAnalyzer -Path $f.FullName -Severity Error,Warning -ExcludeRule PSAvoidUsingWriteHost,PSUseBOMForUnicodeEncodedFile,PSReviewUnusedParameter
+            }
+            if ($results) {
+              $results | Format-Table -AutoSize | Out-String | Write-Error
+              exit 1
+            }
+          }

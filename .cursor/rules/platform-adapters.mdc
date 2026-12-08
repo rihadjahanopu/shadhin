@@ -1,0 +1,15 @@
+---
+description: Platform IME adapter boundaries and packaging/script standards across Linux, Windows, and macOS
+globs:
+  - platforms/**
+  - packaging/**
+  - scripts/**
+alwaysApply: false
+---
+
+Follow platform rules under `.agents/rules/platform-*.md` and `license-hygiene.md`:
+
+- **Linux (`platforms/linux-ibus`, `linux-wayland`, `linux-fcitx5`):** Keep keystrokes routed strictly through focused OS IME protocols; build/test C++20 Fcitx5 changes with `make build-fcitx5 && make test-fcitx5`.
+- **Windows (`platforms/windows-tsf`):** Keep `ITfTextInputProcessorEx` and `ITfKeyEventSink` sharing a single COM identity; verify cross-compilation with `cargo clippy --target x86_64-pc-windows-gnu -p bangla-windows-tsf --all-targets -- -D warnings`.
+- **macOS (`platforms/macos-imk`):** Use a custom `@MainActor NSPanel` for candidates (never `IMKCandidates`) and preserve `BanglaCBridge` header parity (`make ffi-header-check`).
+- **Scripts & Packaging:** Pass `make desktop-validate` (`bash -n` + `shellcheck -S warning`) on all shell scripts and keep `THIRD_PARTY_NOTICES.md` + `scripts/audit_licenses.py` passing.

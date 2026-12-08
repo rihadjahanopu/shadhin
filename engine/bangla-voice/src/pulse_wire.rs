@@ -3,7 +3,7 @@ use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::{Arc, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -71,9 +71,12 @@ fn read_pulse_cookie() -> Vec<u8> {
         std::env::var_os("XDG_CONFIG_HOME")
             .filter(|v| !v.is_empty())
             .map(|p| PathBuf::from(p).join("pulse").join("cookie")),
-        std::env::var_os("HOME")
-            .filter(|v| !v.is_empty())
-            .map(|p| PathBuf::from(p).join(".config").join("pulse").join("cookie")),
+        std::env::var_os("HOME").filter(|v| !v.is_empty()).map(|p| {
+            PathBuf::from(p)
+                .join(".config")
+                .join("pulse")
+                .join("cookie")
+        }),
     ];
     for path in candidates.into_iter().flatten() {
         if let Ok(bytes) = fs::read(path)
@@ -260,17 +263,15 @@ impl<'a> TagReader<'a> {
                 self.pos = self.pos.checked_add(n)?;
                 (self.pos <= self.buf.len()).then_some(())
             }
-            b'P' => {
-                loop {
-                    if self.peek()? == b'N' {
-                        self.pos += 1;
-                        return Some(());
-                    }
-                    self.skip_any_depth(depth + 1)?;
-                    self.skip_any_depth(depth + 1)?;
-                    self.skip_any_depth(depth + 1)?;
+            b'P' => loop {
+                if self.peek()? == b'N' {
+                    self.pos += 1;
+                    return Some(());
                 }
-            }
+                self.skip_any_depth(depth + 1)?;
+                self.skip_any_depth(depth + 1)?;
+                self.skip_any_depth(depth + 1)?;
+            },
             b'f' => {
                 let _enc = self.read_u8()?;
                 self.skip_any_depth(depth + 1)?;
@@ -354,10 +355,14 @@ fn send_command_expect_reply(
 
 fn connect_authenticated() -> Result<UnixStream, VoiceError> {
     let sock_path = resolve_pulse_socket_path().ok_or_else(|| {
-        VoiceError::Audio("No PipeWire/PulseAudio native socket found in $XDG_RUNTIME_DIR/pulse/native".to_owned())
+        VoiceError::Audio(
+            "No PipeWire/PulseAudio native socket found in $XDG_RUNTIME_DIR/pulse/native"
+                .to_owned(),
+        )
     })?;
-    let mut stream = UnixStream::connect(&sock_path)
-        .map_err(|e| VoiceError::Audio(format!("Failed connecting to {}: {e}", sock_path.display())))?;
+    let mut stream = UnixStream::connect(&sock_path).map_err(|e| {
+        VoiceError::Audio(format!("Failed connecting to {}: {e}", sock_path.display()))
+    })?;
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
 
@@ -397,7 +402,9 @@ pub fn list_sources() -> Vec<String> {
     let mut sources = Vec::new();
     while r.remaining() > 0 {
         let Some(_idx) = r.read_u32() else { break };
-        let Some(name_opt) = r.read_str_opt() else { break };
+        let Some(name_opt) = r.read_str_opt() else {
+            break;
+        };
         if let Some(name) = name_opt
             && !name.ends_with(".monitor")
             && !sources.contains(&name)
@@ -442,7 +449,10 @@ pub fn spawn_pulse_capture(
     }
     req.bool(false); // peak_detect
     req.bool(true); // adjust_latency
-    req.proplist(&[("media.role", "speech"), ("application.name", "bangla-voice")]);
+    req.proplist(&[
+        ("media.role", "speech"),
+        ("application.name", "bangla-voice"),
+    ]);
     req.u32(PA_INVALID_INDEX); // direct_on_input
 
     let reply = send_command_expect_reply(&mut stream, &req.into_bytes(), 3)?;
@@ -450,7 +460,9 @@ pub fn spawn_pulse_capture(
     let _ = r.read_u32(); // PA_COMMAND_REPLY
     let _ = r.read_u32(); // tag 3
     let stream_channel = r.read_u32().ok_or_else(|| {
-        VoiceError::Audio("Missing stream channel in PulseAudio CREATE_RECORD_STREAM reply".to_owned())
+        VoiceError::Audio(
+            "Missing stream channel in PulseAudio CREATE_RECORD_STREAM reply".to_owned(),
+        )
     })?;
 
     let _ = stream.set_read_timeout(Some(Duration::from_millis(80)));

@@ -1,30 +1,48 @@
 mod app_state;
+mod emoji_picker;
 mod layout_viewer;
 mod settings_window;
 mod tabs;
 mod text_field;
 mod top_bar;
 mod ui_widgets;
+mod utility_window;
 
 use std::time::Duration;
 
-use bangla_core::{migrate_legacy_config_if_needed, VoiceInboundCommand};
+use bangla_core::{VoiceInboundCommand, migrate_legacy_config_if_needed};
 use bangla_gui_support::single_instance::{
     InstanceAcquisition, InstanceCommand, SingleInstanceGuard,
 };
 use bangla_gui_support::tray::TrayController;
-use gpui::{App, QuitMode};
 use gpui::prelude::*;
+use gpui::{App, QuitMode};
 use gpui_platform::application;
 
 use crate::app_state::{
-    ensure_linux_im_configured_async, handle_tray_actions, open_layout_viewer,
-    open_or_focus_settings, toggle_top_bar_window, AppState,
+    AppState, ensure_linux_im_configured_async, handle_tray_actions, open_emoji_picker,
+    open_layout_viewer, open_or_focus_settings, toggle_top_bar_window,
 };
 
 fn main() {
-    let tray_only = std::env::args().any(|a| a == "--tray");
-    let show_top_bar = std::env::args().any(|a| a == "--top-bar");
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "--version" || a == "-V") {
+        println!("shadhin {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
+    if args.iter().any(|a| a == "--doctor") {
+        migrate_legacy_config_if_needed();
+        let report = bangla_gui_support::doctor::ShadhinDoctorReport::collect(None);
+        if args.iter().any(|a| a == "--json") {
+            print!("{}", report.to_json_pretty());
+        } else {
+            print!("{}", report.to_summary());
+        }
+        return;
+    }
+
+    let tray_only = args.iter().any(|a| a == "--tray");
+    let show_top_bar = args.iter().any(|a| a == "--top-bar");
     migrate_legacy_config_if_needed();
 
     let cmd_if_running = if show_top_bar {
@@ -62,38 +80,55 @@ fn main() {
 
             let state_closed = state.clone();
             cx.on_window_closed(move |cx, window_id| {
-                let (close_tip, should_notify) = state_closed.update(cx, |st, _| {
-                    let mut sync_tray = false;
-                    let mut close_tip = None;
-                    let mut should_notify = false;
-                    if st.settings_window.is_some_and(|h| h.window_id() == window_id) {
-                        st.settings_window = None;
-                        should_notify = true;
-                    }
-                    if st.top_bar_window.is_some_and(|h| h.window_id() == window_id) {
-                        st.top_bar_window = None;
-                        st.top_bar_visible = false;
-                        close_tip = st.top_bar_tooltip_window.take();
-                        sync_tray = true;
-                        should_notify = true;
-                    } else if st
-                        .top_bar_tooltip_window
-                        .is_some_and(|h| h.window_id() == window_id)
-                    {
-                        st.top_bar_tooltip_window = None;
-                    }
-                    if st
-                        .layout_viewer_window
-                        .is_some_and(|h| h.window_id() == window_id)
-                    {
-                        st.layout_viewer_window = None;
-                        should_notify = true;
-                    }
-                    if sync_tray {
-                        st.sync_tray();
-                    }
-                    (close_tip, should_notify)
-                });
+                let (close_tip, should_notify, has_regular_window) =
+                    state_closed.update(cx, |st, _| {
+                        let mut sync_tray = false;
+                        let mut close_tip = None;
+                        let mut should_notify = false;
+                        if st
+                            .settings_window
+                            .is_some_and(|h| h.window_id() == window_id)
+                        {
+                            st.settings_window = None;
+                            should_notify = true;
+                        }
+                        if st
+                            .top_bar_window
+                            .is_some_and(|h| h.window_id() == window_id)
+                        {
+                            st.top_bar_window = None;
+                            st.top_bar_visible = false;
+                            close_tip = st.top_bar_tooltip_window.take();
+                            sync_tray = true;
+                            should_notify = true;
+                        } else if st
+                            .top_bar_tooltip_window
+                            .is_some_and(|h| h.window_id() == window_id)
+                        {
+                            st.top_bar_tooltip_window = None;
+                        }
+                        if st
+                            .layout_viewer_window
+                            .is_some_and(|h| h.window_id() == window_id)
+                        {
+                            st.layout_viewer_window = None;
+                            should_notify = true;
+                        }
+                        if st
+                            .emoji_picker_window
+                            .is_some_and(|h| h.window_id() == window_id)
+                        {
+                            st.emoji_picker_window = None;
+                            should_notify = true;
+                        }
+                        if sync_tray {
+                            st.sync_tray();
+                        }
+                        let has_regular_window =
+                            st.settings_window.is_some() || st.layout_viewer_window.is_some();
+                        (close_tip, should_notify, has_regular_window)
+                    });
+                crate::utility_window::sync_macos_activation_policy(has_regular_window, cx);
                 if should_notify {
                     state_closed.update(cx, |_, cx| cx.notify());
                 }
@@ -104,6 +139,7 @@ fn main() {
             .detach();
 
             // Open Shadhin Settings UI (and Floating Top Bar unless Start Minimized in Tray is set).
+            crate::utility_window::sync_macos_activation_policy(!tray_only && !show_top_bar, cx);
             if show_top_bar || !start_in_tray {
                 toggle_top_bar_window(&state, true, cx);
             }
@@ -116,7 +152,9 @@ fn main() {
             cx.spawn(async move |cx| {
                 let _guard = instance_guard;
                 loop {
-                    cx.background_executor().timer(Duration::from_millis(30)).await;
+                    cx.background_executor()
+                        .timer(Duration::from_millis(30))
+                        .await;
                     if let Some(ref guard) = _guard {
                         for cmd in guard.poll_commands() {
                             match cmd {
@@ -141,9 +179,8 @@ fn main() {
                     if !pending.is_empty() {
                         cx.update(|app| handle_tray_actions(&state_poll, pending, app));
                     }
-                    let ui_cmds = cx.update(|app| {
-                        state_poll.update(app, |st, cx| st.pump_voice_tick(cx))
-                    });
+                    let ui_cmds =
+                        cx.update(|app| state_poll.update(app, |st, cx| st.pump_voice_tick(cx)));
                     for cmd in ui_cmds {
                         match cmd {
                             VoiceInboundCommand::ToggleTopBar => {
@@ -151,6 +188,9 @@ fn main() {
                             }
                             VoiceInboundCommand::OpenLayoutViewer => {
                                 cx.update(|app| open_layout_viewer(&state_poll, false, app));
+                            }
+                            VoiceInboundCommand::OpenEmojiPicker => {
+                                cx.update(|app| open_emoji_picker(&state_poll, app));
                             }
                             VoiceInboundCommand::ToggleListening => {}
                         }

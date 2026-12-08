@@ -24,6 +24,7 @@ pub mod postprocess;
 pub mod pulse_wire;
 pub mod pure_fetch;
 pub mod pure_nn;
+pub mod updater;
 pub mod vad;
 
 #[cfg(test)]
@@ -32,14 +33,14 @@ mod tests {
 
     use crate::asr_ctc::TokenVocab;
     use crate::audio::{HighPassBiquad, RingBufferF32, VoiceResampler};
-    use crate::commands::{apply_spoken_commands, VoiceCommand};
+    use crate::commands::{VoiceCommand, apply_spoken_commands};
     use crate::config::VoiceEngineConfig;
-    use crate::denoise::{compute_rms, SpeechDenoiser};
+    use crate::denoise::{SpeechDenoiser, compute_rms};
     use crate::eval::{builtin_eval_suite, run_eval_fixtures};
     use crate::features::{KaldiFbank, WhisperMelExtractor};
     use crate::hallucination_guard::{
-        has_repetitive_ngram_loop, zlib_compression_ratio, AbstainReason, DecoderSource,
-        GuardVerdict, HallucinationGuard, RawHypothesis,
+        AbstainReason, DecoderSource, GuardVerdict, HallucinationGuard, RawHypothesis,
+        has_repetitive_ngram_loop, zlib_compression_ratio,
     };
     use crate::vad::{VadEvent, VoiceActivityDetector};
 
@@ -82,15 +83,27 @@ mod tests {
             .collect();
         let mut events = vad.push_16k(&micro_blip, Some(0.90));
         events.extend(vad.push_16k(&vec![0.0f32; 2_048], Some(0.02)));
-        assert!(events.iter().any(|e| matches!(e, VadEvent::ShortNoiseDropped { .. })));
-        assert!(!events.iter().any(|e| matches!(e, VadEvent::UtteranceComplete(_))));
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, VadEvent::ShortNoiseDropped { .. }))
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, VadEvent::UtteranceComplete(_)))
+        );
 
         let speech_tone: Vec<f32> = (0..8_192)
             .map(|i| 0.35 * (2.0 * PI * 220.0 * i as f32 / 16_000.0).sin())
             .collect();
         let mut all_ev = vad.push_16k(&speech_tone, Some(0.95));
         all_ev.extend(vad.push_16k(&vec![0.0f32; 13_312], Some(0.02)));
-        assert!(all_ev.iter().any(|e| matches!(e, VadEvent::UtteranceComplete(_))));
+        assert!(
+            all_ev
+                .iter()
+                .any(|e| matches!(e, VadEvent::UtteranceComplete(_)))
+        );
     }
 
     #[test]
@@ -166,7 +179,8 @@ mod tests {
         std::fs::write(&tmp, "<blk> 0\n\u{2581}বাংলা 1\nদেশ 2\n").expect("write tokens");
         let vocab = TokenVocab::from_tokens_txt(&tmp).expect("parse tokens");
         let _ = std::fs::remove_file(&tmp);
-        let (decoded, prob, _) = vocab.decode_ctc_ids(&[0, 1, 1, 0, 2, 0], &[0.9, 0.95, 0.95, 0.9, 0.92, 0.9]);
+        let (decoded, prob, _) =
+            vocab.decode_ctc_ids(&[0, 1, 1, 0, 2, 0], &[0.9, 0.95, 0.95, 0.9, 0.92, 0.9]);
         assert_eq!(decoded, "বাংলাদেশ");
         assert!(prob > 0.90);
     }

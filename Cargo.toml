@@ -15,11 +15,14 @@ members = [
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
+rust-version = "1.95"
 license = "MIT OR Apache-2.0"
-authors = ["Bangla IME Contributors"]
+authors = ["Shadhin IME Contributors"]
+repository = "https://github.com/rihadjahanopu/shadhin"
 
 [workspace.dependencies]
 bitflags = "2.6"
+criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
 fst = { version = "0.4", features = ["levenshtein"] }
 libc = "0.2"
 memmap2 = "0.9"
@@ -28,5 +31,30 @@ unicode-normalization = "0.1"
 proptest = "1.5"
 windows = "0.62"
 
+[profile.dev]
+# Keep debug graphics/GUI dependencies fast to compile cleanly while optimizing hot IME/DSP math.
+opt-level = 0
+
+[profile.dev.package.bangla-core]
+opt-level = 2
+
+[profile.dev.package.bangla-voice]
+opt-level = 2
+
 [profile.dev.package.matrixmultiply]
 opt-level = 3
+
+[profile.release]
+# Note: keep default `panic = "unwind"` because `bangla-ffi` wraps every `extern "C"` entrypoint
+# in `std::panic::catch_unwind` to uphold ABI safety across C++/Swift/Win32 boundaries.
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+overflow-checks = true
+incremental = false
+
+[profile.bench]
+opt-level = 3
+lto = "thin"
+codegen-units = 1

@@ -1,13 +1,13 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 
-use ndarray::{linalg::general_mat_mul, Array2, ArrayD, ArrayView2, ArrayViewMut2, Axis, IxDyn};
+use ndarray::{Array2, ArrayD, ArrayView2, ArrayViewMut2, Axis, IxDyn, linalg::general_mat_mul};
 
 use crate::error::VoiceError;
 use crate::pure_nn::ops_shape::req;
 use crate::pure_nn::proto::{OnnxAttribute, OnnxDtype};
 use crate::pure_nn::tensor::{
-    broadcast_shape, checked_element_count, make_standard_strides, normalize_axis, NnTensor,
+    NnTensor, broadcast_shape, checked_element_count, make_standard_strides, normalize_axis,
 };
 
 pub fn exec_math_or_nn(
@@ -16,16 +16,48 @@ pub fn exec_math_or_nn(
     attrs: &HashMap<String, OnnxAttribute>,
 ) -> Result<Option<Vec<NnTensor>>, VoiceError> {
     let out = match op {
-        "Add" => vec![binary_arith(req(inputs, 0, op)?, req(inputs, 1, op)?, Arith::Add)?],
-        "Sub" => vec![binary_arith(req(inputs, 0, op)?, req(inputs, 1, op)?, Arith::Sub)?],
-        "Mul" => vec![binary_arith(req(inputs, 0, op)?, req(inputs, 1, op)?, Arith::Mul)?],
-        "Div" => vec![binary_arith(req(inputs, 0, op)?, req(inputs, 1, op)?, Arith::Div)?],
-        "Max" => vec![binary_arith(req(inputs, 0, op)?, req(inputs, 1, op)?, Arith::Max)?],
+        "Add" => vec![binary_arith(
+            req(inputs, 0, op)?,
+            req(inputs, 1, op)?,
+            Arith::Add,
+        )?],
+        "Sub" => vec![binary_arith(
+            req(inputs, 0, op)?,
+            req(inputs, 1, op)?,
+            Arith::Sub,
+        )?],
+        "Mul" => vec![binary_arith(
+            req(inputs, 0, op)?,
+            req(inputs, 1, op)?,
+            Arith::Mul,
+        )?],
+        "Div" => vec![binary_arith(
+            req(inputs, 0, op)?,
+            req(inputs, 1, op)?,
+            Arith::Div,
+        )?],
+        "Max" => vec![binary_arith(
+            req(inputs, 0, op)?,
+            req(inputs, 1, op)?,
+            Arith::Max,
+        )?],
         "Pow" => vec![op_pow(req(inputs, 0, op)?, req(inputs, 1, op)?)?],
 
-        "Equal" => vec![binary_cmp(req(inputs, 0, op)?, req(inputs, 1, op)?, Cmp::Eq)?],
-        "LessOrEqual" => vec![binary_cmp(req(inputs, 0, op)?, req(inputs, 1, op)?, Cmp::Le)?],
-        "GreaterOrEqual" => vec![binary_cmp(req(inputs, 0, op)?, req(inputs, 1, op)?, Cmp::Ge)?],
+        "Equal" => vec![binary_cmp(
+            req(inputs, 0, op)?,
+            req(inputs, 1, op)?,
+            Cmp::Eq,
+        )?],
+        "LessOrEqual" => vec![binary_cmp(
+            req(inputs, 0, op)?,
+            req(inputs, 1, op)?,
+            Cmp::Le,
+        )?],
+        "GreaterOrEqual" => vec![binary_cmp(
+            req(inputs, 0, op)?,
+            req(inputs, 1, op)?,
+            Cmp::Ge,
+        )?],
         "Not" => {
             let b = req(inputs, 0, op)?.to_bool_owned();
             vec![NnTensor::Bool(b.mapv(|v| !v))]
@@ -46,7 +78,9 @@ pub fn exec_math_or_nn(
         "Exp" => vec![unary_f32(req(inputs, 0, op)?, f32::exp)?],
         "Log" => vec![unary_f32(req(inputs, 0, op)?, f32::ln)?],
         "Sqrt" => vec![unary_f32(req(inputs, 0, op)?, f32::sqrt)?],
-        "Sigmoid" => vec![unary_f32(req(inputs, 0, op)?, |v| 1.0 / (1.0 + (-v).exp()))?],
+        "Sigmoid" => vec![unary_f32(req(inputs, 0, op)?, |v| {
+            1.0 / (1.0 + (-v).exp())
+        })?],
         "Tanh" => vec![unary_f32(req(inputs, 0, op)?, f32::tanh)?],
         "Relu" => vec![unary_f32(req(inputs, 0, op)?, |v| v.max(0.0))?],
         "Erf" => vec![unary_f32(req(inputs, 0, op)?, erf_f32)?],
@@ -112,7 +146,9 @@ pub fn exec_math_or_nn(
                     NnTensor::I32(a.mapv(|v| v.clamp(lo, hi)))
                 }
                 NnTensor::Bool(_) => {
-                    return Err(VoiceError::Inference("Clip unsupported on Bool tensor".to_owned()));
+                    return Err(VoiceError::Inference(
+                        "Clip unsupported on Bool tensor".to_owned(),
+                    ));
                 }
                 NnTensor::I8(a) => {
                     let lo = lo_t
@@ -236,7 +272,11 @@ fn broadcast_loop<A: Copy, B: Copy, R: Copy + Default>(
         return b.iter().map(|&y| f(av, y)).collect();
     }
     // Fast path for trailing-dimension bias/scale broadcast (e.g. [N, T, D] + [D] or [1, 1, D]).
-    if a_sh == out_sh && !out_sh.is_empty() && b.len() == *out_sh.last().unwrap_or(&0) && !b.is_empty() {
+    if a_sh == out_sh
+        && !out_sh.is_empty()
+        && b.len() == *out_sh.last().unwrap_or(&0)
+        && !b.is_empty()
+    {
         let d = b.len();
         let mut dst = Vec::with_capacity(out_len);
         for chunk in a.chunks_exact(d) {
@@ -246,7 +286,11 @@ fn broadcast_loop<A: Copy, B: Copy, R: Copy + Default>(
         }
         return dst;
     }
-    if b_sh == out_sh && !out_sh.is_empty() && a.len() == *out_sh.last().unwrap_or(&0) && !a.is_empty() {
+    if b_sh == out_sh
+        && !out_sh.is_empty()
+        && a.len() == *out_sh.last().unwrap_or(&0)
+        && !a.is_empty()
+    {
         let d = a.len();
         let mut dst = Vec::with_capacity(out_len);
         for chunk in b.chunks_exact(d) {
@@ -323,13 +367,20 @@ fn binary_arith(a: &NnTensor, b: &NnTensor, op: Arith) -> Result<NnTensor, Voice
             )
         }
     };
-    let dst = broadcast_loop(&as_cow, a.shape(), &bs_cow, b.shape(), &out_sh, |x, y| match op {
-        Arith::Add => x + y,
-        Arith::Sub => x - y,
-        Arith::Mul => x * y,
-        Arith::Div => x / y,
-        Arith::Max => x.max(y),
-    });
+    let dst = broadcast_loop(
+        &as_cow,
+        a.shape(),
+        &bs_cow,
+        b.shape(),
+        &out_sh,
+        |x, y| match op {
+            Arith::Add => x + y,
+            Arith::Sub => x - y,
+            Arith::Mul => x * y,
+            Arith::Div => x / y,
+            Arith::Max => x.max(y),
+        },
+    );
     Ok(NnTensor::F32(
         ArrayD::from_shape_vec(IxDyn(&out_sh), dst)
             .map_err(|e| VoiceError::Inference(e.to_string()))?,
@@ -492,7 +543,11 @@ fn op_reduce(
         }
         accum[out_idx] += f64::from(v);
     }
-    let div = if is_mean { reduce_count.max(1) as f64 } else { 1.0 };
+    let div = if is_mean {
+        reduce_count.max(1) as f64
+    } else {
+        1.0
+    };
     if matches!(x, NnTensor::I64(_)) && !is_mean {
         let dst: Vec<i64> = accum.into_iter().map(|s| s as i64).collect();
         return Ok(NnTensor::I64(
@@ -532,13 +587,23 @@ fn op_matmul(a: &NnTensor, b: &NnTensor) -> Result<NnTensor, VoiceError> {
     }
 
     if ash.is_empty() || bsh.is_empty() {
-        return Err(VoiceError::Inference("Scalar MatMul unsupported".to_owned()));
+        return Err(VoiceError::Inference(
+            "Scalar MatMul unsupported".to_owned(),
+        ));
     }
 
     let a_was_1d = ash.len() == 1;
     let b_was_1d = bsh.len() == 1;
-    let a_norm: Vec<usize> = if a_was_1d { vec![1, ash[0]] } else { ash.to_vec() };
-    let b_norm: Vec<usize> = if b_was_1d { vec![bsh[0], 1] } else { bsh.to_vec() };
+    let a_norm: Vec<usize> = if a_was_1d {
+        vec![1, ash[0]]
+    } else {
+        ash.to_vec()
+    };
+    let b_norm: Vec<usize> = if b_was_1d {
+        vec![bsh[0], 1]
+    } else {
+        bsh.to_vec()
+    };
 
     let m = a_norm[a_norm.len() - 2];
     let k1 = a_norm[a_norm.len() - 1];
@@ -572,10 +637,18 @@ fn op_matmul(a: &NnTensor, b: &NnTensor) -> Result<NnTensor, VoiceError> {
     let mut a_bst = vec![0usize; b_rank];
     let mut b_bst = vec![0usize; b_rank];
     for i in 0..a_batch.len() {
-        a_bst[b_rank - a_batch.len() + i] = if a_batch[i] == 1 { 0 } else { a_b_strides_raw[i] };
+        a_bst[b_rank - a_batch.len() + i] = if a_batch[i] == 1 {
+            0
+        } else {
+            a_b_strides_raw[i]
+        };
     }
     for i in 0..b_batch.len() {
-        b_bst[b_rank - b_batch.len() + i] = if b_batch[i] == 1 { 0 } else { b_b_strides_raw[i] };
+        b_bst[b_rank - b_batch.len() + i] = if b_batch[i] == 1 {
+            0
+        } else {
+            b_b_strides_raw[i]
+        };
     }
 
     let mut out_data = vec![0.0f32; total_out_elems];
@@ -711,7 +784,9 @@ fn parse_conv_params(
     }
     let group_raw = attrs.get("group").and_then(|a| a.i).unwrap_or(1);
     if group_raw < 1 {
-        return Err(VoiceError::Inference(format!("Invalid Conv group {group_raw}")));
+        return Err(VoiceError::Inference(format!(
+            "Invalid Conv group {group_raw}"
+        )));
     }
     let group = group_raw as usize;
     if c_in != group.saturating_mul(c_per_g) || !c_out.is_multiple_of(group) {
@@ -720,8 +795,14 @@ fn parse_conv_params(
         )));
     }
 
-    let strides_raw = attrs.get("strides").map(|a| a.ints.as_slice()).unwrap_or(&[]);
-    let dil_raw = attrs.get("dilations").map(|a| a.ints.as_slice()).unwrap_or(&[]);
+    let strides_raw = attrs
+        .get("strides")
+        .map(|a| a.ints.as_slice())
+        .unwrap_or(&[]);
+    let dil_raw = attrs
+        .get("dilations")
+        .map(|a| a.ints.as_slice())
+        .unwrap_or(&[]);
     let pads_raw = attrs.get("pads").map(|a| a.ints.as_slice()).unwrap_or(&[]);
     let (s_h, s_w) = if is_1d {
         (1, strides_raw.first().copied().unwrap_or(1).max(1) as usize)
@@ -830,8 +911,26 @@ fn op_conv(
         m_per_g,
         patch_len,
     ) = (
-        p.is_1d, p.n, p.c_in, p.in_h, p.in_w, p.c_out, p.c_per_g, p.k_h, p.k_w, p.group, p.s_h,
-        p.s_w, p.d_h, p.d_w, p.p_top, p.p_left, p.out_h, p.out_w, p.out_hw, p.m_per_g,
+        p.is_1d,
+        p.n,
+        p.c_in,
+        p.in_h,
+        p.in_w,
+        p.c_out,
+        p.c_per_g,
+        p.k_h,
+        p.k_w,
+        p.group,
+        p.s_h,
+        p.s_w,
+        p.d_h,
+        p.d_w,
+        p.p_top,
+        p.p_left,
+        p.out_h,
+        p.out_w,
+        p.out_hw,
+        p.m_per_g,
         p.patch_len,
     );
 
@@ -990,9 +1089,9 @@ fn op_lstm(
         .filter(|&v| v > 0)
         .map(|v| v as usize)
         .unwrap_or(rsh[2]);
-    let gates_dim = 4usize.checked_mul(hidden).ok_or_else(|| {
-        VoiceError::Inference("LSTM hidden_size overflow".to_owned())
-    })?;
+    let gates_dim = 4usize
+        .checked_mul(hidden)
+        .ok_or_else(|| VoiceError::Inference("LSTM hidden_size overflow".to_owned()))?;
     if num_dirs == 0 || batch == 0 || hidden == 0 {
         return Err(VoiceError::Inference(
             "LSTM dimensions (num_dirs/batch/hidden) must be non-zero".to_owned(),
@@ -1067,8 +1166,10 @@ fn op_lstm(
                 for j in 0..hidden {
                     let gi = gates[[b_idx, j]] + wb[j] + rb[j];
                     let go = gates[[b_idx, hidden + j]] + wb[hidden + j] + rb[hidden + j];
-                    let gf = gates[[b_idx, 2 * hidden + j]] + wb[2 * hidden + j] + rb[2 * hidden + j];
-                    let gc = gates[[b_idx, 3 * hidden + j]] + wb[3 * hidden + j] + rb[3 * hidden + j];
+                    let gf =
+                        gates[[b_idx, 2 * hidden + j]] + wb[2 * hidden + j] + rb[2 * hidden + j];
+                    let gc =
+                        gates[[b_idx, 3 * hidden + j]] + wb[3 * hidden + j] + rb[3 * hidden + j];
 
                     let i_g = 1.0 / (1.0 + (-gi).exp());
                     let o_g = 1.0 / (1.0 + (-go).exp());
@@ -1115,18 +1216,14 @@ fn erf_f32(x: f32) -> f32 {
     let ax = xd.abs();
     let t = 1.0 / (1.0 + 0.327_591_1 * ax);
     let y = 1.0
-        - (((((1.061_405_429 * t - 1.453_152_027) * t) + 1.421_413_741) * t - 0.284_496_736)
-            * t
+        - (((((1.061_405_429 * t - 1.453_152_027) * t) + 1.421_413_741) * t - 0.284_496_736) * t
             + 0.254_829_592)
             * t
             * (-ax * ax).exp();
     (sign * y) as f32
 }
 
-fn op_gelu(
-    x: &NnTensor,
-    attrs: &HashMap<String, OnnxAttribute>,
-) -> Result<NnTensor, VoiceError> {
+fn op_gelu(x: &NnTensor, attrs: &HashMap<String, OnnxAttribute>) -> Result<NnTensor, VoiceError> {
     let approx = attrs
         .get("approximate")
         .and_then(|a| a.s.as_deref())
@@ -1157,7 +1254,11 @@ fn op_layer_norm(
         ));
     }
     let axis = normalize_axis(attrs.get("axis").and_then(|a| a.i).unwrap_or(-1), sh.len())?;
-    let eps = attrs.get("epsilon").and_then(|a| a.f).unwrap_or(1e-5).max(1e-12);
+    let eps = attrs
+        .get("epsilon")
+        .and_then(|a| a.f)
+        .unwrap_or(1e-5)
+        .max(1e-12);
     let norm_len: usize = sh[axis..].iter().product();
     if norm_len == 0 {
         return Err(VoiceError::Inference(
@@ -1224,7 +1325,9 @@ fn op_dequantize_linear(
     let scale_f = x_scale.to_f32_owned()?;
     let scale_s: Vec<f32> = scale_f.iter().copied().collect();
     if scale_s.is_empty() {
-        return Err(VoiceError::Inference("DequantizeLinear scale is empty".to_owned()));
+        return Err(VoiceError::Inference(
+            "DequantizeLinear scale is empty".to_owned(),
+        ));
     }
     let zp_s: Vec<f32> = if let Some(zp) = x_zero_point {
         zp.to_f32_owned()?.iter().copied().collect()
@@ -1256,7 +1359,11 @@ fn op_dequantize_linear(
     let mut dst = vec![0.0f32; total];
     for (lin, slot) in dst.iter_mut().enumerate() {
         let coord = (lin / strides[axis]) % axis_dim;
-        let z = if zp_s.len() == 1 { zp_s[0] } else { zp_s[coord] };
+        let z = if zp_s.len() == 1 {
+            zp_s[0]
+        } else {
+            zp_s[coord]
+        };
         *slot = (x_raw[lin] - z) * scale_s[coord];
     }
     Ok(NnTensor::F32(
@@ -1361,10 +1468,18 @@ fn op_matmul_integer(
     let mut a_bst = vec![0usize; b_rank];
     let mut b_bst = vec![0usize; b_rank];
     for i in 0..a_batch.len() {
-        a_bst[b_rank - a_batch.len() + i] = if a_batch[i] == 1 { 0 } else { a_b_strides_raw[i] };
+        a_bst[b_rank - a_batch.len() + i] = if a_batch[i] == 1 {
+            0
+        } else {
+            a_b_strides_raw[i]
+        };
     }
     for i in 0..b_batch.len() {
-        b_bst[b_rank - b_batch.len() + i] = if b_batch[i] == 1 { 0 } else { b_b_strides_raw[i] };
+        b_bst[b_rank - b_batch.len() + i] = if b_batch[i] == 1 {
+            0
+        } else {
+            b_b_strides_raw[i]
+        };
     }
 
     let mut out = vec![0i32; total_out];
@@ -1411,7 +1526,9 @@ fn op_conv_integer(
     let p = parse_conv_params(x.shape(), w.shape(), attrs)?;
     let x_vec = x.to_i32_vec();
     let w_vec = w.to_i32_vec();
-    let xz = x_zp.and_then(|t| t.to_i32_vec().first().copied()).unwrap_or(0);
+    let xz = x_zp
+        .and_then(|t| t.to_i32_vec().first().copied())
+        .unwrap_or(0);
     let wz_vec = w_zp.map_or_else(Vec::new, NnTensor::to_i32_vec);
 
     let mut out_vec = vec![0i32; p.out_elems];
@@ -1440,8 +1557,8 @@ fn op_conv_integer(
                                     }
                                     let x_off = ((bi * p.c_in + abs_c) * p.in_h + ih) * p.in_w
                                         + iw_signed as usize;
-                                    let w_off = ((co * p.c_per_g + ic) * p.k_h + kh_i) * p.k_w
-                                        + kw_i;
+                                    let w_off =
+                                        ((co * p.c_per_g + ic) * p.k_h + kh_i) * p.k_w + kw_i;
                                     acc = acc.wrapping_add(
                                         x_vec[x_off]
                                             .wrapping_sub(xz)
@@ -1463,6 +1580,7 @@ fn op_conv_integer(
         IxDyn(&[p.n, p.c_out, p.out_h, p.out_w])
     };
     Ok(NnTensor::I32(
-        ArrayD::from_shape_vec(out_sh, out_vec).map_err(|e| VoiceError::Inference(e.to_string()))?,
+        ArrayD::from_shape_vec(out_sh, out_vec)
+            .map_err(|e| VoiceError::Inference(e.to_string()))?,
     ))
 }

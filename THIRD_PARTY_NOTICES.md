@@ -34,6 +34,9 @@ All core workspace crates (`bangla-core`, `bangla-dict-builder`, `bangla-ffi`), 
 - **IndicCorp V2 Bengali Word Frequency Counts (`data/bn_words.tsv` -> `data/bn_seed.fst`)**:
   - Derived from `ai4bharat/IndicCorpV2` (Doddapaneni et al., ACL 2023) via frequency counts prepared in `upodesh` (`MIT`).
   - **License**: **CC0-1.0** (Creative Commons Public Domain Dedication).
+- **Clean-Room Offline Unicode 15.1 Emoji Catalog (`core/bangla-core/src/emoji/data.rs`)**:
+  - Clean-room curated offline Unicode 15.1 codepoints with English, Bengali, and Banglish search keywords and UTS #51 Fitzpatrick skin-tone rules.
+  - **License**: Clean-room MIT/Apache-2.0 workspace source with **Unicode-3.0** standard codepoint compatibility (zero GPL-3.0 datasets).
 - **Phonetic / Linguistic Design Acknowledgements**:
   - Canonical NFC nukta composition-exclusion folding (`ড়`/`ঢ়`/`য়`) and legacy Khanda Ta normalization (`ত্‍` -> `ৎ`) informed by `krom` (`MIT`).
   - Phonetic confusion equivalences informed by public IPA phoneme alignments (`ipa.bangla.gov.bd`) and `upodesh` (`MIT`).

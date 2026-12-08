@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
 
-use bangla_core::{current_unix_secs, default_config_dir, AppConfig, Dict, SmartCache};
+use bangla_core::{AppConfig, Dict, SmartCache, current_unix_secs, default_config_dir};
 
 use crate::asr_ctc::{AsrDecoderBackend, ZipformerCtcEngine};
 use crate::asr_whisper::WhisperBnVerifier;
@@ -12,8 +12,8 @@ use crate::config::VoiceEngineConfig;
 use crate::denoise::SpeechDenoiser;
 use crate::error::VoiceError;
 use crate::hallucination_guard::{AbstainReason, GuardVerdict, HallucinationGuard, RawHypothesis};
-use crate::models::{find_file_in_pack_dir, inspect_all_packs, ModelPackStatus};
-use crate::postprocess::{finalize_bengali_utterance, PostprocessContext};
+use crate::models::{ModelPackStatus, find_file_in_pack_dir, inspect_all_packs};
+use crate::postprocess::{PostprocessContext, finalize_bengali_utterance};
 use crate::vad::{SileroVadOnnx, SpeechSegment, VadEvent, VoiceActivityDetector};
 
 /// Incremental events emitted by `VoicePipeline` to GPUI host & OS IME IPC adapters.
@@ -101,7 +101,10 @@ fn load_runtime_backends(cfg: &VoiceEngineConfig, vad_tag: &str) -> LoadedBacken
         Ok(engine) => {
             primary = Some(Box::new(engine));
             runtime_ready = true;
-            format!("Pure-Rust Neural Active: {} + {vad_tag}", cfg.active_model_pack)
+            format!(
+                "Pure-Rust Neural Active: {} + {vad_tag}",
+                cfg.active_model_pack
+            )
         }
         Err(err) => {
             format!("Pure-Rust Engine Ready ({vad_tag}); primary model unavailable ({err})")
@@ -131,7 +134,13 @@ fn load_runtime_backends(cfg: &VoiceEngineConfig, vad_tag: &str) -> LoadedBacken
 fn scrub_pcm_samples(samples: &[f32]) -> Vec<f32> {
     samples
         .iter()
-        .map(|&s| if s.is_finite() { s.clamp(-1.0, 1.0) } else { 0.0 })
+        .map(|&s| {
+            if s.is_finite() {
+                s.clamp(-1.0, 1.0)
+            } else {
+                0.0
+            }
+        })
         .collect()
 }
 
@@ -272,7 +281,10 @@ impl VoicePipeline {
 
     /// Feeds incoming `capture_sample_rate` (default 48 kHz) mono PCM chunks through RNNoise,
     /// FFT resampling, Silero VAD, Dual ASR, Hallucination Guard, and `bangla-core` FST rescorer.
-    pub fn push_capture_audio(&mut self, samples: &[f32]) -> Result<Vec<VoicePipelineEvent>, VoiceError> {
+    pub fn push_capture_audio(
+        &mut self,
+        samples: &[f32],
+    ) -> Result<Vec<VoicePipelineEvent>, VoiceError> {
         let clean = scrub_pcm_samples(samples);
         let batch = self.denoiser.process_chunk(&clean);
         self.stats.last_rms = batch.rms_level;
@@ -354,9 +366,7 @@ impl VoicePipeline {
 
         match verdict {
             GuardVerdict::Abstained {
-                reason,
-                confidence,
-                ..
+                reason, confidence, ..
             } => {
                 if !is_final {
                     return Vec::new();
@@ -371,9 +381,7 @@ impl VoicePipeline {
                 }]
             }
             GuardVerdict::Accepted {
-                text,
-                confidence,
-                ..
+                text, confidence, ..
             } => {
                 let post = finalize_bengali_utterance(
                     &text,
@@ -466,16 +474,14 @@ impl VoicePipeline {
             }
         };
 
-        let verifier_hyp = if is_final
-            && self.cfg.second_pass_verifier
-            && primary_hyp.mean_token_prob < 0.94
-        {
-            self.verifier_backend
-                .as_mut()
-                .and_then(|v| v.decode_segment(&seg.samples_16k).ok())
-        } else {
-            None
-        };
+        let verifier_hyp =
+            if is_final && self.cfg.second_pass_verifier && primary_hyp.mean_token_prob < 0.94 {
+                self.verifier_backend
+                    .as_mut()
+                    .and_then(|v| v.decode_segment(&seg.samples_16k).ok())
+            } else {
+                None
+            };
 
         let elapsed_ms = t0.elapsed().as_millis() as u64;
         out.extend(self.evaluate_hypotheses(primary_hyp, verifier_hyp, is_final, elapsed_ms));

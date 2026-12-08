@@ -70,7 +70,10 @@ fn candidate_cycling_and_alt_selection_work() {
 
     let down = engine.process_key(press_code(KeyCode::Down));
     assert!(down.consume);
-    assert_eq!(down.selected_candidate, 1.min(down.candidates.len().saturating_sub(1)));
+    assert_eq!(
+        down.selected_candidate,
+        1.min(down.candidates.len().saturating_sub(1))
+    );
 
     // Reset and verify Alt+1 selects candidate 0 immediately.
     engine.reset();
@@ -165,7 +168,10 @@ fn fixed_layouts_probhat_and_jatiya_emit_expected_characters() {
 
     let act_nukta_r = engine.process_key(press_char('R'));
     assert_eq!(act_nukta_r.commit, "ড\u{09BC}");
-    assert_eq!(act_nukta_r.commit, act_nukta_r.commit.nfc().collect::<String>());
+    assert_eq!(
+        act_nukta_r.commit,
+        act_nukta_r.commit.nfc().collect::<String>()
+    );
 
     engine.set_layout(LayoutKind::Jatiya);
     let act_j = engine.process_key(press_char('j'));
@@ -188,7 +194,10 @@ fn canonical_bengali_key_folding_matches_nukta_and_khanda_ta() {
     let decomposed_bari = "বাড\u{09BC}ি";
     assert_eq!(fold_bengali_key(precomposed_bari), decomposed_bari);
     assert!(dict.exact_freq(precomposed_bari).is_some());
-    assert_eq!(dict.exact_freq(precomposed_bari), dict.exact_freq(decomposed_bari));
+    assert_eq!(
+        dict.exact_freq(precomposed_bari),
+        dict.exact_freq(decomposed_bari)
+    );
 
     let legacy_khanda = "হঠাত\u{09CD}\u{200D}";
     assert_eq!(fold_bengali_key(legacy_khanda), "হঠাৎ");
@@ -221,7 +230,10 @@ fn user_overlay_dictionary_and_session_bigrams_work() {
     for ch in "koTlin".chars() {
         engine.process_key(press_char(ch));
     }
-    assert_eq!(engine.candidates().first().map(String::as_str), Some("কোটলিন"));
+    assert_eq!(
+        engine.candidates().first().map(String::as_str),
+        Some("কোটলিন")
+    );
     engine.reset();
 
     // Teach bigram `"আমার" -> "বাসা"` even though `"ভাষা"` has higher unigram prior on `bhasha`.
@@ -351,9 +363,15 @@ fn config_ini_and_tsv_roundtrip_and_options_behavior() {
     for ch in "brb".chars() {
         engine.process_key(press_char(ch));
     }
-    assert_eq!(engine.candidates().first().map(String::as_str), Some("এখনি আসছি"));
+    assert_eq!(
+        engine.candidates().first().map(String::as_str),
+        Some("এখনি আসছি")
+    );
     let tab = engine.process_key(press_code(KeyCode::Tab));
-    assert!(!tab.consume, "Tab should pass through when tab_browses_candidates is false");
+    assert!(
+        !tab.consume,
+        "Tab should pass through when tab_browses_candidates is false"
+    );
     let pipe = engine.process_key(press_char('|'));
     assert_eq!(pipe.commit, "এখনি আসছি.");
 
@@ -367,7 +385,9 @@ fn config_ini_and_tsv_roundtrip_and_options_behavior() {
 
     // Layout keycaps exposed cleanly for UI viewer
     let caps = layout_keycaps(LayoutKind::Probhat);
-    assert!(caps.iter().any(|k| k.ascii_normal == 'k' && k.bengali_normal == "ক"));
+    assert!(caps
+        .iter()
+        .any(|k| k.ascii_normal == 'k' && k.bengali_normal == "ক"));
 
     // Reset fixed defaults check
     engine.set_fixed_options(FixedLayoutOptions::default());
@@ -474,7 +494,10 @@ fn trigram_and_bigram_next_word_prediction_never_hijacks_enter_or_backspace() {
     let mut engine = Engine::new();
     // Teach repeated trigram: `"আমি বাংলা ভালোবাসি।"`
     for _ in 0..3 {
-        assert_eq!(type_str(&mut engine, "ami bangla bhalobasi."), "আমি বাংলা ভালোবাসি।");
+        assert_eq!(
+            type_str(&mut engine, "ami bangla bhalobasi."),
+            "আমি বাংলা ভালোবাসি।"
+        );
     }
 
     // Type `"ami bangla "` -> Space must commit word and float next-word standby (`"ভালোবাসি"`)
@@ -710,14 +733,18 @@ fn single_keys_case_sensitive_kars_and_rikar_never_get_hijacked() {
     ] {
         engine.reset();
         let got = type_str(&mut engine, roman);
-        assert_eq!(got, expected, "expected `{roman}` -> `{expected}`, got `{got}`");
+        assert_eq!(
+            got, expected,
+            "expected `{roman}` -> `{expected}`, got `{got}`"
+        );
     }
 }
 
 #[test]
 fn avro_pdf_bare_conjuncts_omor_byakti_and_preview_modes_work() {
     use bangla_core::{
-        compile_clean_wordlists_to_fst, sanitize_lexicon_token, AppConfig, USER_OVERLAY_FST_FILENAME,
+        compile_clean_wordlists_to_fst, sanitize_lexicon_token, AppConfig,
+        USER_OVERLAY_FST_FILENAME,
     };
     use std::fs;
     use std::time::SystemTime;
@@ -756,7 +783,10 @@ fn avro_pdf_bare_conjuncts_omor_byakti_and_preview_modes_work() {
     ] {
         dict_eng.reset();
         let got = type_str(&mut dict_eng, roman);
-        assert_eq!(got, expected, "Dict-mode PDF parity failed for `{roman}`: got `{got}`");
+        assert_eq!(
+            got, expected,
+            "Dict-mode PDF parity failed for `{roman}`: got `{got}`"
+        );
     }
 
     // 2. Character First mode: preview shows dict hints while locking raw transliteration #1.
@@ -801,7 +831,10 @@ fn avro_pdf_bare_conjuncts_omor_byakti_and_preview_modes_work() {
     assert!(classic_eng.candidates().is_empty());
 
     // 4. Local overlay FST sanitization, consensus filtering, and hot reload.
-    assert_eq!(sanitize_lexicon_token("অকস্মাত্\u{200C}").as_deref(), Some("অকস্মাৎ"));
+    assert_eq!(
+        sanitize_lexicon_token("অকস্মাত্\u{200C}").as_deref(),
+        Some("অকস্মাৎ")
+    );
     assert_eq!(sanitize_lexicon_token("অংশুমান্\u{200C}"), None);
     assert_eq!(sanitize_lexicon_token("  |abandon|ত্যাগ করা  "), None);
     assert_eq!(sanitize_lexicon_token("eba.n"), None);
@@ -834,4 +867,117 @@ fn avro_pdf_bare_conjuncts_omor_byakti_and_preview_modes_work() {
     assert_eq!(got_ov, "অনায়াসে");
 
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn smart_emoji_shortcode_standby_inline_and_settings_disable_work() {
+    let mut engine = Engine::new();
+
+    // 1. Shortcode mode: `:bd:` and `:smile ` commit emojis cleanly while preserving `: `, `:`+`` ` ``, and `du:kho`.
+    assert_eq!(type_str(&mut engine, ":bd:"), "🇧🇩");
+    engine.reset();
+    assert_eq!(type_str(&mut engine, ":smile "), "😄 ");
+    engine.reset();
+    assert_eq!(type_str(&mut engine, ": :` "), "ঃ : ");
+    engine.reset();
+    assert_eq!(type_str(&mut engine, "du:kho"), "দুঃখ");
+
+    // 2. Contextual post-word standby suggests emojis after trigger words without auto-selecting them.
+    engine.reset();
+    for ch in "Id ".chars() {
+        let code = if ch == ' ' {
+            KeyCode::Space
+        } else {
+            KeyCode::Char
+        };
+        engine.process_key(KeyEvent {
+            code,
+            ascii: ch as u8,
+            modifiers: Modifiers::empty(),
+            is_press: true,
+        });
+    }
+    assert_eq!(engine.last_committed_word(), "ঈদ");
+    assert!(
+        engine.candidates().iter().any(|c| c == "🌙" || c == "🕌"),
+        "expected Eid contextual emoji standby suggestions, got {:?}",
+        engine.candidates()
+    );
+    // Typing next word ignores standby automatically without inserting emoji.
+    assert_eq!(type_str(&mut engine, "mobarok"), "মোবারক");
+
+    // 3. Inline word companion suggestion is ON by default (`valobasha` -> candidate list includes ❤️).
+    engine.reset();
+    for ch in "valobasha".chars() {
+        engine.process_key(press_char(ch));
+    }
+    assert_eq!(
+        engine.candidates().first().map(String::as_str),
+        Some("ভালোবাসা")
+    );
+    assert!(
+        engine.candidates().iter().any(|c| c == "❤️"),
+        "expected inline ❤️ companion for ভালোবাসা, got {:?}",
+        engine.candidates()
+    );
+    let mut cfg = AppConfig::default();
+    engine.reset();
+    for ch in "hasi".chars() {
+        engine.process_key(press_char(ch));
+    }
+    assert_eq!(engine.candidates().first().map(String::as_str), Some("হাসি"));
+    assert!(
+        engine
+            .candidates()
+            .iter()
+            .any(|c| c == "😊" || c == "😂" || c == "😄"),
+        "expected inline emoji companion at tail of candidate list, got {:?}",
+        engine.candidates()
+    );
+
+    // 4. Master kill-switch from Settings completely turns off ALL smart emoji suggestions.
+    cfg.phonetic.smart_emoji_enabled = false;
+    engine.apply_config(&cfg);
+    engine.reset();
+    for ch in ":bd".chars() {
+        engine.process_key(press_char(ch));
+    }
+    assert!(!engine.candidates().iter().any(|c| c == "🇧🇩"));
+    engine.reset();
+    for ch in "Id ".chars() {
+        let code = if ch == ' ' {
+            KeyCode::Space
+        } else {
+            KeyCode::Char
+        };
+        engine.process_key(KeyEvent {
+            code,
+            ascii: ch as u8,
+            modifiers: Modifiers::empty(),
+            is_press: true,
+        });
+    }
+    assert!(
+        !engine.candidates().iter().any(|c| c == "🌙" || c == "🕌"),
+        "master disable must suppress standby emoji suggestions, got {:?}",
+        engine.candidates()
+    );
+    engine.reset();
+    for ch in "hasi".chars() {
+        engine.process_key(press_char(ch));
+    }
+    assert!(
+        !engine
+            .candidates()
+            .iter()
+            .any(|c| c == "😊" || c == "😂" || c == "😄"),
+        "master disable must suppress inline emoji companion"
+    );
+
+    // 5. INI config roundtrip includes emoji fields cleanly.
+    let ini = cfg.to_ini();
+    let mut round = AppConfig::from_ini(&ini);
+    round.emoji_copy_fallback = cfg.emoji_copy_fallback;
+    assert_eq!(round.phonetic, cfg.phonetic);
+    assert_eq!(round.emoji_picker_hotkey, cfg.emoji_picker_hotkey);
 }

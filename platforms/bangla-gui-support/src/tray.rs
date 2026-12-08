@@ -1,5 +1,7 @@
 use bangla_core::LayoutKind;
-use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu};
+use tray_icon::menu::{
+    CheckMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu,
+};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
 /// Events dispatched from the OS system tray into GPUI `AppState`.
@@ -10,6 +12,7 @@ pub enum TrayAction {
     SelectLayout(LayoutKind),
     OpenLayoutViewer,
     OpenAvroMouse,
+    OpenEmojiPicker,
     ToggleAutoCorrect,
     OpenAutoCorrectTab,
     OpenUserDictTab,
@@ -38,6 +41,7 @@ pub struct TrayController {
     id_jatiya: MenuId,
     id_layout_viewer: MenuId,
     id_avro_mouse: MenuId,
+    id_emoji_picker: MenuId,
     id_toggle_autocorrect: MenuId,
     id_edit_autocorrect: MenuId,
     id_personal_dict: MenuId,
@@ -60,30 +64,16 @@ impl TrayController {
     ) -> Self {
         let menu = Menu::new();
 
-        let toggle_mode_item = CheckMenuItem::new(
-            format_mode_label(bangla_mode),
-            true,
-            bangla_mode,
-            None,
-        );
-        let voice_item = CheckMenuItem::new(
-            "Bengali Voice Typing (Dictate)",
-            true,
-            false,
-            None,
-        );
+        let toggle_mode_item =
+            CheckMenuItem::new(format_mode_label(bangla_mode), true, bangla_mode, None);
+        let voice_item = CheckMenuItem::new("Bengali Voice Typing (Dictate)", true, false, None);
         let phonetic_item = CheckMenuItem::new(
             "Shadhin Phonetic (English -> Bangla)",
             true,
             layout == LayoutKind::Phonetic,
             None,
         );
-        let probhat_item = CheckMenuItem::new(
-            "Probhat",
-            true,
-            layout == LayoutKind::Probhat,
-            None,
-        );
+        let probhat_item = CheckMenuItem::new("Probhat", true, layout == LayoutKind::Probhat, None);
         let jatiya_item = CheckMenuItem::new(
             "National (Jatiya)",
             true,
@@ -99,29 +89,26 @@ impl TrayController {
 
         let layout_viewer_item = MenuItem::new("Show Active Keyboard Layout...", true, None);
         let avro_mouse_item = MenuItem::new("Click-to-Type Pad (Virtual Keys)...", true, None);
+        let emoji_picker_item = MenuItem::new("Emoji Picker (EN / বাংলা / Banglish)...", true, None);
 
-        let autocorrect_item = CheckMenuItem::new(
-            "Enable Auto Correct",
-            true,
-            autocorrect_enabled,
-            None,
-        );
+        let autocorrect_item =
+            CheckMenuItem::new("Enable Auto Correct", true, autocorrect_enabled, None);
         let edit_autocorrect_item = MenuItem::new("Edit Auto Correct Entries...", true, None);
         let personal_dict_item = MenuItem::new("Personal User Dictionary...", true, None);
         let autocorrect_sub = Submenu::with_items(
             "Auto Correct",
             true,
-            &[&autocorrect_item, &edit_autocorrect_item, &personal_dict_item],
+            &[
+                &autocorrect_item,
+                &edit_autocorrect_item,
+                &personal_dict_item,
+            ],
         )
         .ok();
 
         let converter_item = MenuItem::new("Unicode <-> Bijoy/ANSI Converter...", true, None);
         let voice_tab_item = MenuItem::new("Voice Typing & Anti-Hallucination...", true, None);
-        let topbar_toggle_item = MenuItem::new(
-            format_topbar_label(top_bar_visible),
-            true,
-            None,
-        );
+        let topbar_toggle_item = MenuItem::new(format_topbar_label(top_bar_visible), true, None);
         let settings_item = MenuItem::new("Options / Settings...", true, None);
         let about_item = MenuItem::new("About Shadhin...", true, None);
         let exit_item = MenuItem::new("Exit", true, None);
@@ -134,6 +121,7 @@ impl TrayController {
         let _ = menu.append(&PredefinedMenuItem::separator());
         let _ = menu.append(&layout_viewer_item);
         let _ = menu.append(&avro_mouse_item);
+        let _ = menu.append(&emoji_picker_item);
         if let Some(sub) = &autocorrect_sub {
             let _ = menu.append(sub);
         }
@@ -153,6 +141,7 @@ impl TrayController {
         let id_jatiya = jatiya_item.id().clone();
         let id_layout_viewer = layout_viewer_item.id().clone();
         let id_avro_mouse = avro_mouse_item.id().clone();
+        let id_emoji_picker = emoji_picker_item.id().clone();
         let id_toggle_autocorrect = autocorrect_item.id().clone();
         let id_edit_autocorrect = edit_autocorrect_item.id().clone();
         let id_personal_dict = personal_dict_item.id().clone();
@@ -187,6 +176,7 @@ impl TrayController {
             id_jatiya,
             id_layout_viewer,
             id_avro_mouse,
+            id_emoji_picker,
             id_toggle_autocorrect,
             id_edit_autocorrect,
             id_personal_dict,
@@ -265,6 +255,8 @@ impl TrayController {
                 out.push(TrayAction::OpenLayoutViewer);
             } else if id == &self.id_avro_mouse {
                 out.push(TrayAction::OpenAvroMouse);
+            } else if id == &self.id_emoji_picker {
+                out.push(TrayAction::OpenEmojiPicker);
             } else if id == &self.id_toggle_autocorrect {
                 out.push(TrayAction::ToggleAutoCorrect);
             } else if id == &self.id_edit_autocorrect {
@@ -318,8 +310,7 @@ pub fn build_badge_icon(bangla: bool) -> Icon {
 }
 
 pub fn generate_badge_rgba(bangla: bool) -> Vec<u8> {
-    crate::logo::render_shadhin_rgba(32, Some(bangla))
-        .unwrap_or_else(|_| vec![0u8; 32 * 32 * 4])
+    crate::logo::render_shadhin_rgba(32, Some(bangla)).unwrap_or_else(|_| vec![0u8; 32 * 32 * 4])
 }
 
 #[cfg(test)]

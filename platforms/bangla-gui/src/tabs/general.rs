@@ -1,9 +1,11 @@
 use bangla_core::LayoutKind;
-use gpui::{div, prelude::*, AnyElement, Entity};
+use gpui::{AnyElement, Entity, div, prelude::*};
 
-use crate::app_state::AppState;
+use crate::app_state::{AppState, SettingsTab, open_emoji_picker};
+use crate::ui_widgets::{
+    action_button, info_banner, pill_chip, radio_row, section_card, toggle_row,
+};
 use bangla_gui_support::theme::ThemePalette;
-use crate::ui_widgets::{info_banner, pill_chip, radio_row, section_card, toggle_row};
 
 pub fn render_general_tab(
     state: &Entity<AppState>,
@@ -25,7 +27,12 @@ pub fn render_general_tab(
         palette,
         {
             let st = state.clone();
-            move |_, _, cx| st.update(cx, |s, cx| { s.draft.run_at_startup = !s.draft.run_at_startup; cx.notify(); })
+            move |_, _, cx| {
+                st.update(cx, |s, cx| {
+                    s.draft.run_at_startup = !s.draft.run_at_startup;
+                    cx.notify();
+                })
+            }
         },
     ))
     .child(toggle_row(
@@ -36,7 +43,12 @@ pub fn render_general_tab(
         palette,
         {
             let st = state.clone();
-            move |_, _, cx| st.update(cx, |s, cx| { s.draft.start_in_tray = !s.draft.start_in_tray; cx.notify(); })
+            move |_, _, cx| {
+                st.update(cx, |s, cx| {
+                    s.draft.start_in_tray = !s.draft.start_in_tray;
+                    cx.notify();
+                })
+            }
         },
     ))
     .child(toggle_row(
@@ -47,7 +59,12 @@ pub fn render_general_tab(
         palette,
         {
             let st = state.clone();
-            move |_, _, cx| st.update(cx, |s, cx| { s.draft.show_splash = !s.draft.show_splash; cx.notify(); })
+            move |_, _, cx| {
+                st.update(cx, |s, cx| {
+                    s.draft.show_splash = !s.draft.show_splash;
+                    cx.notify();
+                })
+            }
         },
     ))
     .child(toggle_row(
@@ -58,7 +75,12 @@ pub fn render_general_tab(
         palette,
         {
             let st = state.clone();
-            move |_, _, cx| st.update(cx, |s, cx| { s.draft.check_for_updates = !s.draft.check_for_updates; cx.notify(); })
+            move |_, _, cx| {
+                st.update(cx, |s, cx| {
+                    s.draft.check_for_updates = !s.draft.check_for_updates;
+                    cx.notify();
+                })
+            }
         },
     ));
 
@@ -131,7 +153,12 @@ pub fn render_general_tab(
             .flex()
             .flex_col()
             .gap_1()
-            .child(div().text_xs().text_color(palette.text_secondary).child("Default Active Layout"))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(palette.text_secondary)
+                    .child("Default Active Layout"),
+            )
             .child(default_layout_chips),
     )
     .child(toggle_row(
@@ -142,7 +169,12 @@ pub fn render_general_tab(
         palette,
         {
             let st = state.clone();
-            move |_, _, cx| st.update(cx, |s, cx| { s.draft.enabled_phonetic = !s.draft.enabled_phonetic; cx.notify(); })
+            move |_, _, cx| {
+                st.update(cx, |s, cx| {
+                    s.draft.enabled_phonetic = !s.draft.enabled_phonetic;
+                    cx.notify();
+                })
+            }
         },
     ))
     .child(toggle_row(
@@ -153,7 +185,12 @@ pub fn render_general_tab(
         palette,
         {
             let st = state.clone();
-            move |_, _, cx| st.update(cx, |s, cx| { s.draft.enabled_probhat = !s.draft.enabled_probhat; cx.notify(); })
+            move |_, _, cx| {
+                st.update(cx, |s, cx| {
+                    s.draft.enabled_probhat = !s.draft.enabled_probhat;
+                    cx.notify();
+                })
+            }
         },
     ))
     .child(toggle_row(
@@ -164,9 +201,71 @@ pub fn render_general_tab(
         palette,
         {
             let st = state.clone();
-            move |_, _, cx| st.update(cx, |s, cx| { s.draft.enabled_jatiya = !s.draft.enabled_jatiya; cx.notify(); })
+            move |_, _, cx| {
+                st.update(cx, |s, cx| {
+                    s.draft.enabled_jatiya = !s.draft.enabled_jatiya;
+                    cx.notify();
+                })
+            }
         },
     ));
+
+    let emoji_quick_card = section_card(
+        "Emoji Picker & Smart Suggestions",
+        Some("Quick toggle to enable/disable emoji hints while typing (`ভালোবাসা` -> `❤️`, `:smile`)."),
+        palette,
+    )
+    .child(toggle_row(
+        "gen-smart-emoji",
+        "Enable Smart Emoji Suggestions",
+        "Turn OFF to hide all emoji suggestions completely (or customize modes in the `Emoji & Suggest` tab).",
+        draft.phonetic.smart_emoji_enabled,
+        palette,
+        {
+            let st = state.clone();
+            move |_, _, cx| {
+                st.update(cx, |s, cx| {
+                    s.draft.phonetic.smart_emoji_enabled = !s.draft.phonetic.smart_emoji_enabled;
+                    cx.notify();
+                })
+            }
+        },
+    ))
+    .child(
+        div()
+            .w_full()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .px_2p5()
+            .pt_1()
+            .child(action_button(
+                "gen-open-emoji-picker",
+                "Open Emoji Picker",
+                true,
+                palette,
+                {
+                    let st = state.clone();
+                    move |_, _, cx| open_emoji_picker(&st, cx)
+                },
+            ))
+            .child(action_button(
+                "gen-config-emoji",
+                "More Emoji Options...",
+                false,
+                palette,
+                {
+                    let st = state.clone();
+                    move |_, _, cx| {
+                        st.update(cx, |s, cx| {
+                            s.active_tab = SettingsTab::Emoji;
+                            cx.notify();
+                        })
+                    }
+                },
+            )),
+    );
 
     div()
         .w_full()
@@ -180,6 +279,7 @@ pub fn render_general_tab(
             palette,
         ))
         .child(startup_card)
+        .child(emoji_quick_card)
         .child(mode_card)
         .child(layouts_card)
         .into_any_element()

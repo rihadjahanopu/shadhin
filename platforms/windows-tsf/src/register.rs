@@ -13,8 +13,7 @@ use windows::Win32::UI::TextServices::{
     CLSID_TF_CategoryMgr, CLSID_TF_InputProcessorProfiles, ITfCategoryMgr,
     ITfInputProcessorProfileMgr, GUID_TFCAT_DISPLAYATTRIBUTEPROVIDER,
     GUID_TFCAT_TIPCAP_IMMERSIVESUPPORT, GUID_TFCAT_TIPCAP_SECUREMODE,
-    GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT, GUID_TFCAT_TIPCAP_UIELEMENTENABLED,
-    GUID_TFCAT_TIP_KEYBOARD,
+    GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT, GUID_TFCAT_TIPCAP_UIELEMENTENABLED, GUID_TFCAT_TIP_KEYBOARD,
 };
 
 use crate::keymap::{
@@ -55,7 +54,11 @@ fn current_module_path_wide(hmodule: HMODULE) -> windows::core::Result<Vec<u16>>
     Ok(buf)
 }
 
-fn set_reg_sz(subkey: &str, value_name: Option<&str>, data_wide_nul: &[u16]) -> windows::core::Result<()> {
+fn set_reg_sz(
+    subkey: &str,
+    value_name: Option<&str>,
+    data_wide_nul: &[u16],
+) -> windows::core::Result<()> {
     let subkey_w = to_wide_nul(subkey);
     let val_w = value_name.map(to_wide_nul);
     let mut hkey = HKEY::default();
@@ -104,17 +107,18 @@ pub fn register_server(hmodule: HMODULE) -> windows::core::Result<()> {
 
     set_reg_sz(&base_key, None, &to_wide_nul("Shadhin (Offline Phonetic)"))?;
     set_reg_sz(&inproc_key, None, &dll_path_w)?;
-    set_reg_sz(&inproc_key, Some("ThreadingModel"), &to_wide_nul("Apartment"))?;
+    set_reg_sz(
+        &inproc_key,
+        Some("ThreadingModel"),
+        &to_wide_nul("Apartment"),
+    )?;
 
     let dll_no_nul = &dll_path_w[..dll_path_w.len().saturating_sub(1)];
     let desc_w: Vec<u16> = "Shadhin".encode_utf16().collect();
 
     unsafe {
-        let profile_mgr: ITfInputProcessorProfileMgr = CoCreateInstance(
-            &CLSID_TF_InputProcessorProfiles,
-            None,
-            CLSCTX_INPROC_SERVER,
-        )?;
+        let profile_mgr: ITfInputProcessorProfileMgr =
+            CoCreateInstance(&CLSID_TF_InputProcessorProfiles, None, CLSCTX_INPROC_SERVER)?;
 
         for &langid in &[LANGID_BN_BD, LANGID_BN_IN] {
             profile_mgr.RegisterProfile(
@@ -175,10 +179,9 @@ fn activate_tip_profile(install: bool) {
             let _ = install_fn(PCWSTR(tip_w.as_ptr()), flags);
         }
         if install {
-            if let Some(proc_addr) = GetProcAddress(
-                hmod,
-                PCSTR(c"SetDefaultLayoutOrTip".as_ptr() as *const u8),
-            ) {
+            if let Some(proc_addr) =
+                GetProcAddress(hmod, PCSTR(c"SetDefaultLayoutOrTip".as_ptr() as *const u8))
+            {
                 let default_fn: TipFn = core::mem::transmute(proc_addr);
                 let _ = default_fn(PCWSTR(tip_w.as_ptr()), 0);
             }

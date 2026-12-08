@@ -1,14 +1,15 @@
 use bangla_core::{CloseAction, LayoutKind};
-use gpui::{
-    div, point, prelude::*, px, size, svg, AnyElement, Bounds, ClickEvent, Context, Entity,
-    MouseButton, Pixels, Point, SharedString, Window, WindowBackgroundAppearance, WindowBounds,
-    WindowDecorations, WindowKind, WindowOptions,
-};
 use gpui::popup::{PopupAnchor, PopupConstraintAdjustment, PopupGravity, PopupOptions};
+use gpui::{
+    AnyElement, Bounds, ClickEvent, Context, Entity, MouseButton, Pixels, Point, SharedString,
+    Window, WindowBackgroundAppearance, WindowBounds, WindowDecorations, WindowKind, WindowOptions,
+    div, point, prelude::*, px, size, svg,
+};
 use xgpui_shader::painted;
 
 use crate::app_state::{
-    dismiss_top_bar_tooltip, open_layout_viewer, open_or_focus_settings, AppState, SettingsTab,
+    AppState, SettingsTab, dismiss_top_bar_tooltip, open_emoji_picker, open_layout_viewer,
+    open_or_focus_settings,
 };
 use crate::ui_widgets::shadhin_svg_logo;
 use bangla_gui_support::gpu_surface::make_gpu_paint_dynamic;
@@ -31,6 +32,8 @@ const ICON_MIC_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox=
 const ICON_KEYBOARD_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="5" width="19" height="14" rx="2.5"/><path d="M6.5 9.5h.01"/><path d="M10 9.5h.01"/><path d="M14 9.5h.01"/><path d="M17.5 9.5h.01"/><path d="M6.5 13h.01"/><path d="M17.5 13h.01"/><path d="M8 15.5h8"/></svg>"#;
 
 const ICON_TOUCH_PAD_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4l6.5 15.5 2.4-5.4 5.4-2.4Z"/><path d="M15 4.5a5 5 0 0 1 4.5 4.5"/></svg>"#;
+
+const ICON_EMOJI_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><path d="M9 9h.01"/><path d="M15 9h.01"/></svg>"#;
 
 const ICON_SETTINGS_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h8"/><path d="M16 7h4"/><circle cx="14" cy="7" r="2"/><path d="M4 17h4"/><path d="M12 17h8"/><circle cx="10" cy="17" r="2"/><path d="M4 12h11"/><circle cx="17" cy="12" r="2"/></svg>"#;
 
@@ -152,7 +155,8 @@ impl TopBarWindow {
             let x = f32::from(b.origin.x).round() as i32;
             let y = f32::from(b.origin.y).round() as i32;
             if x > 0 || y > 0 {
-                this.state.update(cx, |st, _| st.record_top_bar_position(x, y));
+                this.state
+                    .update(cx, |st, _| st.record_top_bar_position(x, y));
             }
         })
         .detach();
@@ -172,7 +176,7 @@ impl TopBarWindow {
             return;
         }
         self.hovered_slot = Some(spec.id);
-        let center_norm = ((spec.anchor_x + spec.anchor_w * 0.5) / 384.0).clamp(0.08, 0.92);
+        let center_norm = ((spec.anchor_x + spec.anchor_w * 0.5) / 422.0).clamp(0.08, 0.92);
         self.hover_glow = [center_norm, 0.50];
 
         let state_ref = self.state.clone();
@@ -194,15 +198,15 @@ impl TopBarWindow {
             let max_y = f32::from(db.origin.y + db.size.height) - tip_h - 6.0;
             tip_x = tip_x.clamp(min_x, max_x.max(min_x));
             if tip_y > max_y {
-                tip_y = (f32::from(parent_origin.y) - tip_h - 2.0)
-                    .max(f32::from(db.origin.y) + 4.0);
+                tip_y =
+                    (f32::from(parent_origin.y) - tip_h - 2.0).max(f32::from(db.origin.y) + 4.0);
             }
         }
         let fallback_origin = point(px(tip_x), px(tip_y));
         let tip_size = size(px(tip_w), px(tip_h));
         let title = spec.title;
         let shortcut = spec.shortcut;
-        let app_id = Some("shadhin".to_owned());
+        let app_id = Some(crate::utility_window::OVERLAY_APP_ID.to_owned());
 
         let old_tip = state_ref.update(cx, |st, _| st.top_bar_tooltip_window.take());
         if let Some(old) = old_tip {
@@ -362,20 +366,23 @@ impl TopBarWindow {
                     cx.stop_propagation();
                 }),
             )
-            .on_mouse_move(cx.listener(move |this, ev: &gpui::MouseMoveEvent, window, cx| {
-                if ev.pressed_button == Some(MouseButton::Left)
-                    && let Some((pressed_id, start)) = this.press_slot
-                    && pressed_id == slot_id
-                {
-                    let delta = (ev.position.x - start.x).abs() + (ev.position.y - start.y).abs();
-                    if delta >= px(5.) {
-                        this.press_slot = None;
-                        this.suppress_next_click = true;
-                        this.clear_all_tooltips(cx);
-                        window.start_window_move();
+            .on_mouse_move(
+                cx.listener(move |this, ev: &gpui::MouseMoveEvent, window, cx| {
+                    if ev.pressed_button == Some(MouseButton::Left)
+                        && let Some((pressed_id, start)) = this.press_slot
+                        && pressed_id == slot_id
+                    {
+                        let delta =
+                            (ev.position.x - start.x).abs() + (ev.position.y - start.y).abs();
+                        if delta >= px(5.) {
+                            this.press_slot = None;
+                            this.suppress_next_click = true;
+                            this.clear_all_tooltips(cx);
+                            window.start_window_move();
+                        }
                     }
-                }
-            }))
+                }),
+            )
             .on_click(cx.listener(move |this, ev, window, cx| {
                 this.press_slot = None;
                 if this.suppress_next_click {
@@ -385,13 +392,7 @@ impl TopBarWindow {
                 this.clear_all_tooltips(cx);
                 on_click(ev, window, cx);
             }))
-            .child(
-                svg()
-                    .data(icon_bytes)
-                    .w(px(17.))
-                    .h(px(17.))
-                    .text_color(fg),
-            )
+            .child(svg().data(icon_bytes).w(px(17.)).h(px(17.)).text_color(fg))
             .when_some(dot_color, |el, col| {
                 el.child(
                     div()
@@ -473,6 +474,7 @@ impl gpui::Render for TopBarWindow {
             "Voice Dictation (99%)".into()
         };
 
+        let emoji_shortcut = st.draft.emoji_picker_hotkey.as_str();
         let shader_glow = if voice_listening {
             (0.92 + voice_rms * 0.8).min(1.0)
         } else if self.hovered {
@@ -500,6 +502,7 @@ impl gpui::Render for TopBarWindow {
         let st_voice = self.state.clone();
         let st_viewer = self.state.clone();
         let st_mouse = self.state.clone();
+        let st_emoji = self.state.clone();
         let st_settings = self.state.clone();
         let st_close = self.state.clone();
 
@@ -606,12 +609,29 @@ impl gpui::Render for TopBarWindow {
             cx,
         );
 
+        let emoji_btn = self.render_dock_icon(
+            TooltipSpec {
+                id: "tb-emoji-picker",
+                title: "Emoji Picker (EN / বাংলা / Banglish)".into(),
+                shortcut: emoji_shortcut,
+                anchor_x: 267.0,
+                anchor_w: 34.0,
+            },
+            ICON_EMOJI_SVG,
+            false,
+            None,
+            false,
+            &palette,
+            move |_, _, cx| open_emoji_picker(&st_emoji, cx),
+            cx,
+        );
+
         let settings_btn = self.render_dock_icon(
             TooltipSpec {
                 id: "tb-settings",
                 title: "Shadhin Settings".into(),
                 shortcut: "",
-                anchor_x: 267.0,
+                anchor_x: 305.0,
                 anchor_w: 34.0,
             },
             ICON_SETTINGS_SVG,
@@ -632,7 +652,7 @@ impl gpui::Render for TopBarWindow {
                     id: "tb-confirm-exit-yes",
                     title: "Confirm Exit Shadhin".into(),
                     shortcut: "",
-                    anchor_x: 306.0,
+                    anchor_x: 344.0,
                     anchor_w: 30.0,
                 },
                 ICON_CHECK_SVG,
@@ -648,7 +668,7 @@ impl gpui::Render for TopBarWindow {
                     id: "tb-confirm-exit-no",
                     title: "Cancel".into(),
                     shortcut: "",
-                    anchor_x: 340.0,
+                    anchor_x: 378.0,
                     anchor_w: 30.0,
                 },
                 ICON_CLOSE_SVG,
@@ -685,7 +705,7 @@ impl gpui::Render for TopBarWindow {
                         "Hide to System Tray".into()
                     },
                     shortcut: "",
-                    anchor_x: 334.0,
+                    anchor_x: 372.0,
                     anchor_w: 34.0,
                 },
                 if close_action == CloseAction::Exit {
@@ -773,6 +793,7 @@ impl gpui::Render for TopBarWindow {
                             .child(
                                 div()
                                     .id("tb-brand-drag")
+                                    .window_control_area(gpui::WindowControlArea::Drag)
                                     .w(px(48.))
                                     .h(px(34.))
                                     .px(px(6.))
@@ -814,15 +835,13 @@ impl gpui::Render for TopBarWindow {
                                         }),
                                     )
                                     .child(
-                                        svg()
-                                            .data(ICON_GRIP_SVG)
-                                            .w(px(10.))
-                                            .h(px(16.))
-                                            .text_color(if brand_hovered {
+                                        svg().data(ICON_GRIP_SVG).w(px(10.)).h(px(16.)).text_color(
+                                            if brand_hovered {
                                                 palette.text_primary
                                             } else {
                                                 palette.text_secondary
-                                            }),
+                                            },
+                                        ),
                                     )
                                     .child(shadhin_svg_logo(22.0)),
                             )
@@ -837,9 +856,16 @@ impl gpui::Render for TopBarWindow {
                                     .child(voice_btn)
                                     .child(viewer_btn)
                                     .child(mouse_btn)
+                                    .child(emoji_btn)
                                     .child(settings_btn),
                             )
-                            .child(div().flex_1().h_full().cursor_grab())
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .h_full()
+                                    .cursor_grab()
+                                    .window_control_area(gpui::WindowControlArea::Drag),
+                            )
                             .child(render_divider(&palette))
                             .child(tail_controls),
                     ),

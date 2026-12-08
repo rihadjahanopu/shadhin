@@ -1,10 +1,10 @@
 use bangla_core::{Engine, KeyCode, KeyEvent, LayoutKind, Modifiers};
-use gpui::{div, prelude::*, AnyElement, Entity, SharedString, Window};
+use gpui::{AnyElement, Entity, SharedString, Window, div, prelude::*};
 
 use crate::app_state::AppState;
-use crate::text_field::{render_text_field, TextField};
-use bangla_gui_support::theme::ThemePalette;
+use crate::text_field::{TextField, render_text_field};
 use crate::ui_widgets::{pill_chip, radio_row, section_card, toggle_row};
+use bangla_gui_support::theme::ThemePalette;
 
 pub fn render_fixed_tab(
     state: &Entity<AppState>,

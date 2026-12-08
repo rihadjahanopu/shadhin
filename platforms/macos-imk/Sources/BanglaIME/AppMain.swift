@@ -44,7 +44,7 @@ final class BanglaAppMain: NSObject, NSApplicationDelegate {
         app.run()
     }
 
-    /// Registers `BanglaIME.app` with `HIToolbox` (`TISRegisterInputSource`), enables it for the
+    /// Registers `Shadhin.app` with `HIToolbox` (`TISRegisterInputSource`), enables it for the
     /// current user session, and optionally selects it as the active input source.
     private static func registerEnableAndSelect(
         bundleURL: URL,
@@ -53,17 +53,51 @@ final class BanglaAppMain: NSObject, NSApplicationDelegate {
     ) {
         _ = TISRegisterInputSource(bundleURL as CFURL)
         let filter = [kTISPropertyBundleID as String: bundleId] as CFDictionary
-        guard let rawList = TISCreateInputSourceList(filter, true)?.takeRetainedValue() else {
+
+        var resolvedList: CFArray?
+        let maxAttempts = selectNow ? 8 : 1
+        for attempt in 0..<maxAttempts {
+            if let list = TISCreateInputSourceList(filter, true)?.takeRetainedValue(),
+               CFArrayGetCount(list) > 0
+            {
+                resolvedList = list
+                break
+            }
+            if attempt + 1 < maxAttempts {
+                usleep(150_000)
+                _ = TISRegisterInputSource(bundleURL as CFURL)
+            }
+        }
+
+        guard let rawList = resolvedList else {
             return
         }
+
         let count = CFArrayGetCount(rawList)
         for idx in 0..<count {
             guard let ptr = CFArrayGetValueAtIndex(rawList, idx) else { continue }
             let src = unsafeBitCast(ptr, to: TISInputSource.self)
-            _ = TISEnableInputSource(src)
+            let canEnable = boolProperty(src, key: kTISPropertyInputSourceIsEnableCapable, default: true)
+            if canEnable {
+                _ = TISEnableInputSource(src)
+            }
             if selectNow {
-                _ = TISSelectInputSource(src)
+                let canSelect = boolProperty(src, key: kTISPropertyInputSourceIsSelectCapable, default: true)
+                if canSelect {
+                    _ = TISSelectInputSource(src)
+                }
             }
         }
+    }
+
+    private static func boolProperty(
+        _ source: TISInputSource,
+        key: CFString,
+        default fallback: Bool
+    ) -> Bool {
+        guard let raw = TISGetInputSourceProperty(source, key) else {
+            return fallback
+        }
+        return CFBooleanGetValue(unsafeBitCast(raw, to: CFBoolean.self))
     }
 }

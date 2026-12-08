@@ -37,7 +37,8 @@ impl Default for VoiceEngineConfig {
 impl VoiceEngineConfig {
     /// Builds runtime thresholds deterministically from persisted `VoiceOptions`.
     pub fn from_core_options(opts: &VoiceOptions) -> Self {
-        let user_pct = (f32::from(opts.abstain_threshold_pct.clamp(50, 98)) / 100.0).clamp(0.50, 0.98);
+        let user_pct =
+            (f32::from(opts.abstain_threshold_pct.clamp(50, 98)) / 100.0).clamp(0.50, 0.98);
         let abstain_threshold = match opts.strictness {
             VoiceStrictness::Strict99 => user_pct.max(0.85),
             VoiceStrictness::Balanced => user_pct.clamp(0.68, 0.78),
@@ -98,15 +99,13 @@ pub fn default_models_dir() -> PathBuf {
             .filter(|v| !v.is_empty())
             .map(|p| PathBuf::from(p).join("bangla-ime").join("models"))
             .or_else(|| {
-                std::env::var_os("HOME")
-                    .filter(|v| !v.is_empty())
-                    .map(|h| {
-                        PathBuf::from(h)
-                            .join(".local")
-                            .join("share")
-                            .join("bangla-ime")
-                            .join("models")
-                    })
+                std::env::var_os("HOME").filter(|v| !v.is_empty()).map(|h| {
+                    PathBuf::from(h)
+                        .join(".local")
+                        .join("share")
+                        .join("bangla-ime")
+                        .join("models")
+                })
             })
             .unwrap_or_else(|| std::env::temp_dir().join("bangla-ime-models"))
     }

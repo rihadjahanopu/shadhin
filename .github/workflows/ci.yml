@@ -2,60 +2,151 @@ name: Shadhin CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, dev, 'feat/*', 'fix/*']
   pull_request:
     branches: [main]
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+  CARGO_INCREMENTAL: 0
+  CARGO_REGISTRIES_CRATES_IO_PROTOCOL: sparse
+  CARGO_NET_RETRY: 10
+  CARGO_HTTP_MULTIPLEXING: false
+  CARGO_HTTP_TIMEOUT: 60
 
 jobs:
-  linux-core-and-adapters:
+  lint-and-security:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+          targets: x86_64-unknown-linux-gnu,x86_64-pc-windows-gnu,aarch64-apple-darwin,x86_64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: lint-sec
+
+      - name: Install Linux headers needed for workspace Clippy & FFI doc checks
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake pkg-config libfcitx5core-dev libfcitx5utils-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev
+
+      - name: Fetch Cargo dependencies cleanly
+        run: cargo fetch --locked
+
+      - name: Check formatting (rustfmt)
+        run: cargo fmt --all -- --check
+
+      - name: Run Clippy (-D warnings) across workspace & cross-targets
+        run: |
+          cargo clippy --workspace --all-targets --offline -- -D warnings
+          cargo clippy -p bangla-windows-tsf -p bangla-voice -p bangla-gui-support -p bangla-gui --target x86_64-pc-windows-gnu --all-targets --offline -- -D warnings
+          cargo clippy -p bangla-ffi --target aarch64-apple-darwin --offline -- -D warnings
+          cargo clippy -p bangla-ffi --target x86_64-apple-darwin --offline -- -D warnings
+
+      - name: Build documentation strictly (-D warnings)
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --no-deps --workspace --offline
+
+      - name: Verify safety invariants, FFI header parity & license boundaries
+        run: |
+          make safety-audit
+          make ffi-header-check
+          cargo metadata --format-version=1 --offline | python3 scripts/audit_licenses.py
+
+      - name: Install & run cargo-audit + cargo-deny supply-chain checks
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit,cargo-deny
+
+      - name: Scan advisories & supply-chain policy
+        run: |
+          cargo audit --deny warnings
+          cargo deny check advisories bans sources
+
+  msrv-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.95"
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: msrv-1.95
+
+      - name: Install Linux headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev
+
+      - name: Verify MSRV compilation (Rust 1.95)
+        run: |
+          cargo fetch --locked
+          cargo check --workspace --all-targets --offline
+
+  linux-core-and-adapters:
+    needs: [lint-and-security]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-unknown-linux-gnu,x86_64-pc-windows-gnu,aarch64-apple-darwin,x86_64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: linux-ci
 
       - name: Install C / Fcitx5 & Linux GPUI build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential cmake pkg-config libfcitx5core-dev libfcitx5utils-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev rpm desktop-file-utils squashfs-tools
 
-      - name: Run Rust workspace unit, property & adapter tests
-        run: cargo test --workspace --all-targets
+      - name: Fetch Cargo dependencies
+        run: cargo fetch --locked
 
-      - name: Verify safety invariants & 99% Voice anti-hallucination benchmark
+      - name: Run Rust workspace unit, integration & adapter tests
         run: |
-          make safety-audit
-          cargo run -p bangla-voice --bin bangla_voice_cli -- eval
+          cargo test --workspace --all-targets --offline
+          cargo test -p bangla-voice --no-default-features --offline
+          cargo check --benches -p bangla-core -p bangla-voice --offline
+
+      - name: Verify 99% Voice anti-hallucination benchmark
+        run: cargo run --offline -p bangla-voice --bin bangla_voice_cli -- eval
 
       - name: Build FST dictionary & verify bangla-ffi C ABI smoke test
         run: |
-          cargo run -p bangla-dict-builder -- --input data/bn_words.tsv --output target/bn_seed.fst
-          cargo build --release -p bangla-ffi
+          cargo run --offline -p bangla-dict-builder -- --input data/bn_words.tsv --output target/bn_seed.fst
+          cargo build --release --offline -p bangla-ffi
           cc -Wall -Wextra -Werror -Icore/bangla-ffi/include tests/ffi_smoke.c target/release/libbangla_ffi.a -lpthread -ldl -lm -o /tmp/ffi_smoke
           /tmp/ffi_smoke
 
-      - name: Verify BanglaCBridge header matches core FFI header
-        run: diff -u core/bangla-ffi/include/bangla_core.h platforms/macos-imk/Sources/BanglaCBridge/include/bangla_core.h
-
-      - name: Build Fcitx5 C++20 addon
+      - name: Build & test Fcitx5 C++20 addon
         run: |
-          cmake -S platforms/linux-fcitx5 -B target/fcitx5-build
-          cmake --build target/fcitx5-build
+          make build-fcitx5
+          make test-fcitx5
 
-      - name: Cross-check Windows TSF & macOS FFI targets
-        run: |
-          cargo check -p bangla-windows-tsf --target x86_64-pc-windows-gnu
-          cargo check -p bangla-ffi --target aarch64-apple-darwin
-          cargo check -p bangla-ffi --target x86_64-apple-darwin
-          cargo test -p bangla-gui-support --all-targets
-          cargo test -p bangla-gui --all-targets
-
-      - name: Run dependency license hygiene audit
-        run: cargo metadata --format-version=1 | python3 scripts/audit_licenses.py
+      - name: Run empirical RSS & IPC benchmark smoke harness
+        run: python3 scripts/run_benchmarks.py --quick
 
       - name: Validate Linux manifests & build .deb, .rpm, AppDir, Arch PKGBUILD & portable tarball
         run: |
@@ -66,31 +157,53 @@ jobs:
           make arch-pkg
           make dist REQUIRE_GUI_LINK=1
 
-      - name: Upload Linux Packages (.deb, .rpm, .tar.gz)
+      - name: Upload Linux Packages & SHA-256 checksums
         uses: actions/upload-artifact@v4
         with:
           name: shadhin-linux-packages
           path: |
-            target/dist/shadhin_*.deb
-            target/dist/shadhin-*.rpm
-            target/dist/shadhin-*.tar.gz
+            target/dist/shadhin_*.deb*
+            target/dist/shadhin-*.rpm*
+            target/dist/shadhin-*.tar.gz*
             target/dist/arch-pkg/PKGBUILD
 
   windows-tsf:
+    needs: [lint-and-security]
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc
 
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-tsf
+
+      - name: Validate PowerShell setup & signing scripts (AST parse)
+        shell: pwsh
+        run: |
+          $scripts = Get-ChildItem -Path platforms\windows-tsf\scripts,scripts -Filter *.ps1 -Recurse -ErrorAction SilentlyContinue
+          foreach ($s in $scripts) {
+            $tokens = $null
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($s.FullName, [ref]$tokens, [ref]$errors)
+            if ($errors.Count -gt 0) {
+              throw "PowerShell syntax error in $($s.FullName): $($errors[0].Message)"
+            }
+          }
+
       - name: Run Windows unit & GUI tests
-        run: cargo test -p bangla-core -p bangla-ffi -p bangla-voice -p bangla-windows-tsf -p bangla-gui-support -p bangla-gui --lib
+        run: |
+          cargo fetch --locked
+          cargo test --offline -p bangla-core -p bangla-ffi -p bangla-voice -p bangla-windows-tsf -p bangla-gui-support -p bangla-gui --lib
 
       - name: Build Windows TSF COM DLL & desktop binaries (MSVC release)
         run: |
-          cargo build --release -p bangla-windows-tsf -p bangla-gui -p bangla-voice --target x86_64-pc-windows-msvc
-          cargo run -p bangla-dict-builder -- --input data/bn_words.tsv --output target/bn_seed.fst
+          cargo build --release --offline -p bangla-windows-tsf -p bangla-gui -p bangla-voice --target x86_64-pc-windows-msvc
+          cargo run --offline -p bangla-dict-builder -- --input data/bn_words.tsv --output target/bn_seed.fst
 
       - name: Verify TSF COM exports
         shell: pwsh
@@ -105,7 +218,7 @@ jobs:
             }
           }
 
-      - name: Build Windows Zero-Setup Installer (.exe)
+      - name: Build Windows Zero-Setup Installer (.exe) + SHA-256
         shell: pwsh
         run: |
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
@@ -113,44 +226,59 @@ jobs:
             choco install innosetup -y --no-progress | Out-Host
           }
           & $iscc platforms\windows-tsf\installer\Shadhin.iss
-          if (-not (Test-Path "target\dist\Shadhin-Setup-Windows-x64.exe")) {
-            throw "Missing Shadhin-Setup-Windows-x64.exe"
-          }
+          $exe = "target\dist\Shadhin-Setup-Windows-x64.exe"
+          if (-not (Test-Path $exe)) { throw "Missing $exe" }
+          $hash = (Get-FileHash -Algorithm SHA256 $exe).Hash.ToLower()
+          "$hash  Shadhin-Setup-Windows-x64.exe" | Out-File -FilePath "$exe.sha256" -Encoding ascii -NoNewline
 
       - name: Upload Windows Installer Artifact
         uses: actions/upload-artifact@v4
         with:
           name: shadhin-windows-x64-installer
-          path: target/dist/Shadhin-Setup-Windows-x64.exe
+          path: |
+            target/dist/Shadhin-Setup-Windows-x64.exe
+            target/dist/Shadhin-Setup-Windows-x64.exe.sha256
 
   macos-imk:
+    needs: [lint-and-security]
     runs-on: macos-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
 
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: macos-imk
+
       - name: Build & test macOS Voice, IMK & GUI (`bangla-gui`)
         run: |
-          cargo test -p bangla-core -p bangla-ffi -p bangla-voice -p bangla-gui-support -p bangla-gui --lib
-          cargo run --release -p bangla-dict-builder -- --input data/bn_words.tsv --output target/bn_seed.fst
-          cargo build --release -p bangla-gui -p bangla-voice --target aarch64-apple-darwin
-          cargo build --release -p bangla-gui -p bangla-voice --target x86_64-apple-darwin
+          cargo fetch --locked
+          cargo test --offline -p bangla-core -p bangla-ffi -p bangla-voice -p bangla-gui-support -p bangla-gui --lib
+          cargo run --release --offline -p bangla-dict-builder -- --input data/bn_words.tsv --output target/bn_seed.fst
+          cargo build --release --offline -p bangla-gui -p bangla-voice --target aarch64-apple-darwin
+          cargo build --release --offline -p bangla-gui -p bangla-voice --target x86_64-apple-darwin
 
-      - name: Build Universal Binary Shadhin.app, verify entitlements & package .pkg
+      - name: Build Universal Binary Shadhin.app, verify Swift tests & package .pkg
         run: |
           chmod +x platforms/macos-imk/scripts/build-macos-universal.sh platforms/macos-imk/scripts/package-macos-pkg.sh
           ./platforms/macos-imk/scripts/build-macos-universal.sh
+          swift test --package-path platforms/macos-imk
           plutil -lint target/Shadhin.app/Contents/Info.plist
           codesign --verify --deep --strict target/Shadhin.app
           ./platforms/macos-imk/scripts/package-macos-pkg.sh
           plutil -lint target/macos-pkg-stage/Applications/Shadhin.app/Contents/Info.plist
           codesign --verify --deep --strict target/macos-pkg-stage/Applications/Shadhin.app
           pkgutil --check-signature target/dist/Shadhin-macOS-Universal.pkg || test -f target/dist/Shadhin-macOS-Universal.pkg
+          shasum -a 256 target/dist/Shadhin-macOS-Universal.pkg > target/dist/Shadhin-macOS-Universal.pkg.sha256
 
       - name: Upload macOS Installer Artifact
         uses: actions/upload-artifact@v4
         with:
           name: shadhin-macos-universal-pkg
-          path: target/dist/Shadhin-macOS-Universal.pkg
+          path: |
+            target/dist/Shadhin-macOS-Universal.pkg
+            target/dist/Shadhin-macOS-Universal.pkg.sha256

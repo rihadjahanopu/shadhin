@@ -1,0 +1,78 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Debug Shadhin GUI (Settings)",
+      "type": "lldb",
+      "request": "launch",
+      "cargo": {
+        "args": ["build", "--bin=shadhin", "--package=bangla-gui"],
+        "filter": {
+          "name": "shadhin",
+          "kind": "bin"
+        }
+      },
+      "env": {
+        "RUST_FONTCONFIG_DLOPEN": "1"
+      },
+      "args": [],
+      "cwd": "${workspaceFolder}"
+    },
+    {
+      "name": "Debug Shadhin Doctor (--doctor --json)",
+      "type": "lldb",
+      "request": "launch",
+      "cargo": {
+        "args": ["build", "--bin=shadhin", "--package=bangla-gui"],
+        "filter": {
+          "name": "shadhin",
+          "kind": "bin"
+        }
+      },
+      "args": ["--doctor", "--json"],
+      "cwd": "${workspaceFolder}"
+    },
+    {
+      "name": "Debug Voice CLI (doctor --json)",
+      "type": "lldb",
+      "request": "launch",
+      "cargo": {
+        "args": ["build", "--bin=bangla_voice_cli", "--package=bangla-voice"],
+        "filter": {
+          "name": "bangla_voice_cli",
+          "kind": "bin"
+        }
+      },
+      "args": ["doctor", "--json"],
+      "cwd": "${workspaceFolder}"
+    },
+    {
+      "name": "Debug bangla-core Engine Tests",
+      "type": "lldb",
+      "request": "launch",
+      "cargo": {
+        "args": ["test", "--no-run", "--test=engine_tests", "--package=bangla-core"],
+        "filter": {
+          "name": "engine_tests",
+          "kind": "test"
+        }
+      },
+      "args": [],
+      "cwd": "${workspaceFolder}"
+    },
+    {
+      "name": "Debug bangla-voice Adversarial NN Tests",
+      "type": "lldb",
+      "request": "launch",
+      "cargo": {
+        "args": ["test", "--no-run", "--test=adversarial_nn", "--package=bangla-voice"],
+        "filter": {
+          "name": "adversarial_nn",
+          "kind": "test"
+        }
+      },
+      "args": [],
+      "cwd": "${workspaceFolder}"
+    }
+  ]
+}

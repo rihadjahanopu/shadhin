@@ -2,6 +2,7 @@
 
 pub mod config;
 pub mod dict;
+pub mod emoji;
 pub mod engine;
 pub mod error;
 pub(crate) mod fs_util;
@@ -12,24 +13,30 @@ pub mod smart_cache;
 pub mod voice_ipc;
 
 pub use config::{
-    autocorrect_from_tsv, autocorrect_to_tsv, config_dir_mtime, default_config_dir,
-    layout_to_str, legacy_config_dir, load_config_dir, migrate_legacy_config_if_needed,
-    save_config_dir, str_to_layout, user_words_from_tsv, user_words_to_tsv, AppConfig,
-    CandidateScale, CloseAction, FixedLayoutOptions, HotkeyBinding, LocaleVariant, OutputEncoding,
-    PhoneticOptions, ThemeKind, VoiceOptions, VoiceStrictness, MAX_AUTOCORRECT_RULES,
-    MAX_CONFIG_BYTES,
+    autocorrect_from_tsv, autocorrect_to_tsv, config_dir_mtime, default_config_dir, layout_to_str,
+    legacy_config_dir, load_config_dir, migrate_legacy_config_if_needed, save_config_dir,
+    str_to_layout, user_words_from_tsv, user_words_to_tsv, AppConfig, CandidateScale, CloseAction,
+    FixedLayoutOptions, HotkeyBinding, LocaleVariant, OutputEncoding, PhoneticOptions, ThemeKind,
+    VoiceOptions, VoiceStrictness, MAX_AUTOCORRECT_RULES, MAX_CONFIG_BYTES,
 };
 pub use dict::{
-    compile_clean_wordlists_to_fst, fold_bengali_key, sanitize_lexicon_token, Dict,
-    DictCandidate, LexiconBuildStats, FST_MAGIC, MAX_LEVENSHTEIN_DISTANCE,
-    MAX_LEVENSHTEIN_QUERY_BYTES, MAX_LEVENSHTEIN_STATES, USER_OVERLAY_FST_FILENAME,
+    compile_clean_wordlists_to_fst, fold_bengali_key, sanitize_lexicon_token, Dict, DictCandidate,
+    LexiconBuildStats, FST_MAGIC, MAX_LEVENSHTEIN_DISTANCE, MAX_LEVENSHTEIN_QUERY_BYTES,
+    MAX_LEVENSHTEIN_STATES, USER_OVERLAY_FST_FILENAME,
+};
+pub use emoji::{
+    apply_skin_tone, lookup_entry_by_glyph, lookup_entry_by_shortcode, search_emojis,
+    strip_skin_tones, suggest_context_emojis, EmojiCategory, EmojiEntry, EmojiMatch, EmojiPrefs,
+    RecentEmoji, SkinTone, EMOJI_CATALOG, EMOJI_PREFS_FILENAME, MAX_RECENT_EMOJIS,
 };
 pub use engine::{
     Engine, EngineAction, EngineConfig, KeyCode, KeyEvent, Modifiers, MAX_CANDIDATES,
     MAX_RAW_BUFFER_LEN, MAX_RECENT_PICKS, MAX_SESSION_BIGRAMS, MAX_USER_WORDS,
 };
 pub use error::BanglaError;
-pub use layout::{layout_keycaps, map_fixed_ascii, map_fixed_ascii_with_options, KeycapSpec, LayoutKind};
+pub use layout::{
+    layout_keycaps, map_fixed_ascii, map_fixed_ascii_with_options, KeycapSpec, LayoutKind,
+};
 pub use phonetic::{
     builtin_shortcuts, normalize_voice_orthography, rescore_asr_sentence, rescore_asr_word,
     AsrSentenceRescore, AsrWordCorrection, PhoneticTransliterator,

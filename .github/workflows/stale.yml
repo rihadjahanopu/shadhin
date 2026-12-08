@@ -1,0 +1,28 @@
+name: Close Stale Issues & PRs
+
+on:
+  schedule:
+    - cron: '0 0 * * *'
+  workflow_dispatch:
+
+permissions:
+  issues: write
+  pull-requests: write
+
+jobs:
+  stale:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/stale@v9
+        with:
+          days-before-issue-stale: 60
+          days-before-issue-close: 7
+          days-before-pr-stale: 30
+          days-before-pr-close: 7
+          exempt-issue-labels: 'pinned,security,in-progress,help wanted'
+          exempt-pr-labels: 'pinned,security,in-progress,work-in-progress,wip'
+          remove-stale-when-updated: true
+          operations-per-run: 100
+          stale-issue-message: 'Marking issue as stale after 60 days without activity; comment to keep open.'
+          stale-pr-message: 'Marking PR as stale after 30 days without activity; update or comment to keep open.'

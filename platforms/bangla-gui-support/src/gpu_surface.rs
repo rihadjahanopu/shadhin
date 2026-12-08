@@ -53,7 +53,15 @@ impl ShadhinShaderSurface {
     pub fn shadow_layer(&self, palette: &ThemePalette, glow_accent: bool) -> Result<ShadowLayer> {
         let stops = if glow_accent {
             vec![
-                ShadowStop::new(0.0, [palette.shader_primary[0], palette.shader_primary[1], palette.shader_primary[2], 0.22]),
+                ShadowStop::new(
+                    0.0,
+                    [
+                        palette.shader_primary[0],
+                        palette.shader_primary[1],
+                        palette.shader_primary[2],
+                        0.22,
+                    ],
+                ),
                 ShadowStop::new(1.0, [0.0, 0.0, 0.0, 0.42]),
             ]
         } else {
@@ -83,7 +91,15 @@ impl ShadhinShaderSurface {
         corner_radius: f32,
         alpha_override: Option<f32>,
     ) -> Result<Paint> {
-        self.paint_dynamic(palette, glow_pos, intensity, corner_radius, alpha_override, 0.0, 0.0)
+        self.paint_dynamic(
+            palette,
+            glow_pos,
+            intensity,
+            corner_radius,
+            alpha_override,
+            0.0,
+            0.0,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -125,7 +141,8 @@ pub struct WgpuAdapterSummary {
 impl WgpuAdapterSummary {
     pub fn probe() -> Self {
         let instance = wgpu::Instance::default();
-        let adapters = futures_lite::future::block_on(instance.enumerate_adapters(wgpu::Backends::all()));
+        let adapters =
+            futures_lite::future::block_on(instance.enumerate_adapters(wgpu::Backends::all()));
         if let Some(first) = adapters.into_iter().next() {
             let info = first.get_info();
             Self {
@@ -151,7 +168,16 @@ pub fn make_gpu_paint(
     corner_radius: f32,
     alpha_override: Option<f32>,
 ) -> Paint {
-    make_gpu_paint_dynamic(shader, palette, glow_pos, intensity, corner_radius, alpha_override, 0.0, 0.0)
+    make_gpu_paint_dynamic(
+        shader,
+        palette,
+        glow_pos,
+        intensity,
+        corner_radius,
+        alpha_override,
+        0.0,
+        0.0,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]

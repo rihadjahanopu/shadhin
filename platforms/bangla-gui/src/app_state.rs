@@ -1,31 +1,36 @@
 use std::path::PathBuf;
 #[cfg(target_os = "linux")]
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::{Arc, mpsc};
 
 use bangla_core::{
-    compile_clean_wordlists_to_fst, default_config_dir, load_config_dir, publish_live_ime_status,
-    read_live_ime_status, save_config_dir, AppConfig, Dict, Engine, LayoutKind, VoiceInboundCommand,
-    VoiceIpcOp, VoiceIpcPublisher, USER_OVERLAY_FST_FILENAME,
+    AppConfig, Dict, EmojiPrefs, Engine, LayoutKind, SkinTone, USER_OVERLAY_FST_FILENAME,
+    VoiceInboundCommand, VoiceIpcOp, VoiceIpcPublisher, compile_clean_wordlists_to_fst,
+    current_unix_secs, default_config_dir, load_config_dir, publish_live_ime_status,
+    read_live_ime_status, save_config_dir,
 };
-use bangla_voice::audio::{list_input_devices, AudioCaptureHandle};
+use bangla_voice::audio::{AudioCaptureHandle, list_input_devices};
 use bangla_voice::commands::VoiceCommand;
 use bangla_voice::eval::{builtin_eval_suite, run_eval_fixtures};
 use bangla_voice::hallucination_guard::{DecoderSource, RawHypothesis};
 use bangla_voice::models::{download_and_install_pack, setup_offline_voice};
 use bangla_voice::pipeline::{VoicePipeline, VoicePipelineEvent};
 use gpui::{
-    px, size, App, AppContext, Bounds, Context, Entity, WindowBounds, WindowDecorations,
-    WindowHandle, WindowKind, WindowOptions,
+    App, AppContext, Bounds, ClipboardItem, Context, Entity, WindowBounds, WindowDecorations,
+    WindowHandle, WindowKind, WindowOptions, px, size,
 };
 
+use crate::emoji_picker::EmojiPickerWindow;
+use crate::layout_viewer::LayoutViewerWindow;
+use crate::settings_window::SettingsWindow;
+use crate::top_bar::{TopBarTooltipWindow, TopBarWindow};
+use crate::utility_window::{
+    OVERLAY_APP_ID, configure_floating_utility_window, sync_macos_activation_policy,
+};
 use bangla_gui_support::autostart::apply_run_at_startup;
 use bangla_gui_support::gpu_surface::{ShadhinShaderSurface, WgpuAdapterSummary};
 use bangla_gui_support::logo::shadhin_window_icon_64;
-use crate::layout_viewer::LayoutViewerWindow;
-use crate::settings_window::SettingsWindow;
 use bangla_gui_support::theme::ThemePalette;
-use crate::top_bar::{TopBarTooltipWindow, TopBarWindow};
 use bangla_gui_support::tray::{TrayAction, TrayController};
 
 /// Settings sidebar navigation tabs providing 100% Avro Keyboard v5 Options parity.
@@ -36,6 +41,7 @@ pub enum SettingsTab {
     Interface,
     Hotkeys,
     Phonetic,
+    Emoji,
     FixedLayouts,
     AutoCorrect,
     Voice,
@@ -48,6 +54,7 @@ impl SettingsTab {
         Self::Interface,
         Self::Hotkeys,
         Self::Phonetic,
+        Self::Emoji,
         Self::FixedLayouts,
         Self::AutoCorrect,
         Self::Voice,
@@ -60,6 +67,7 @@ impl SettingsTab {
             Self::Interface => "Interface & Skins",
             Self::Hotkeys => "Global Hotkeys",
             Self::Phonetic => "Phonetic",
+            Self::Emoji => "Emoji & Suggest",
             Self::FixedLayouts => "Fixed Layouts",
             Self::AutoCorrect => "Auto Correct & Dict",
             Self::Voice => "Voice Typing (99%)",
@@ -73,6 +81,7 @@ impl SettingsTab {
             Self::Interface => "UI",
             Self::Hotkeys => "KEY",
             Self::Phonetic => "PHN",
+            Self::Emoji => "EMJ",
             Self::FixedLayouts => "FIX",
             Self::AutoCorrect => "ACR",
             Self::Voice => "MIC",
@@ -104,6 +113,8 @@ pub struct AppState {
     pub top_bar_pos_dirty: bool,
     pub top_bar_pos_save_ticks: u8,
     pub layout_viewer_window: Option<WindowHandle<LayoutViewerWindow>>,
+    pub emoji_picker_window: Option<WindowHandle<EmojiPickerWindow>>,
+    pub emoji_prefs: EmojiPrefs,
     pub voice_pipeline: Option<VoicePipeline>,
     pub voice_capture: Option<AudioCaptureHandle>,
     pub voice_ipc: Option<VoiceIpcPublisher>,
@@ -120,8 +131,8 @@ pub struct AppState {
 
 impl AppState {
     pub fn bootstrap() -> Self {
-        let config_dir = default_config_dir()
-            .unwrap_or_else(|| std::env::temp_dir().join("shadhin-config"));
+        let config_dir =
+            default_config_dir().unwrap_or_else(|| std::env::temp_dir().join("shadhin-config"));
         let mut saved = load_config_dir(&config_dir);
         let mut draft = saved.clone();
         let mut bangla_mode = saved.start_bangla_mode;
@@ -131,6 +142,7 @@ impl AppState {
         let mut playground_engine = Engine::with_dict(dict.clone(), Default::default());
         playground_engine.apply_config(&saved);
         playground_engine.attach_cache_dir(&config_dir);
+        let emoji_prefs = EmojiPrefs::open_in_dir(&config_dir);
 
         let last_live_mode_seq = if let Some((seq, mode, layout)) = read_live_ime_status() {
             bangla_mode = mode;
@@ -176,6 +188,8 @@ impl AppState {
             top_bar_pos_dirty: false,
             top_bar_pos_save_ticks: 0,
             layout_viewer_window: None,
+            emoji_picker_window: None,
+            emoji_prefs,
             voice_pipeline,
             voice_capture: None,
             voice_ipc,
@@ -249,9 +263,8 @@ impl AppState {
     pub fn restore_defaults(&mut self, cx: &mut Context<Self>) {
         self.draft = AppConfig::default();
         self.playground_engine.apply_config(&self.draft);
-        self.status_message = Some(
-            "Restored Shadhin defaults cleanly. Click Apply or OK to save.".to_owned(),
-        );
+        self.status_message =
+            Some("Restored Shadhin defaults cleanly. Click Apply or OK to save.".to_owned());
         self.sync_tray();
         cx.notify();
     }
@@ -286,7 +299,8 @@ impl AppState {
         let next = !self.draft.phonetic.auto_correct;
         self.draft.phonetic.auto_correct = next;
         self.saved.phonetic.auto_correct = next;
-        self.playground_engine.set_phonetic_options(self.saved.phonetic);
+        self.playground_engine
+            .set_phonetic_options(self.saved.phonetic);
         let _ = save_config_dir(&self.config_dir, &self.saved);
         sync_platform_preferences(self.bangla_mode, self.last_live_mode_seq, &self.saved);
         self.sync_tray();
@@ -319,9 +333,8 @@ impl AppState {
             .map(PathBuf::from)
             .collect();
         if paths.is_empty() {
-            self.status_message = Some(
-                "Enter one or more local .txt / .tsv wordlist paths first.".to_owned(),
-            );
+            self.status_message =
+                Some("Enter one or more local .txt / .tsv wordlist paths first.".to_owned());
             cx.notify();
             return;
         }
@@ -356,6 +369,32 @@ impl AppState {
 
     pub fn refresh_voice_devices(&mut self, cx: &mut Context<Self>) {
         self.voice_devices = list_input_devices();
+        cx.notify();
+    }
+
+    pub fn set_emoji_skin_tone(&mut self, tone: SkinTone, cx: &mut Context<Self>) {
+        self.emoji_prefs.skin_tone = tone;
+        let _ = self.emoji_prefs.save();
+        self.playground_engine.attach_cache_dir(&self.config_dir);
+        cx.notify();
+    }
+
+    pub fn pick_emoji_from_picker(
+        &mut self,
+        glyph: &str,
+        direct_insert: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let now = current_unix_secs();
+        self.emoji_prefs.record_pick(glyph, now);
+        let _ = self.emoji_prefs.save();
+        self.playground_engine.record_emoji_pick(glyph);
+        if self.draft.emoji_copy_fallback || !direct_insert {
+            cx.write_to_clipboard(ClipboardItem::new_string(glyph.to_owned()));
+        }
+        if direct_insert && let Some(ipc) = self.voice_ipc.as_mut() {
+            ipc.publish_one_shot_commit(glyph, 4000);
+        }
         cx.notify();
     }
 
@@ -436,7 +475,9 @@ impl AppState {
                 VoiceInboundCommand::ToggleListening => {
                     self.toggle_voice_listening(cx);
                 }
-                VoiceInboundCommand::ToggleTopBar | VoiceInboundCommand::OpenLayoutViewer => {
+                VoiceInboundCommand::ToggleTopBar
+                | VoiceInboundCommand::OpenLayoutViewer
+                | VoiceInboundCommand::OpenEmojiPicker => {
                     ui_cmds.push(cmd);
                 }
             }
@@ -538,7 +579,9 @@ impl AppState {
             .voice_pipeline
             .as_ref()
             .map(|vp| vp.config().clone())
-            .unwrap_or_else(|| bangla_voice::config::VoiceEngineConfig::from_core_options(&self.draft.voice));
+            .unwrap_or_else(|| {
+                bangla_voice::config::VoiceEngineConfig::from_core_options(&self.draft.voice)
+            });
         match run_eval_fixtures(&cfg, &builtin_eval_suite()) {
             Ok(rep) => {
                 self.voice_eval_summary = Some(format!(
@@ -559,7 +602,13 @@ impl AppState {
         cx.notify();
     }
 
-    pub fn simulate_voice_hypothesis(&mut self, raw_bn: &str, conf: f32, no_speech: f32, cx: &mut Context<Self>) {
+    pub fn simulate_voice_hypothesis(
+        &mut self,
+        raw_bn: &str,
+        conf: f32,
+        no_speech: f32,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(vp) = self.voice_pipeline.as_mut() {
             vp.apply_app_config(&self.draft);
             let hyp = RawHypothesis {
@@ -611,7 +660,8 @@ impl AppState {
         let (tx, rx) = mpsc::channel();
         self.voice_download_active = Some("full-setup".to_owned());
         self.voice_download_rx = Some(rx);
-        self.status_message = Some("অফলাইন ভয়েস সেটআপ চলছে (Pure-Rust Silero VAD + Zipformer BN)...".to_owned());
+        self.status_message =
+            Some("অফলাইন ভয়েস সেটআপ চলছে (Pure-Rust Silero VAD + Zipformer BN)...".to_owned());
         std::thread::spawn(move || {
             let res = setup_offline_voice(&models_dir)
                 .map(|rep| format!("Voice Engine Ready ({})", rep.asr_dir.display()))
@@ -898,7 +948,9 @@ fn sync_linux_im_bangla_active(layout: LayoutKind) {
                     ])
                     .status();
             } else {
-                let _ = Command::new("fcitx5-remote").args(["-s", "shadhin"]).status();
+                let _ = Command::new("fcitx5-remote")
+                    .args(["-s", "shadhin"])
+                    .status();
                 let _ = Command::new("fcitx5-remote").arg("-o").status();
             }
             ensure_linux_im_configured_async(true);
@@ -914,16 +966,13 @@ fn sync_linux_im_bangla_active(layout: LayoutKind) {
             .args(["-x", "ibus-daemon"])
             .status()
             .is_ok_and(|s| s.success())
-            || Command::new("ibus")
-                .arg("address")
-                .output()
-                .is_ok_and(|o| {
-                    o.status.success() && {
-                        let s = String::from_utf8_lossy(&o.stdout);
-                        let t = s.trim();
-                        !t.is_empty() && !t.eq_ignore_ascii_case("(null)")
-                    }
-                });
+            || Command::new("ibus").arg("address").output().is_ok_and(|o| {
+                o.status.success() && {
+                    let s = String::from_utf8_lossy(&o.stdout);
+                    let t = s.trim();
+                    !t.is_empty() && !t.eq_ignore_ascii_case("(null)")
+                }
+            });
         if ibus_active {
             let _ = Command::new("ibus").args(["engine", engine_name]).status();
         }
@@ -934,6 +983,7 @@ fn sync_linux_im_bangla_active(layout: LayoutKind) {
 
 /// Opens or activates the main Settings window cleanly.
 pub fn open_or_focus_settings(state: &Entity<AppState>, tab: Option<SettingsTab>, cx: &mut App) {
+    sync_macos_activation_policy(true, cx);
     if let Some(t) = tab {
         state.update(cx, |st, cx| {
             st.active_tab = t;
@@ -1011,32 +1061,35 @@ pub fn toggle_top_bar_window(state: &Entity<AppState>, show_only: bool, cx: &mut
 
     let (always_on_top, x, y) = {
         let st = state.read(cx);
-        (st.draft.always_on_top, st.draft.top_bar_x, st.draft.top_bar_y)
+        (
+            st.draft.always_on_top,
+            st.draft.top_bar_x,
+            st.draft.top_bar_y,
+        )
     };
     let bounds = if x >= 0 && y >= 0 {
         Bounds::new(
             gpui::point(px(x as f32), px(y as f32)),
-            size(px(384.), px(56.)),
+            size(px(422.), px(56.)),
         )
     } else {
-        Bounds::new(gpui::point(px(280.), px(14.)), size(px(384.), px(56.)))
+        Bounds::new(gpui::point(px(280.), px(14.)), size(px(422.), px(56.)))
     };
 
     let state_clone = state.clone();
     let opts = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
-        // Use WindowKind::Floating on Linux so X11/Wayland WMs allow smooth window dragging
-        // via `start_window_move()` (X11 PopUp maps to non-movable NOTIFICATION type).
-        kind: if always_on_top {
-            if cfg!(target_os = "linux") {
-                WindowKind::Floating
-            } else {
-                WindowKind::PopUp
-            }
+        // Use WindowKind::Normal on Linux so X11/Wayland WMs never attach `WM_TRANSIENT_FOR` to
+        // `SettingsWindow`, and combine with distinct `OVERLAY_APP_ID` + EWMH `SKIP_TASKBAR` /
+        // `UTILITY` hints so TopBar never lights up the Dock icon or groups with Settings.
+        kind: if cfg!(target_os = "linux") {
+            WindowKind::Normal
+        } else if always_on_top {
+            WindowKind::PopUp
         } else {
             WindowKind::Normal
         },
-        app_id: Some("shadhin".to_owned()),
+        app_id: Some(OVERLAY_APP_ID.to_owned()),
         icon: shadhin_window_icon_64(),
         titlebar: None,
         focus: false,
@@ -1048,6 +1101,7 @@ pub fn toggle_top_bar_window(state: &Entity<AppState>, show_only: bool, cx: &mut
         ..Default::default()
     };
     if let Ok(handle) = cx.open_window(opts, |window, cx| {
+        configure_floating_utility_window(window, always_on_top);
         cx.new(|cx| TopBarWindow::new(state_clone.clone(), window, cx))
     }) {
         state.update(cx, |st, cx| {
@@ -1061,6 +1115,7 @@ pub fn toggle_top_bar_window(state: &Entity<AppState>, show_only: bool, cx: &mut
 
 /// Opens or brings to front the `wgpu`-accelerated Interactive Keyboard Layout Viewer / Click-to-Type Pad.
 pub fn open_layout_viewer(state: &Entity<AppState>, avro_mouse: bool, cx: &mut App) {
+    sync_macos_activation_policy(true, cx);
     state.update(cx, |st, cx| {
         st.avro_mouse_mode = avro_mouse;
         cx.notify();
@@ -1096,6 +1151,51 @@ pub fn open_layout_viewer(state: &Entity<AppState>, avro_mouse: bool, cx: &mut A
     }
 }
 
+/// Opens or focuses the searchable bilingual (English + Bengali + Banglish) Emoji Picker popup.
+pub fn open_emoji_picker(state: &Entity<AppState>, cx: &mut App) {
+    let existing = state.read(cx).emoji_picker_window;
+    if let Some(handle) = existing
+        && handle
+            .update(cx, |picker, window, cx| {
+                window.activate_window();
+                picker.focus_search(window, cx);
+            })
+            .is_ok()
+    {
+        return;
+    }
+
+    state.update(cx, |st, _| {
+        st.emoji_prefs.reload_if_changed();
+    });
+    let state_clone = state.clone();
+    let opts = WindowOptions {
+        window_bounds: Some(WindowBounds::centered(size(px(388.), px(444.)), cx)),
+        kind: if cfg!(target_os = "windows") {
+            WindowKind::PopUp
+        } else if cfg!(target_os = "macos") {
+            WindowKind::Floating
+        } else {
+            WindowKind::Normal
+        },
+        app_id: Some(OVERLAY_APP_ID.to_owned()),
+        icon: shadhin_window_icon_64(),
+        titlebar: None,
+        focus: true,
+        show: true,
+        is_movable: true,
+        is_resizable: false,
+        window_decorations: Some(WindowDecorations::Client),
+        ..Default::default()
+    };
+    if let Ok(handle) = cx.open_window(opts, |window, cx| {
+        configure_floating_utility_window(window, true);
+        cx.new(|cx| EmojiPickerWindow::new(state_clone.clone(), window, cx))
+    }) {
+        state.update(cx, |st, _| st.emoji_picker_window = Some(handle));
+    }
+}
+
 /// Dispatches tray click & context-menu actions smoothly inside GPUI `App`.
 pub fn handle_tray_actions(state: &Entity<AppState>, actions: Vec<TrayAction>, cx: &mut App) {
     for action in actions {
@@ -1104,10 +1204,15 @@ pub fn handle_tray_actions(state: &Entity<AppState>, actions: Vec<TrayAction>, c
             TrayAction::ToggleVoiceDictation => {
                 state.update(cx, |st, cx| st.toggle_voice_listening(cx));
             }
-            TrayAction::SelectLayout(l) => state.update(cx, |st, cx| st.set_layout_immediate(l, cx)),
+            TrayAction::SelectLayout(l) => {
+                state.update(cx, |st, cx| st.set_layout_immediate(l, cx))
+            }
             TrayAction::OpenLayoutViewer => open_layout_viewer(state, false, cx),
             TrayAction::OpenAvroMouse => open_layout_viewer(state, true, cx),
-            TrayAction::ToggleAutoCorrect => state.update(cx, |st, cx| st.toggle_autocorrect_immediate(cx)),
+            TrayAction::OpenEmojiPicker => open_emoji_picker(state, cx),
+            TrayAction::ToggleAutoCorrect => {
+                state.update(cx, |st, cx| st.toggle_autocorrect_immediate(cx))
+            }
             TrayAction::OpenAutoCorrectTab | TrayAction::OpenUserDictTab => {
                 open_or_focus_settings(state, Some(SettingsTab::AutoCorrect), cx);
             }

@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# Shadhin pre-commit hook:
+#   1. Guards staged files against conflict markers, private keys/secrets, and >10 MB binary bloat.
+#   2. Runs rustfmt --check on staged Rust files (unless SHADHIN_SKIP_RUST=1).
+#   3. Verifies AGENTS.md safety invariants, FFI header parity, and license boundaries.
+# Skip emergency bypass: SHADHIN_SKIP_HOOKS=1 git commit ...  OR  git commit --no-verify
+
+set -euo pipefail
+
+if [[ "${SHADHIN_SKIP_HOOKS:-0}" == "1" || "${SKIP_HOOKS:-0}" == "1" ]]; then
+  exit 0
+fi
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && git rev-parse --show-toplevel 2>/dev/null)" || exit 1
+cd "$REPO_ROOT"
+
+declare -a STAGED_FILES=()
+while IFS= read -r -d '' f; do
+  STAGED_FILES+=("$f")
+done < <(git diff --cached --name-only -z --diff-filter=ACMR 2>/dev/null || true)
+
+if (( ${#STAGED_FILES[@]} == 0 )); then
+  exit 0
+fi
+
+HAS_RUST=false
+HAS_FFI_HEADER=false
+HAS_CARGO_MANIFEST=false
+HAS_SH=false
+MAX_FILE_BYTES=10485760
+
+for file in "${STAGED_FILES[@]}"; do
+  if [[ -f "$file" ]]; then
+    if grep -I -q -E '^(<<<<<<< |=======\r?$|>>>>>>> )' "$file" 2>/dev/null; then
+      echo "[pre-commit] Unresolved merge conflict marker in: $file" >&2
+      exit 1
+    fi
+    case "$file" in
+      *.pem|*.key|id_rsa*|id_ed25519*|*.pfx|*.p12|.env.production|.env.local)
+        echo "[pre-commit] Refusing to commit potential credential/private key: $file" >&2
+        exit 1
+        ;;
+    esac
+    size=$(wc -c < "$file" 2>/dev/null || echo 0)
+    if (( size > MAX_FILE_BYTES )); then
+      echo "[pre-commit] Warning: large file staged ($file, ${size} bytes)" >&2
+    fi
+  fi
+
+  case "$file" in
+    *.rs) HAS_RUST=true ;;
+    core/bangla-ffi/include/bangla_core.h|platforms/macos-imk/Sources/BanglaCBridge/include/bangla_core.h)
+      HAS_FFI_HEADER=true
+      ;;
+    Cargo.toml|*/Cargo.toml|Cargo.lock)
+      HAS_CARGO_MANIFEST=true
+      ;;
+    *.sh|packaging/linux/AppRun)
+      HAS_SH=true
+      ;;
+  esac
+done
+
+if [[ "${SHADHIN_SKIP_RUST:-0}" != "1" && "$HAS_RUST" == "true" ]] && command -v rustfmt >/dev/null 2>&1; then
+  for file in "${STAGED_FILES[@]}"; do
+    if [[ "$file" == *.rs && -f "$file" ]]; then
+      case "$file" in
+        engine/bangla-voice/*|platforms/bangla-gui/*|platforms/bangla-gui-support/*)
+          ed=2024
+          ;;
+        *)
+          ed=2021
+          ;;
+      esac
+      rustfmt --edition "$ed" --check "$file"
+    fi
+  done
+  make safety-audit
+fi
+
+if [[ "$HAS_FFI_HEADER" == "true" ]]; then
+  make ffi-header-check
+fi
+
+if [[ "$HAS_CARGO_MANIFEST" == "true" ]]; then
+  make license-audit
+fi
+
+if [[ "$HAS_SH" == "true" ]] && command -v shellcheck >/dev/null 2>&1; then
+  for file in "${STAGED_FILES[@]}"; do
+    case "$file" in
+      *.sh|packaging/linux/AppRun)
+        if [[ -f "$file" ]]; then
+          shellcheck -S warning "$file"
+        fi
+        ;;
+    esac
+  done
+fi

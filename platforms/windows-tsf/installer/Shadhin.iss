@@ -73,6 +73,7 @@ Filename: "icacls.exe"; Parameters: """{app}\bangla_windows_tsf.dll"" /setintegr
 Filename: "regsvr32.exe"; Parameters: "/s ""{app}\bangla_windows_tsf.dll"""; Flags: runhidden waituntilterminated; StatusMsg: "Registering Shadhin TSF COM service..."
 Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\install-tsf.ps1"" -UserActivationOnly -SkipGuiLaunch -SkipRunKey"; Tasks: activateim; Flags: runasoriginaluser runhidden waituntilterminated; StatusMsg: "Enabling Shadhin keyboard layout for current user..."
 Filename: "{app}\shadhin.exe"; Parameters: "--tray"; Description: "Launch Shadhin tray now (Press F12 anywhere to type বাংলা)"; Flags: nowait postinstall runasoriginaluser skipifsilent
+Filename: "{app}\shadhin.exe"; Parameters: "--tray"; Flags: nowait runasoriginaluser skipifnotsilent
 
 [UninstallRun]
 Filename: "taskkill.exe"; Parameters: "/F /IM shadhin.exe"; Flags: runhidden waituntilterminated; RunOnceId: "KillShadhinTray"

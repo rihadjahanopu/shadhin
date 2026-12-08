@@ -32,6 +32,9 @@ int main() {
     // 2. Live FFI integration parity for Fcitx5 host hotkeys & preedit flush on mode switch.
     BanglaEngine* engine = bangla_engine_new();
     assert(engine != nullptr);
+    const char* defaultIni = "layout=phonetic\nemoji_picker_hotkey=Ctrl+Alt+E\n";
+    assert(bangla_engine_apply_config_ini_utf8(
+        engine, reinterpret_cast<const uint8_t*>(defaultIni), std::strlen(defaultIni)) == BANGLA_OK);
 
     BanglaKeyEvent f7{};
     f7.keyval = BANGLA_KEY_FUNCTION;
@@ -60,6 +63,13 @@ int main() {
     f12.ascii = 12;
     f12.is_press = 1;
     assert(bangla_engine_match_host_command(engine, f12) == BANGLA_CMD_NONE);
+
+    BanglaKeyEvent ctrlAltE{};
+    ctrlAltE.keyval = BANGLA_KEY_CHAR;
+    ctrlAltE.ascii = 'e';
+    ctrlAltE.modifiers = BANGLA_MOD_CTRL | BANGLA_MOD_ALT;
+    ctrlAltE.is_press = 1;
+    assert(bangla_engine_match_host_command(engine, ctrlAltE) == BANGLA_CMD_OPEN_EMOJI_PICKER);
 
     // Type 'a' then turn off Bangla mode -> preedit flushes cleanly via output.
     BanglaKeyEvent typeA{};

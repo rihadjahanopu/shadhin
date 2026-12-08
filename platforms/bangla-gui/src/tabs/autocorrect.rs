@@ -1,10 +1,13 @@
-use bangla_core::{autocorrect_from_tsv, autocorrect_to_tsv, builtin_shortcuts, user_words_from_tsv, user_words_to_tsv};
-use gpui::{div, prelude::*, px, AnyElement, ClipboardItem, Entity, SharedString, Window};
+use bangla_core::{
+    autocorrect_from_tsv, autocorrect_to_tsv, builtin_shortcuts, user_words_from_tsv,
+    user_words_to_tsv,
+};
+use gpui::{AnyElement, ClipboardItem, Entity, SharedString, Window, div, prelude::*, px};
 
 use crate::app_state::AppState;
-use crate::text_field::{render_text_field, TextField};
-use bangla_gui_support::theme::ThemePalette;
+use crate::text_field::{TextField, render_text_field};
 use crate::ui_widgets::{action_button, info_banner, section_card, toggle_row};
+use bangla_gui_support::theme::ThemePalette;
 
 /// Text field handles bound to the AutoCorrect & Personal Dictionary tab.
 pub struct AutocorrectFields<'a> {
@@ -35,7 +38,9 @@ pub fn render_autocorrect_tab(
     let draft = &st_read.draft;
     let (seed_words, overlay_words) = st_read.playground_engine.dict_stats();
     let overlay_status_msg = if overlay_words > 0 {
-        format!("Active Overlay FST: {overlay_words} sanitized local words paired with {seed_words} seed entries.")
+        format!(
+            "Active Overlay FST: {overlay_words} sanitized local words paired with {seed_words} seed entries."
+        )
     } else {
         format!("No local overlay FST loaded ({seed_words} embedded seed words active).")
     };
@@ -251,8 +256,18 @@ pub fn render_autocorrect_tab(
                                 .text_color(palette.accent)
                                 .child("Custom"),
                         )
-                        .child(div().text_sm().text_color(palette.text_primary).child(roman.clone()))
-                        .child(div().text_xs().text_color(palette.text_secondary).child("->"))
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(palette.text_primary)
+                                .child(roman.clone()),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(palette.text_secondary)
+                                .child("->"),
+                        )
                         .child(
                             div()
                                 .text_sm()
@@ -314,9 +329,24 @@ pub fn render_autocorrect_tab(
                         .flex()
                         .items_center()
                         .gap_3()
-                        .child(div().text_xs().text_color(palette.text_secondary).child("Built-in"))
-                        .child(div().text_sm().text_color(palette.text_primary).child(roman))
-                        .child(div().text_xs().text_color(palette.text_secondary).child("->"))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(palette.text_secondary)
+                                .child("Built-in"),
+                        )
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(palette.text_primary)
+                                .child(roman),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(palette.text_secondary)
+                                .child("->"),
+                        )
                         .child(
                             div()
                                 .text_sm()

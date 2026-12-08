@@ -11,10 +11,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::SystemTime;
 
 use bangla_core::{Engine, EngineAction, LayoutKind, VoiceIpcOp, VoiceIpcSubscriber};
-use windows::core::{implement, Interface, IUnknownImpl, Ref, Result, BOOL, BSTR, GUID};
+use windows::core::{implement, IUnknownImpl, Interface, Ref, Result, BOOL, BSTR, GUID};
+use windows::Win32::Foundation::HWND;
 use windows::Win32::Foundation::{
-    CLASS_E_NOAGGREGATION, E_FAIL, E_INVALIDARG, E_NOINTERFACE, E_POINTER, HINSTANCE,
-    LPARAM, S_FALSE, WPARAM,
+    CLASS_E_NOAGGREGATION, E_FAIL, E_INVALIDARG, E_NOINTERFACE, E_POINTER, HINSTANCE, LPARAM,
+    S_FALSE, WPARAM,
 };
 use windows::Win32::System::Com::{
     CoCreateInstance, IClassFactory, IClassFactory_Impl, CLSCTX_INPROC_SERVER,
@@ -26,20 +27,20 @@ use windows::Win32::UI::TextServices::{
     ITfDisplayAttributeInfo, ITfDisplayAttributeInfo_Impl, ITfDisplayAttributeProvider,
     ITfDisplayAttributeProvider_Impl, ITfDocumentMgr, ITfEditSession, ITfKeyEventSink,
     ITfKeyEventSink_Impl, ITfKeystrokeMgr, ITfSource, ITfTextInputProcessorEx,
-    ITfTextInputProcessorEx_Impl, ITfTextInputProcessor_Impl, ITfThreadMgr,
-    ITfThreadMgrEventSink, ITfThreadMgrEventSink_Impl, TF_ATTR_INPUT, TF_CT_NONE,
-    TF_DISPLAYATTRIBUTE, TF_ES_READWRITE, TF_ES_SYNC, TF_LS_DOT,
+    ITfTextInputProcessorEx_Impl, ITfTextInputProcessor_Impl, ITfThreadMgr, ITfThreadMgrEventSink,
+    ITfThreadMgrEventSink_Impl, TF_ATTR_INPUT, TF_CT_NONE, TF_DISPLAYATTRIBUTE, TF_ES_READWRITE,
+    TF_ES_SYNC, TF_LS_DOT,
 };
-use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 
 use crate::candidate_ui::CandidateWindow;
 use crate::edit_session::{
-    acquire_focus_document_mgr, ApplyActionEditSession, CompositionTracker, UndoLastVoiceEditSession,
+    acquire_focus_document_mgr, ApplyActionEditSession, CompositionTracker,
+    UndoLastVoiceEditSession,
 };
 use crate::keymap::{
-    is_non_intercepted_modifier_combo, vk_to_key_event, GUID_BANGLA_DISPLAY_ATTR_BYTES,
-    VK_CAPITAL, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+    is_non_intercepted_modifier_combo, vk_to_key_event, GUID_BANGLA_DISPLAY_ATTR_BYTES, VK_CAPITAL,
+    VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
 };
 
 /// Active COM server object count for `DllCanUnloadNow`.
@@ -73,7 +74,12 @@ thread_local! {
     static ACTIVE_VOICE_POLLER: RefCell<VoicePollerSlot> = const { RefCell::new(Vec::new()) };
 }
 
-unsafe extern "system" fn voice_poll_timer_proc(_hwnd: HWND, _msg: u32, timer_id: usize, _time: u32) {
+unsafe extern "system" fn voice_poll_timer_proc(
+    _hwnd: HWND,
+    _msg: u32,
+    timer_id: usize,
+    _time: u32,
+) {
     let target = ACTIVE_VOICE_POLLER.with(|slot| {
         let mut list = slot.borrow_mut();
         list.retain(|(_, alive, _)| alive.get());
@@ -158,7 +164,8 @@ impl Drop for BanglaTextService {
                 }
                 let tid = st.voice_timer_id;
                 ACTIVE_VOICE_POLLER.with(|slot| {
-                    slot.borrow_mut().retain(|(id, alive, _)| *id != tid && alive.get());
+                    slot.borrow_mut()
+                        .retain(|(id, alive, _)| *id != tid && alive.get());
                 });
                 st.voice_timer_id = 0;
             }
@@ -177,7 +184,12 @@ impl BanglaTextService_Impl {
             if evs.is_empty() {
                 return;
             }
-            (st.thread_mgr.clone(), st.client_id, Rc::clone(&st.tracker), evs)
+            (
+                st.thread_mgr.clone(),
+                st.client_id,
+                Rc::clone(&st.tracker),
+                evs,
+            )
         };
 
         let Some(tm) = tm_opt else {
@@ -199,14 +211,15 @@ impl BanglaTextService_Impl {
                     .map(|mut st| core::mem::take(&mut st.last_voice_utf16_len))
                     .unwrap_or(0);
                 if n_u16 > 0 {
-                    let session: ITfEditSession = UndoLastVoiceEditSession::new(
-                        context.clone(),
-                        n_u16,
-                        Rc::clone(&tracker),
-                    )
-                    .into();
+                    let session: ITfEditSession =
+                        UndoLastVoiceEditSession::new(context.clone(), n_u16, Rc::clone(&tracker))
+                            .into();
                     let _ = unsafe {
-                        context.RequestEditSession(client_id, &session, TF_ES_SYNC | TF_ES_READWRITE)
+                        context.RequestEditSession(
+                            client_id,
+                            &session,
+                            TF_ES_SYNC | TF_ES_READWRITE,
+                        )
                     };
                 }
                 continue;
@@ -242,10 +255,16 @@ impl BanglaTextService_Impl {
                     selected_candidate: 0,
                 },
             };
-            let session: ITfEditSession =
-                ApplyActionEditSession::new(context.clone(), comp_sink.clone(), action, Rc::clone(&tracker))
-                    .into();
-            let _ = unsafe { context.RequestEditSession(client_id, &session, TF_ES_SYNC | TF_ES_READWRITE) };
+            let session: ITfEditSession = ApplyActionEditSession::new(
+                context.clone(),
+                comp_sink.clone(),
+                action,
+                Rc::clone(&tracker),
+            )
+            .into();
+            let _ = unsafe {
+                context.RequestEditSession(client_id, &session, TF_ES_SYNC | TF_ES_READWRITE)
+            };
         }
     }
     fn activate_internal(&self, thread_mgr: Option<&ITfThreadMgr>, tid: u32) -> Result<()> {
@@ -275,9 +294,9 @@ impl BanglaTextService_Impl {
         // Single COM identity cast across TIP, ThreadMgrEventSink, and KeyEventSink.
         if let Ok(source) = tm.cast::<ITfSource>() {
             let unknown_sink = self.as_interface::<windows::core::IUnknown>();
-            if let Ok(cookie) = unsafe {
-                source.AdviseSink(&ITfThreadMgrEventSink::IID, unknown_sink)
-            } {
+            if let Ok(cookie) =
+                unsafe { source.AdviseSink(&ITfThreadMgrEventSink::IID, unknown_sink) }
+            {
                 st.thread_mgr_cookie = cookie;
             }
         }
@@ -345,7 +364,8 @@ impl ITfTextInputProcessor_Impl for BanglaTextService_Impl {
             }
             let tid = st.voice_timer_id;
             ACTIVE_VOICE_POLLER.with(|slot| {
-                slot.borrow_mut().retain(|(id, alive, _)| *id != tid && alive.get());
+                slot.borrow_mut()
+                    .retain(|(id, alive, _)| *id != tid && alive.get());
             });
             st.voice_timer_id = 0;
         }
@@ -413,9 +433,11 @@ impl ITfKeyEventSink_Impl for BanglaTextService_Impl {
                     && cfg
                         .mode_hotkey
                         .matches_key_event(ev_hk.code, ev_hk.ascii, ev_hk.modifiers))
-                || cfg
-                    .cycle_layout_hotkey
-                    .matches_key_event(ev_hk.code, ev_hk.ascii, ev_hk.modifiers)
+                || cfg.cycle_layout_hotkey.matches_key_event(
+                    ev_hk.code,
+                    ev_hk.ascii,
+                    ev_hk.modifiers,
+                )
             {
                 return Ok(BOOL(1));
             }
@@ -456,7 +478,9 @@ impl ITfKeyEventSink_Impl for BanglaTextService_Impl {
             | bangla_core::KeyCode::Up
             | bangla_core::KeyCode::Down
             | bangla_core::KeyCode::PageUp
-            | bangla_core::KeyCode::PageDown => st.engine.is_composing() || st.engine.has_candidates(),
+            | bangla_core::KeyCode::PageDown => {
+                st.engine.is_composing() || st.engine.has_candidates()
+            }
             bangla_core::KeyCode::Tab => {
                 (st.engine.is_composing() || st.engine.has_candidates())
                     && st.engine.config().phonetic.tab_browses_candidates
@@ -466,21 +490,11 @@ impl ITfKeyEventSink_Impl for BanglaTextService_Impl {
         Ok(BOOL(if might_consume { 1 } else { 0 }))
     }
 
-    fn OnTestKeyUp(
-        &self,
-        _pic: Ref<ITfContext>,
-        _wparam: WPARAM,
-        _lparam: LPARAM,
-    ) -> Result<BOOL> {
+    fn OnTestKeyUp(&self, _pic: Ref<ITfContext>, _wparam: WPARAM, _lparam: LPARAM) -> Result<BOOL> {
         Ok(BOOL(0))
     }
 
-    fn OnKeyDown(
-        &self,
-        pic: Ref<ITfContext>,
-        wparam: WPARAM,
-        _lparam: LPARAM,
-    ) -> Result<BOOL> {
+    fn OnKeyDown(&self, pic: Ref<ITfContext>, wparam: WPARAM, _lparam: LPARAM) -> Result<BOOL> {
         let Some(context) = pic.as_ref() else {
             return Ok(BOOL(0));
         };
@@ -510,25 +524,46 @@ impl ITfKeyEventSink_Impl for BanglaTextService_Impl {
                     if action.candidates.is_empty() {
                         popup.hide();
                     } else {
-                        let rect = st.tracker.try_borrow().map(|t| t.last_rect).unwrap_or_default();
-                        popup.update_and_position(&action.candidates, action.selected_candidate, rect);
+                        let rect = st
+                            .tracker
+                            .try_borrow()
+                            .map(|t| t.last_rect)
+                            .unwrap_or_default();
+                        popup.update_and_position(
+                            &action.candidates,
+                            action.selected_candidate,
+                            rect,
+                        );
                     }
                 }
                 return Ok(BOOL(0));
             }
-            let has_active_comp = st.tracker.try_borrow().map(|t| t.active.is_some()).unwrap_or(false);
+            let has_active_comp = st
+                .tracker
+                .try_borrow()
+                .map(|t| t.active.is_some())
+                .unwrap_or(false);
             let needs_edit_session =
                 !action.commit.is_empty() || !action.preedit.is_empty() || has_active_comp;
-            (action, st.client_id, Rc::clone(&st.tracker), needs_edit_session)
+            (
+                action,
+                st.client_id,
+                Rc::clone(&st.tracker),
+                needs_edit_session,
+            )
         };
         if needs_edit_session {
             // RefMut<TextServiceState> is intentionally released before RequestEditSession
             // so synchronous reentrant callbacks (e.g. OnCompositionTerminated) never fail to borrow.
             let comp_sink = self.to_interface::<ITfCompositionSink>();
 
-            let session: ITfEditSession =
-                ApplyActionEditSession::new(context.clone(), comp_sink, action.clone(), Rc::clone(&tracker))
-                    .into();
+            let session: ITfEditSession = ApplyActionEditSession::new(
+                context.clone(),
+                comp_sink,
+                action.clone(),
+                Rc::clone(&tracker),
+            )
+            .into();
             let _ = unsafe {
                 context.RequestEditSession(client_id, &session, TF_ES_SYNC | TF_ES_READWRITE)
             };
@@ -551,12 +586,7 @@ impl ITfKeyEventSink_Impl for BanglaTextService_Impl {
         Ok(BOOL(1))
     }
 
-    fn OnKeyUp(
-        &self,
-        _pic: Ref<ITfContext>,
-        _wparam: WPARAM,
-        _lparam: LPARAM,
-    ) -> Result<BOOL> {
+    fn OnKeyUp(&self, _pic: Ref<ITfContext>, _wparam: WPARAM, _lparam: LPARAM) -> Result<BOOL> {
         Ok(BOOL(0))
     }
 

@@ -1,0 +1,10 @@
+# Code Owners for Shadhin (bangla)
+* @rihadjahanopu
+
+/core/ @rihadjahanopu
+/engine/bangla-voice/ @rihadjahanopu
+/platforms/ @rihadjahanopu
+/packaging/ @rihadjahanopu
+/scripts/ @rihadjahanopu
+/.github/ @rihadjahanopu
+/.githooks/ @rihadjahanopu

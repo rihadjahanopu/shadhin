@@ -429,6 +429,44 @@ fmt-check: ## Check formatting without modifying workspace files
 	$(Q)$(call log_step,Checking workspace Rust formatting...)
 	$(Q)$(CARGO) fmt --all -- --check
 
+.PHONY: hooks
+hooks: ## Install local .githooks (pre-commit + pre-push) via git core.hooksPath
+	$(Q)chmod +x .githooks/pre-commit .githooks/pre-push
+	$(Q)git config core.hooksPath .githooks
+	$(Q)$(call log_ok,Configured git core.hooksPath -> .githooks)
+
+.PHONY: doc-strict
+doc-strict: ## Build workspace Rust documentation treating all doc warnings as errors
+	$(Q)$(call log_step,Building Rust documentation cleanly (-D warnings)...)
+	$(Q)RUSTDOCFLAGS="-D warnings" $(CARGO) doc --no-deps --workspace
+
+.PHONY: audit
+audit: ## Run Cargo vulnerability/advisory/supply-chain security checks
+	$(Q)if command -v cargo-audit >/dev/null 2>&1; then \
+		$(call log_step,Running cargo-audit advisory scan...); \
+		cargo audit --deny warnings; \
+	else \
+		$(call log_warn,cargo-audit not installed -> skipping CVE scan); \
+	fi
+	$(Q)if command -v cargo-deny >/dev/null 2>&1; then \
+		$(call log_step,Running cargo-deny advisories/bans/sources check...); \
+		cargo deny check advisories bans sources; \
+	fi
+
+.PHONY: test-full
+test-full: ## Run full multi-gate visual test dashboard (test_runner.sh / test_runner.ps1)
+	$(Q)if [ "$(HOST_OS)" = "Windows" ]; then \
+		pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/test_runner.ps1; \
+	else \
+		bash scripts/test_runner.sh; \
+	fi
+
+.PHONY: bench
+bench: ## Compile/smoke-check Criterion benchmarks and run empirical RSS/IPC benchmark harness
+	$(Q)$(call log_step,Smoke-checking Criterion benchmark targets...)
+	$(Q)$(CARGO) bench -p bangla-core -p bangla-voice -- --test
+	$(Q)$(PYTHON) scripts/run_benchmarks.py --quick
+
 .PHONY: lint
 lint: ## Run strict Clippy (-D warnings) across workspace and available cross-targets
 	$(Q)$(call log_step,Running Clippy (-D warnings) across workspace...)
@@ -839,6 +877,9 @@ install: build dict ## Install/stage binaries, C FFI lib/header & IBus XML (supp
 			$(INSTALL) -m 644 platforms/linux-fcitx5/data/shadhin.conf "$(DESTDIR)$(DATADIR)/fcitx5/inputmethod/shadhin.conf"; \
 		fi; \
 	fi
+	$(Q)if [ -z "$(DESTDIR)" ] && [ "$(HOST_OS)" = "Linux" ] && [ "$$(id -u)" -eq 0 ] && [ -x "$(BINDIR)/shadhin-enable-input" ]; then \
+		"$(BINDIR)/shadhin-enable-input" --system-sessions || true; \
+	fi
 	$(Q)$(call log_ok,Installation staged under $(DESTDIR)$(PREFIX))
 
 .PHONY: uninstall
@@ -952,7 +993,7 @@ deb: build dict ffi-header-check ## Build zero-setup Debian/Ubuntu/Mint/Deepin .
 	chmod 644 "$$stage/etc/xdg/autostart/shadhin.desktop"; \
 	printf 'Package: shadhin\nVersion: %s\nSection: utils\nPriority: optional\nArchitecture: %s\nMaintainer: Shadhin Contributors <dev@shadhin.local>\nReplaces: bangla-ime\nBreaks: bangla-ime\nProvides: bangla-ime\nDepends: libxcb1, libxkbcommon0, libxkbcommon-x11-0\nRecommends: fcitx5 | ibus\nDescription: Shadhin offline-first Bengali IME and Voice engine\n Press F12 in any application to toggle English pass-through and বাংলা.\n Supports Phonetic, Probhat, Jatiya, Smart Word-Guess Cache, and Voice.\n' \
 		"$$pkg_ver" "$$deb_arch" > "$$stage/DEBIAN/control"; \
-	printf '#!/bin/sh\nset -e\nif command -v update-desktop-database >/dev/null 2>&1; then\n  update-desktop-database -q /usr/share/applications || true\nfi\nif command -v gtk-update-icon-cache >/dev/null 2>&1; then\n  gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true\nfi\nrm -f /usr/lib/*/fcitx5/libbangla.so /usr/lib/fcitx5/libbangla.so \\\n  /usr/share/fcitx5/addon/bangla.conf /usr/share/fcitx5/inputmethod/bangla.conf \\\n  /usr/share/ibus/component/bangla.xml /etc/xdg/autostart/bangla-ime.desktop \\\n  /etc/xdg/autostart/bangla-ime-setup.desktop 2>/dev/null || true\nfor bus in /run/user/*/bus; do\n  [ -S "$$bus" ] || continue\n  uid=$$(basename "$$(dirname "$$bus")")\n  case "$$uid" in ""|*[!0-9]*) continue ;; esac\n  [ "$$uid" -ge 1000 ] || continue\n  usr=$$(id -nu "$$uid" 2>/dev/null || true)\n  [ -n "$$usr" ] && [ "$$usr" != "root" ] || continue\n  homedir=$$(getent passwd "$$usr" 2>/dev/null | cut -d: -f6 || true)\n  [ -n "$$homedir" ] || continue\n  disp="$${DISPLAY:-}"\n  if [ -z "$$disp" ]; then\n    for xs in /tmp/.X11-unix/X*; do\n      [ -S "$$xs" ] || continue\n      xnum="$${xs##*/X}"\n      case "$$xnum" in *[!0-9]*|"") continue ;; esac\n      disp=":$$xnum"\n      break\n    done\n  fi\n  disp="$${disp:-:0}"\n  pkill -u "$$usr" -x bangla-gui >/dev/null 2>&1 || true\n  pkill -u "$$usr" -x shadhin >/dev/null 2>&1 || true\n  su -s /bin/sh "$$usr" -c '\''HOME="$$1" XDG_RUNTIME_DIR="/run/user/$$2" DBUS_SESSION_BUS_ADDRESS="unix:path=$$3" DISPLAY="$$4" /usr/bin/shadhin-enable-input --force --no-gui && if command -v systemd-run >/dev/null 2>&1; then systemd-run --user --collect --quiet /usr/bin/shadhin --tray >/dev/null 2>&1 || nohup /usr/bin/shadhin --tray </dev/null >/dev/null 2>&1 & else nohup /usr/bin/shadhin --tray </dev/null >/dev/null 2>&1 & fi'\'' sh "$$homedir" "$$uid" "$$bus" "$$disp" </dev/null >/dev/null 2>&1 || true\ndone\nexit 0\n' \
+	printf '#!/bin/sh\nset -e\nif command -v update-desktop-database >/dev/null 2>&1; then\n  update-desktop-database -q /usr/share/applications || true\nfi\nif command -v gtk-update-icon-cache >/dev/null 2>&1; then\n  gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true\nfi\nif [ -x /usr/bin/shadhin-enable-input ]; then\n  /usr/bin/shadhin-enable-input --system-sessions || true\nfi\nexit 0\n' \
 		> "$$stage/DEBIAN/postinst"; \
 	printf '#!/bin/sh\nset -e\nif [ "$$1" = "remove" ] || [ "$$1" = "deconfigure" ]; then\n  pkill -x shadhin >/dev/null 2>&1 || true\n  pkill -x bangla-wayland >/dev/null 2>&1 || true\n  pkill -x bangla-ibus >/dev/null 2>&1 || true\nfi\nexit 0\n' \
 		> "$$stage/DEBIAN/prerm"; \
@@ -1108,10 +1149,17 @@ arch-pkg: ## Stage Arch/Manjaro PKGBUILD bundle under $(DIST_DIR)/arch-pkg (and 
 .PHONY: desktop-validate
 desktop-validate: ## Validate Linux scripts, IBus XML, RPM spec, PKGBUILD & desktop entries
 	$(Q)$(call log_step,Validating Linux packaging manifests and scripts...); \
-	bash -n scripts/install-linux.sh scripts/shadhin-enable-input.sh scripts/setup-voice-linux.sh \
+	bash -n scripts/install-linux.sh scripts/shadhin-enable-input.sh scripts/setup-voice-linux.sh scripts/test_runner.sh \
 		packaging/linux/AppRun packaging/linux/shadhin.install packaging/linux/PKGBUILD \
 		packaging/linux/tarball-install.sh packaging/linux/tarball-uninstall.sh \
-		platforms/macos-imk/scripts/build-macos-universal.sh platforms/macos-imk/scripts/package-macos-pkg.sh; \
+		platforms/macos-imk/scripts/build-macos-universal.sh platforms/macos-imk/scripts/package-macos-pkg.sh \
+		.githooks/pre-commit .githooks/pre-push; \
+	if command -v shellcheck >/dev/null 2>&1; then \
+		shellcheck -S warning scripts/install-linux.sh scripts/shadhin-enable-input.sh scripts/setup-voice-linux.sh scripts/test_runner.sh \
+			packaging/linux/AppRun packaging/linux/tarball-install.sh packaging/linux/tarball-uninstall.sh \
+			platforms/macos-imk/scripts/build-macos-universal.sh platforms/macos-imk/scripts/package-macos-pkg.sh \
+			.githooks/pre-commit .githooks/pre-push; \
+	fi; \
 	$(PYTHON) -c 'import xml.etree.ElementTree as ET; ET.parse("platforms/linux-ibus/data/shadhin.xml")'; \
 	if command -v desktop-file-validate >/dev/null 2>&1; then \
 		tmp_desktop="$$(mktemp /tmp/shadhin-validate-XXXXXX.desktop)"; \

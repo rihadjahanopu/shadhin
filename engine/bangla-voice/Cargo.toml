@@ -35,4 +35,9 @@ ureq = { version = "3", default-features = false, features = ["rustls-no-provide
 cpal = "0.18"
 
 [dev-dependencies]
+criterion.workspace = true
 proptest.workspace = true
+
+[[bench]]
+name = "bench_voice"
+harness = false

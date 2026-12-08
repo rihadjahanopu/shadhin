@@ -92,8 +92,10 @@ fn join_stem_and_suffix(stem: &str, suffix: &str) -> String {
     if suffix == "ের" {
         if let Some(last) = stem.chars().last() {
             if is_vowel_or_kar_or_hasanta(last) {
-                if matches!(last, 'আ' | 'া' | 'ই' | 'ী' | 'এ' | 'ে' | 'ও' | 'ো' | 'উ' | 'ূ')
-                {
+                if matches!(
+                    last,
+                    'আ' | 'া' | 'ই' | 'ী' | 'এ' | 'ে' | 'ও' | 'ো' | 'উ' | 'ূ'
+                ) {
                     return format!("{stem}র");
                 }
                 return format!("{stem}য\u{09BC}ের");

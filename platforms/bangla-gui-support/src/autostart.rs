@@ -47,7 +47,10 @@ pub fn generate_launch_agent_plist(exe_path: &Path) -> String {
 }
 
 /// Resolves the persistent executable path for OS startup registration (respecting AppImage).
-fn resolve_autostart_exe(current_exe: PathBuf, appimage_env: Option<std::ffi::OsString>) -> PathBuf {
+fn resolve_autostart_exe(
+    current_exe: PathBuf,
+    appimage_env: Option<std::ffi::OsString>,
+) -> PathBuf {
     #[cfg(all(unix, not(target_os = "macos")))]
     if let Some(appimage) = appimage_env.filter(|v| !v.is_empty()) {
         let p = PathBuf::from(appimage);
@@ -131,8 +134,7 @@ pub fn apply_run_at_startup_for_exe(exe_path: &Path, enabled: bool) -> Result<()
         let plist = agents_dir.join("dev.shadhin.inputmethod.gui.plist");
         if enabled {
             fs::create_dir_all(&agents_dir).map_err(|e| e.to_string())?;
-            fs::write(&plist, generate_launch_agent_plist(exe_path))
-                .map_err(|e| e.to_string())?;
+            fs::write(&plist, generate_launch_agent_plist(exe_path)).map_err(|e| e.to_string())?;
         } else if plist.exists() {
             fs::remove_file(&plist).map_err(|e| e.to_string())?;
         }
@@ -144,7 +146,13 @@ pub fn apply_run_at_startup_for_exe(exe_path: &Path, enabled: bool) -> Result<()
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let _ = std::process::Command::new("reg")
-            .args(["delete", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v", "BanglaIME", "/f"])
+            .args([
+                "delete",
+                r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
+                "/v",
+                "BanglaIME",
+                "/f",
+            ])
             .creation_flags(CREATE_NO_WINDOW)
             .status();
         let exe_str = format!("\"{}\" --tray", exe_path.display());
@@ -206,11 +214,16 @@ mod tests {
 
         #[cfg(all(unix, not(target_os = "macos")))]
         {
-            let tmp = std::env::temp_dir().join(format!("shadhin_autostart_{}", std::process::id()));
+            let tmp =
+                std::env::temp_dir().join(format!("shadhin_autostart_{}", std::process::id()));
             let user_auto = tmp.join("user-autostart");
             let sys_auto = tmp.join("etc-autostart");
             let _ = fs::create_dir_all(&sys_auto);
-            fs::write(sys_auto.join("shadhin.desktop"), "[Desktop Entry]\nName=Shadhin\n").expect("sys");
+            fs::write(
+                sys_auto.join("shadhin.desktop"),
+                "[Desktop Entry]\nName=Shadhin\n",
+            )
+            .expect("sys");
 
             apply_xdg_autostart_in_dirs(&user_auto, &[sys_auto.as_path()], exe, false)
                 .expect("disable overrides system autostart");
@@ -219,7 +232,8 @@ mod tests {
 
             apply_xdg_autostart_in_dirs(&user_auto, &[sys_auto.as_path()], exe, true)
                 .expect("enable writes exec");
-            let enabled_txt = fs::read_to_string(user_auto.join("shadhin.desktop")).expect("enabled");
+            let enabled_txt =
+                fs::read_to_string(user_auto.join("shadhin.desktop")).expect("enabled");
             assert!(enabled_txt.contains("Exec=\"/usr/bin/shadhin\" --tray"));
             assert!(!enabled_txt.contains("Hidden=true"));
 

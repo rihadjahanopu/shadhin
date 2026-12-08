@@ -11,8 +11,8 @@ use windows::Win32::System::Variant::{VARIANT, VARIANT_0, VARIANT_0_0, VARIANT_0
 use windows::Win32::UI::TextServices::{
     ITfComposition, ITfCompositionSink, ITfContext, ITfContextComposition, ITfDocumentMgr,
     ITfEditSession, ITfEditSession_Impl, ITfInsertAtSelection, ITfRange, ITfThreadMgr,
-    GUID_PROP_ATTRIBUTE, TF_ANCHOR_END, TF_ANCHOR_START, TF_IAS_QUERYONLY, TF_SELECTION,
-    TF_SELECTIONSTYLE, TF_AE_NONE,
+    GUID_PROP_ATTRIBUTE, TF_AE_NONE, TF_ANCHOR_END, TF_ANCHOR_START, TF_IAS_QUERYONLY,
+    TF_SELECTION, TF_SELECTIONSTYLE,
 };
 
 use crate::keymap::{utf16_offset_for_char, utf8_to_utf16_vec};
@@ -89,7 +89,12 @@ impl ITfEditSession_Impl for UndoLastVoiceEditSession_Impl {
         unsafe {
             let mut sel = [TF_SELECTION::default(); 1];
             let mut fetched = 0u32;
-            if self.context.GetSelection(ec, 0, &mut sel, &mut fetched).is_ok() && fetched > 0 {
+            if self
+                .context
+                .GetSelection(ec, 0, &mut sel, &mut fetched)
+                .is_ok()
+                && fetched > 0
+            {
                 if let Some(range) = ManuallyDrop::into_inner(core::ptr::read(&sel[0].range)) {
                     let mut shifted = 0i32;
                     let shift_delta = -(self.delete_utf16_len.min(i32::MAX as usize) as i32);
@@ -159,7 +164,8 @@ impl ITfEditSession_Impl for ApplyActionEditSession_Impl {
                         t.suppress_terminated_reset = false;
                     }
                 } else if let Ok(ins) = self.context.cast::<ITfInsertAtSelection>() {
-                    if let Ok(range) = ins.InsertTextAtSelection(ec, Default::default(), &commit_u16)
+                    if let Ok(range) =
+                        ins.InsertTextAtSelection(ec, Default::default(), &commit_u16)
                     {
                         let _ = range.Collapse(ec, TF_ANCHOR_END);
                         set_caret(&self.context, ec, &range);

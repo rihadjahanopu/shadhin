@@ -1,6 +1,8 @@
 pub mod ansi_converter;
 pub mod autostart;
+pub mod doctor;
 pub mod gpu_surface;
+pub mod linux_env;
 pub mod logo;
 pub mod single_instance;
 pub mod theme;

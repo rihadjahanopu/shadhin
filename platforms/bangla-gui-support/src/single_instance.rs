@@ -1,15 +1,15 @@
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{Read, Write};
+#[cfg(windows)]
+use std::net::{TcpListener, TcpStream};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 #[cfg(unix)]
 use std::os::unix::net::{UnixListener, UnixStream};
-#[cfg(windows)]
-use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 #[cfg(windows)]
 use std::time::{SystemTime, UNIX_EPOCH};
-use std::time::Duration;
 
 /// Commands delivered from secondary `shadhin` launches to the active primary tray instance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -146,7 +146,8 @@ impl SingleInstanceGuard {
             let now_nanos = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |d| d.as_nanos() as u64);
-            let auth_token = now_nanos ^ (u64::from(std::process::id()).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+            let auth_token =
+                now_nanos ^ (u64::from(std::process::id()).wrapping_mul(0x9E37_79B9_7F4A_7C15));
             fs::write(&port_path, format!("{port}\t{auth_token}")).map_err(|e| e.to_string())?;
             listener.set_nonblocking(true).map_err(|e| e.to_string())?;
             Ok(InstanceAcquisition::Primary(Self {
@@ -269,7 +270,10 @@ mod tests {
 
         let second = SingleInstanceGuard::acquire_in_dir(&dir, InstanceCommand::OpenSettings)
             .expect("second acquire");
-        assert!(matches!(second, InstanceAcquisition::AlreadyRunningNotified));
+        assert!(matches!(
+            second,
+            InstanceAcquisition::AlreadyRunningNotified
+        ));
 
         let cmds = primary.poll_commands();
         assert_eq!(cmds, vec![InstanceCommand::OpenSettings]);

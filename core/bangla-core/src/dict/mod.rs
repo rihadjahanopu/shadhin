@@ -206,7 +206,10 @@ impl Dict {
         }
         let scan_cap = limit.saturating_mul(24).max(96);
         let mut merged: HashMap<String, u64> = HashMap::new();
-        for layer in [self.map.as_ref(), self.overlay.as_ref()].into_iter().flatten() {
+        for layer in [self.map.as_ref(), self.overlay.as_ref()]
+            .into_iter()
+            .flatten()
+        {
             collect_prefix_into(layer, prefix_str, scan_cap, &mut merged);
         }
         finalize_merged_candidates(merged, limit)
@@ -219,12 +222,7 @@ impl Dict {
     /// (`MAX_LEVENSHTEIN_STATES`) via `Levenshtein::new_with_limit`. If the
     /// query exceeds any bound or hits `TooManyStates`, falls back gracefully to
     /// exact + prefix lookup.
-    pub fn fuzzy_matches(
-        &self,
-        query: &str,
-        max_edits: u32,
-        limit: usize,
-    ) -> Vec<DictCandidate> {
+    pub fn fuzzy_matches(&self, query: &str, max_edits: u32, limit: usize) -> Vec<DictCandidate> {
         if (self.map.is_none() && self.overlay.is_none()) || limit == 0 {
             return Vec::new();
         }
@@ -249,7 +247,10 @@ impl Dict {
         }
 
         let scan_cap = limit.saturating_mul(24).max(96);
-        for layer in [self.map.as_ref(), self.overlay.as_ref()].into_iter().flatten() {
+        for layer in [self.map.as_ref(), self.overlay.as_ref()]
+            .into_iter()
+            .flatten()
+        {
             let mut count = 0usize;
             let mut stream = layer.search(&aut).into_stream();
             while let Some((key, freq)) = stream.next() {
@@ -391,7 +392,9 @@ pub fn compile_clean_wordlists_to_fst(
     min_sources: usize,
 ) -> Result<LexiconBuildStats, BanglaError> {
     if inputs.is_empty() {
-        return Err(BanglaError::InvalidDictionary("no input wordlist files given"));
+        return Err(BanglaError::InvalidDictionary(
+            "no input wordlist files given",
+        ));
     }
     let threshold = min_sources.clamp(1, inputs.len());
     let base_freq = default_freq.max(1);
@@ -407,18 +410,20 @@ pub fn compile_clean_wordlists_to_fst(
             ));
         }
         if meta.len() > MAX_SANITIZE_INPUT_BYTES {
-            return Err(BanglaError::InvalidDictionary("wordlist exceeds 64 MiB safety cap"));
+            return Err(BanglaError::InvalidDictionary(
+                "wordlist exceeds 64 MiB safety cap",
+            ));
         }
-        let content = crate::fs_util::read_bounded_regular_string(
-            path,
-            MAX_SANITIZE_INPUT_BYTES as usize,
-        )
-        .map_err(|e| match e.kind() {
-            std::io::ErrorKind::InvalidData | std::io::ErrorKind::InvalidInput => {
-                BanglaError::InvalidDictionary("wordlist exceeds safety cap or is invalid UTF-8")
-            }
-            _ => BanglaError::Io(e),
-        })?;
+        let content =
+            crate::fs_util::read_bounded_regular_string(path, MAX_SANITIZE_INPUT_BYTES as usize)
+                .map_err(|e| match e.kind() {
+                    std::io::ErrorKind::InvalidData | std::io::ErrorKind::InvalidInput => {
+                        BanglaError::InvalidDictionary(
+                            "wordlist exceeds safety cap or is invalid UTF-8",
+                        )
+                    }
+                    _ => BanglaError::Io(e),
+                })?;
         let src_bit = if use_bitmask {
             1u32.checked_shl(src_idx as u32).unwrap_or(0)
         } else {
@@ -481,7 +486,9 @@ pub fn compile_clean_wordlists_to_fst(
         let mut writer = BufWriter::new(file);
         writer.write_all(FST_MAGIC)?;
         writer.flush()?;
-        let inner = writer.into_inner().map_err(std::io::IntoInnerError::into_error)?;
+        let inner = writer
+            .into_inner()
+            .map_err(std::io::IntoInnerError::into_error)?;
         let mut builder = MapBuilder::new(inner)?;
         let written_words = filtered.len();
         for (word, freq) in filtered {

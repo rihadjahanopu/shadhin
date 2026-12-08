@@ -125,8 +125,14 @@ mod tests {
         assert!(!ev.modifiers.contains(Modifiers::CTRL));
 
         assert_eq!(translate_ibus_key(XK_DOWN, 0).unwrap().code, KeyCode::Down);
-        assert_eq!(translate_ibus_key(XK_RETURN, 0).unwrap().code, KeyCode::Enter);
-        assert_eq!(translate_ibus_key(XK_SPACE, 0).unwrap().code, KeyCode::Space);
+        assert_eq!(
+            translate_ibus_key(XK_RETURN, 0).unwrap().code,
+            KeyCode::Enter
+        );
+        assert_eq!(
+            translate_ibus_key(XK_SPACE, 0).unwrap().code,
+            KeyCode::Space
+        );
         let f1 = translate_ibus_key(0xFFBE, 0).unwrap();
         assert_eq!(f1.code, KeyCode::Function);
         assert_eq!(f1.ascii, 1);

@@ -9,8 +9,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
-use bangla_core::{Engine, EngineAction, LayoutKind, VoiceIpcFrame, VoiceIpcOp, VoiceIpcSubscriber};
-use zbus::zvariant::{Array, Dict, OwnedObjectPath, OwnedValue, Signature, StructureBuilder, Value};
+use bangla_core::{
+    Engine, EngineAction, LayoutKind, VoiceIpcFrame, VoiceIpcOp, VoiceIpcSubscriber,
+};
+use zbus::zvariant::{
+    Array, Dict, OwnedObjectPath, OwnedValue, Signature, StructureBuilder, Value,
+};
 use zbus::{interface, object_server::SignalEmitter, Connection};
 
 use crate::keymap::translate_ibus_key;
@@ -31,11 +35,20 @@ const IBUS_ATTR_UNDERLINE_SINGLE: u32 = 1;
 /// Separated from D-Bus emission so protocol transitions can be unit-tested offline.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IbusCommand {
-    UpdatePreedit { text: String, cursor: u32 },
+    UpdatePreedit {
+        text: String,
+        cursor: u32,
+    },
     HidePreedit,
     CommitText(String),
-    DeleteSurrounding { offset: i32, n_chars: u32 },
-    UpdateLookupTable { candidates: Vec<String>, cursor: u32 },
+    DeleteSurrounding {
+        offset: i32,
+        n_chars: u32,
+    },
+    UpdateLookupTable {
+        candidates: Vec<String>,
+        cursor: u32,
+    },
     HideLookupTable,
 }
 
@@ -114,7 +127,12 @@ impl IbusSessionState {
         cmds
     }
 
-    pub fn process_key(&mut self, keyval: u32, _keycode: u32, state: u32) -> (bool, Vec<IbusCommand>) {
+    pub fn process_key(
+        &mut self,
+        keyval: u32,
+        _keycode: u32,
+        state: u32,
+    ) -> (bool, Vec<IbusCommand>) {
         let Some(ev) = translate_ibus_key(keyval, state) else {
             return (false, Vec::new());
         };
@@ -430,7 +448,13 @@ impl BanglaIbusEngine {
         Ok(())
     }
 
-    async fn set_cursor_location(&self, _x: i32, _y: i32, _w: i32, _h: i32) -> zbus::fdo::Result<()> {
+    async fn set_cursor_location(
+        &self,
+        _x: i32,
+        _y: i32,
+        _w: i32,
+        _h: i32,
+    ) -> zbus::fdo::Result<()> {
         Ok(())
     }
 
@@ -477,7 +501,10 @@ impl BanglaIbusEngine {
         Self::emit_commands(&emitter, cmds).await
     }
 
-    async fn destroy(&self, #[zbus(object_server)] server: &zbus::ObjectServer) -> zbus::fdo::Result<()> {
+    async fn destroy(
+        &self,
+        #[zbus(object_server)] server: &zbus::ObjectServer,
+    ) -> zbus::fdo::Result<()> {
         if let Ok(mut guard) = self.state.lock() {
             let _ = guard.reset_or_focus_out();
         }
@@ -610,7 +637,11 @@ impl BanglaIbusEngine {
             Err(_) => return,
         };
         for path in path_list {
-            if let Ok(iface) = conn.object_server().interface::<_, BanglaIbusEngine>(path.as_str()).await {
+            if let Ok(iface) = conn
+                .object_server()
+                .interface::<_, BanglaIbusEngine>(path.as_str())
+                .await
+            {
                 let cmds = {
                     let instance = iface.get().await;
                     let Ok(mut st) = instance.state.lock() else {
@@ -636,7 +667,9 @@ impl BanglaIbusFactory {
     pub fn new() -> Self {
         Self {
             next_id: AtomicU64::new(1),
-            active_paths: Arc::new(Mutex::new(vec!["/org/freedesktop/IBus/Engine/1".to_owned()])),
+            active_paths: Arc::new(Mutex::new(
+                vec!["/org/freedesktop/IBus/Engine/1".to_owned()],
+            )),
         }
     }
 
@@ -663,7 +696,8 @@ impl BanglaIbusFactory {
     ) -> zbus::fdo::Result<OwnedObjectPath> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let path_str = format!("/org/freedesktop/IBus/Engine/{id}");
-        let engine = BanglaIbusEngine::with_registration(path_str.clone(), self.active_paths.clone());
+        let engine =
+            BanglaIbusEngine::with_registration(path_str.clone(), self.active_paths.clone());
         if engine_name.contains("probhat") {
             if let Ok(mut guard) = engine.state.lock() {
                 guard.pin_layout(LayoutKind::Probhat);
@@ -747,7 +781,10 @@ mod tests {
         assert!(cmds.contains(&IbusCommand::HidePreedit));
 
         let cmds_after = session.reset_or_focus_out();
-        assert!(cmds_after.is_empty(), "idempotent reset should not spam D-Bus");
+        assert!(
+            cmds_after.is_empty(),
+            "idempotent reset should not spam D-Bus"
+        );
     }
 
     #[test]
@@ -839,7 +876,10 @@ mod tests {
         );
 
         let (enter_consumed, enter_cmds) = session.process_key(0xFF0D, 0, 0);
-        assert!(!enter_consumed, "Enter in standby must pass through to editor");
+        assert!(
+            !enter_consumed,
+            "Enter in standby must pass through to editor"
+        );
         assert!(enter_cmds.contains(&IbusCommand::HideLookupTable));
     }
 
@@ -864,5 +904,14 @@ mod tests {
         assert!(!shift_f7_consumed);
         let (plain_f7_consumed, _) = session.process_key(0xFFC4, 0, 0);
         assert!(plain_f7_consumed);
+
+        // Ctrl+Alt+E matches Emoji Picker host command even while in English mode.
+        session.engine.set_bangla_mode(false);
+        let (emoji_hk_consumed, _) = session.process_key(
+            b'e' as u32,
+            0,
+            crate::keymap::IBUS_CONTROL_MASK | crate::keymap::IBUS_MOD1_MASK,
+        );
+        assert!(emoji_hk_consumed);
     }
 }

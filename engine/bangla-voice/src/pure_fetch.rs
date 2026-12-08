@@ -1,8 +1,8 @@
 use std::fs::{self, File};
 use std::io::{self, BufReader, Read, Write};
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use crate::error::VoiceError;
@@ -17,10 +17,10 @@ static FETCH_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 fn build_tls_agent() -> Result<ureq::Agent, VoiceError> {
     let cert_res = rustls_native_certs::load_native_certs();
     if cert_res.certs.is_empty() {
-        let detail = cert_res
-            .errors
-            .first()
-            .map_or_else(|| "no system root certificates found".to_owned(), ToString::to_string);
+        let detail = cert_res.errors.first().map_or_else(
+            || "no system root certificates found".to_owned(),
+            ToString::to_string,
+        );
         return Err(VoiceError::Config(format!(
             "Cannot initialize HTTPS TLS roots without system CAs: {detail}"
         )));
@@ -50,7 +50,9 @@ fn build_tls_agent() -> Result<ureq::Agent, VoiceError> {
 /// into a temporary `.part` file and atomically renames it to `dest` on success.
 pub fn fetch_url_to_file(url: &str, dest: &Path, max_bytes: u64) -> Result<u64, VoiceError> {
     if !url.starts_with("https://") && !url.starts_with("http://") {
-        return Err(VoiceError::Config(format!("Unsupported download scheme: {url}")));
+        return Err(VoiceError::Config(format!(
+            "Unsupported download scheme: {url}"
+        )));
     }
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent)?;
@@ -131,7 +133,8 @@ pub fn extract_tar_bz2(archive_path: &Path, dest_dir: &Path) -> Result<usize, Vo
         .and_then(|n| n.to_str())
         .unwrap_or("pack");
     let seq = FETCH_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    let stage_dir = dest_dir.with_file_name(format!(".{dir_name}.stage.{}.{seq}", std::process::id()));
+    let stage_dir =
+        dest_dir.with_file_name(format!(".{dir_name}.stage.{}.{seq}", std::process::id()));
     let _ = fs::remove_dir_all(&stage_dir);
     fs::create_dir_all(&stage_dir)?;
 
@@ -143,11 +146,17 @@ pub fn extract_tar_bz2(archive_path: &Path, dest_dir: &Path) -> Result<usize, Vo
         let mut total_decompressed = 0_u64;
 
         let entries = archive.entries().map_err(|e| {
-            VoiceError::Config(format!("Failed reading tar archive {}: {e}", archive_path.display()))
+            VoiceError::Config(format!(
+                "Failed reading tar archive {}: {e}",
+                archive_path.display()
+            ))
         })?;
         for entry_res in entries {
             let entry = entry_res.map_err(|e| {
-                VoiceError::Config(format!("Corrupt tar entry in {}: {e}", archive_path.display()))
+                VoiceError::Config(format!(
+                    "Corrupt tar entry in {}: {e}",
+                    archive_path.display()
+                ))
             })?;
             let entry_path = entry
                 .path()

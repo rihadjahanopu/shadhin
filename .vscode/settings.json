@@ -1,0 +1,62 @@
+{
+  "editor.tabSize": 2,
+  "editor.insertSpaces": true,
+  "editor.formatOnSave": true,
+  "files.trimTrailingWhitespace": true,
+  "files.insertFinalNewline": true,
+  "files.eol": "\n",
+  "editor.rulers": [100, 120],
+  "breadcrumbs.enabled": true,
+
+  "[rust]": {
+    "editor.tabSize": 4,
+    "editor.defaultFormatter": "rust-lang.rust-analyzer",
+    "editor.formatOnSave": true,
+    "editor.wordWrap": "off"
+  },
+  "[c]": {
+    "editor.tabSize": 4
+  },
+  "[cpp]": {
+    "editor.tabSize": 4
+  },
+  "[swift]": {
+    "editor.tabSize": 4
+  },
+  "[toml]": {
+    "editor.tabSize": 2,
+    "editor.defaultFormatter": "tamasfe.even-better-toml"
+  },
+  "[shellscript]": {
+    "editor.tabSize": 2,
+    "editor.eol": "\n"
+  },
+  "[powershell]": {
+    "editor.tabSize": 4
+  },
+  "[makefile]": {
+    "editor.insertSpaces": false,
+    "editor.tabSize": 4
+  },
+
+  "rust-analyzer.check.command": "clippy",
+  "rust-analyzer.check.extraArgs": ["--all-targets", "--", "-D", "warnings"],
+  "rust-analyzer.cargo.allTargets": true,
+  "rust-analyzer.cargo.extraEnv": {
+    "RUST_FONTCONFIG_DLOPEN": "1"
+  },
+  "rust-analyzer.procMacro.enable": true,
+  "rust-analyzer.imports.granularity.group": "module",
+  "rust-analyzer.files.excludeDirs": ["target", ".cache", ".worktrees"],
+
+  "C_Cpp.default.cppStandard": "c++20",
+  "C_Cpp.default.includePath": [
+    "${workspaceFolder}/core/bangla-ffi/include",
+    "${workspaceFolder}/.cache/fcitx5-sysroot/usr/include/**"
+  ],
+
+  "files.associations": {
+    "*.mdc": "markdown",
+    "Cargo.lock": "toml"
+  }
+}

@@ -56,18 +56,18 @@ fn parse_args() -> Result<CliMode, BuildError> {
                 sanitize_inputs.push(PathBuf::from(val));
             }
             "--min-consensus" => {
-                let val = args
-                    .next()
-                    .ok_or_else(|| BuildError::Args("missing number after --min-consensus".into()))?;
+                let val = args.next().ok_or_else(|| {
+                    BuildError::Args("missing number after --min-consensus".into())
+                })?;
                 min_consensus = val
                     .parse::<usize>()
                     .map_err(|_| BuildError::Args(format!("invalid --min-consensus `{val}`")))?
                     .max(1);
             }
             "--default-freq" => {
-                let val = args
-                    .next()
-                    .ok_or_else(|| BuildError::Args("missing number after --default-freq".into()))?;
+                let val = args.next().ok_or_else(|| {
+                    BuildError::Args("missing number after --default-freq".into())
+                })?;
                 default_freq = val
                     .parse::<u64>()
                     .map_err(|_| BuildError::Args(format!("invalid --default-freq `{val}`")))?

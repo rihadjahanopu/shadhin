@@ -10,13 +10,40 @@ param(
     [string]$DllPath = "$PSScriptRoot\..\..\..\target\release\bangla_windows_tsf.dll",
     [switch]$UserActivationOnly,
     [switch]$SkipGuiLaunch,
-    [switch]$SkipRunKey
+    [switch]$SkipRunKey,
+    [switch]$Doctor
 )
 
 $ErrorActionPreference = "Stop"
 
 $ConfigDir = Join-Path $env:LOCALAPPDATA "Shadhin"
 $LegacyConfigDir = Join-Path $env:LOCALAPPDATA "BanglaIME"
+
+if ($Doctor) {
+    $Avx2Code = @'
+using System;
+using System.Runtime.InteropServices;
+public static class ShadhinCpuProbe {
+    [DllImport("kernel32.dll")]
+    public static extern bool IsProcessorFeaturePresent(uint ProcessorFeature);
+}
+'@
+    Add-Type -TypeDefinition $Avx2Code -ErrorAction SilentlyContinue | Out-Null
+    $hasAvx2 = $false
+    try { $hasAvx2 = [ShadhinCpuProbe]::IsProcessorFeaturePresent(40) } catch { $hasAvx2 = $false }
+    $clsidExists = Test-Path "Registry::HKEY_CLASSES_ROOT\CLSID\{A3B7E840-6D4B-4E91-9A2D-5F1B0C8D4E10}"
+    $report = [ordered]@{
+        os = "windows"
+        config_dir = $ConfigDir
+        settings_ini_present = (Test-Path (Join-Path $ConfigDir "settings.ini"))
+        dll_present = (Test-Path $DllPath)
+        tsf_com_registered = $clsidExists
+        avx2_supported = $hasAvx2
+    }
+    $report | ConvertTo-Json -Depth 4
+    return
+}
+
 if (-not (Test-Path $ConfigDir)) {
     New-Item -ItemType Directory -Path $ConfigDir -Force | Out-Null
 }
@@ -103,7 +130,8 @@ enabled_probhat=true
 enabled_jatiya=true
 run_at_startup=true
 "@
-        Set-Content -Path $ConfigPath -Value $DefaultIni -Encoding UTF8
+        $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+        [System.IO.File]::WriteAllText($ConfigPath, $DefaultIni, $utf8NoBom)
     }
 }
 
@@ -120,6 +148,33 @@ if ($GuiExe) {
         }
         Remove-ItemProperty -Path $RunKey -Name "BanglaIME" -ErrorAction SilentlyContinue
         Set-ItemProperty -Path $RunKey -Name "Shadhin" -Value "`"$GuiExe`" --tray"
+    }
+    if (-not $UserActivationOnly) {
+        try {
+            $UninstallKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Shadhin"
+            if (-not (Test-Path $UninstallKey)) { New-Item -Path $UninstallKey -Force | Out-Null }
+            Set-ItemProperty -Path $UninstallKey -Name "DisplayName" -Value "Shadhin — Offline Bengali IME & Voice"
+            Set-ItemProperty -Path $UninstallKey -Name "Publisher" -Value "Shadhin Contributors"
+            Set-ItemProperty -Path $UninstallKey -Name "InstallLocation" -Value (Split-Path -Parent $GuiExe)
+            Set-ItemProperty -Path $UninstallKey -Name "NoModify" -Value 1 -Type DWord
+        } catch {
+            Write-Verbose $_
+        }
+    }
+    try {
+        $BroadcastCode = @'
+using System;
+using System.Runtime.InteropServices;
+public static class ShadhinEnvBroadcast {
+    [DllImport("user32.dll", CharSet = CharSet.Auto, SetLastError = true)]
+    public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wParam, string lParam, uint fuFlags, uint uTimeout, out UIntPtr lpdwResult);
+}
+'@
+        Add-Type -TypeDefinition $BroadcastCode -ErrorAction SilentlyContinue | Out-Null
+        $res = [UIntPtr]::Zero
+        [void][ShadhinEnvBroadcast]::SendMessageTimeout([IntPtr]0xffff, 0x001A, [UIntPtr]::Zero, "Environment", 2, 2000, [ref]$res)
+    } catch {
+        Write-Verbose $_
     }
     if (-not $SkipGuiLaunch) {
         Start-Process -FilePath $GuiExe -ArgumentList "--tray" | Out-Null

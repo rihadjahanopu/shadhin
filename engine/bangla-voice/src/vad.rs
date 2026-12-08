@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use ndarray::{arr0, Array1, Array2, Array3};
+use ndarray::{Array1, Array2, Array3, arr0};
 
 use crate::audio::RingBufferF32;
 use crate::config::VoiceEngineConfig;
@@ -113,11 +113,16 @@ impl SileroVadOnnx {
             (sr_name, sr_tensor),
         ])?;
 
-        let first_out = outputs.first().ok_or_else(|| {
-            VoiceError::Inference("Silero VAD returned zero outputs".to_owned())
-        })?;
+        let first_out = outputs
+            .first()
+            .ok_or_else(|| VoiceError::Inference("Silero VAD returned zero outputs".to_owned()))?;
         let prob_arr = first_out.1.as_f32()?;
-        let prob = prob_arr.iter().copied().next().unwrap_or(0.0).clamp(0.0, 1.0);
+        let prob = prob_arr
+            .iter()
+            .copied()
+            .next()
+            .unwrap_or(0.0)
+            .clamp(0.0, 1.0);
 
         if outputs.len() > 1
             && let Ok(next_state) = outputs[1].1.as_f32()
@@ -247,20 +252,23 @@ impl VoiceActivityDetector {
         events
     }
 
-    fn process_window(&mut self, frame: &[f32], rnnoise_hint: Option<f32>, out: &mut Vec<VadEvent>) {
+    fn process_window(
+        &mut self,
+        frame: &[f32],
+        rnnoise_hint: Option<f32>,
+        out: &mut Vec<VadEvent>,
+    ) {
         let rms = compute_rms(frame);
         let zcr = zero_crossing_rate(frame);
-        let neural_prob = self
-            .silero
-            .as_mut()
-            .and_then(|s| s.infer_frame(frame).ok());
+        let neural_prob = self.silero.as_mut().and_then(|s| s.infer_frame(frame).ok());
 
         let prob = self.score_speech_prob(rms, zcr, rnnoise_hint, neural_prob);
 
         match self.phase {
             VadPhase::Silence => {
                 if prob < self.onset_prob {
-                    self.noise_floor_rms = (self.noise_floor_rms * 0.96 + rms * 0.04).clamp(0.0005, 0.04);
+                    self.noise_floor_rms =
+                        (self.noise_floor_rms * 0.96 + rms * 0.04).clamp(0.0005, 0.04);
                     self.pre_roll.push_slice(frame);
                 } else {
                     self.pending_buf.clear();
@@ -340,7 +348,11 @@ impl VoiceActivityDetector {
         let keep_tail = (self.sample_rate * 120) / 1_000;
         if self.trailing_silence_samples > keep_tail && self.active_buf.len() > keep_tail {
             let trim = self.trailing_silence_samples - keep_tail;
-            let new_len = self.active_buf.len().saturating_sub(trim).max(self.min_speech_samples);
+            let new_len = self
+                .active_buf
+                .len()
+                .saturating_sub(trim)
+                .max(self.min_speech_samples);
             self.active_buf.truncate(new_len);
         }
         let samples = std::mem::take(&mut self.active_buf);
@@ -389,7 +401,11 @@ impl VoiceActivityDetector {
         let snr = rms / self.noise_floor_rms.max(0.001);
         let snr_score = ((snr - 1.8) / 4.2).clamp(0.0, 1.0);
         let energy_ok = if rms > 0.0045 { snr_score } else { 0.0 };
-        let zcr_voiced = if (0.015..=0.45).contains(&zcr) { 1.0 } else { 0.35 };
+        let zcr_voiced = if (0.015..=0.45).contains(&zcr) {
+            1.0
+        } else {
+            0.35
+        };
         let acoustic = (energy_ok * zcr_voiced).clamp(0.0, 1.0);
         match rnnoise_hint {
             Some(rnn) if rms > 0.004 => (acoustic * 0.65 + rnn * 0.35).clamp(0.0, 1.0),

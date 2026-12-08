@@ -1,10 +1,10 @@
 use std::ops::Range;
 
 use gpui::{
-    div, fill, point, prelude::*, px, rgba, size, Bounds, ClipboardItem, Context, CursorStyle,
-    ElementId, ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle,
-    Focusable, GlobalElementId, KeyDownEvent, LayoutId, MouseButton, MouseDownEvent, Pixels,
-    Point, ShapedLine, SharedString, Style, TextRun, UTF16Selection, UnderlineStyle, Window,
+    Bounds, ClipboardItem, Context, CursorStyle, ElementId, ElementInputHandler, Entity,
+    EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, KeyDownEvent,
+    LayoutId, MouseButton, MouseDownEvent, Pixels, Point, ShapedLine, SharedString, Style, TextRun,
+    UTF16Selection, UnderlineStyle, Window, div, fill, point, prelude::*, px, rgba, size,
 };
 
 use bangla_gui_support::theme::ThemePalette;
@@ -35,7 +35,11 @@ impl Focusable for TextField {
 }
 
 impl TextField {
-    pub fn new(initial: impl Into<String>, placeholder: impl Into<String>, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        initial: impl Into<String>,
+        placeholder: impl Into<String>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         Self {
             focus_handle: cx.focus_handle(),
             content: initial.into(),
@@ -115,7 +119,12 @@ impl TextField {
                     if let Some(item) = cx.read_from_clipboard()
                         && let Some(text) = item.text()
                     {
-                        self.replace_text_in_range(None, &text.replace(['\r', '\n'], " "), window, cx);
+                        self.replace_text_in_range(
+                            None,
+                            &text.replace(['\r', '\n'], " "),
+                            window,
+                            cx,
+                        );
                     }
                     return;
                 }
@@ -343,7 +352,11 @@ impl EntityInputHandler for TextField {
                 .map(|r| {
                     let s_off = utf16_offset_to_utf8(new_text, r.start);
                     let e_off = utf16_offset_to_utf8(new_text, r.end);
-                    let (a, b) = if s_off <= e_off { (s_off, e_off) } else { (e_off, s_off) };
+                    let (a, b) = if s_off <= e_off {
+                        (s_off, e_off)
+                    } else {
+                        (e_off, s_off)
+                    };
                     (start + a)..(start + b)
                 })
                 .unwrap_or(mark_end..mark_end);
@@ -363,8 +376,14 @@ impl EntityInputHandler for TextField {
         let start = self.utf16_to_utf8(range_utf16.start);
         let end = self.utf16_to_utf8(range_utf16.end);
         Some(Bounds::from_corners(
-            point(bounds.left() + line.x_for_index(start) - self.scroll_x, bounds.top()),
-            point(bounds.left() + line.x_for_index(end) - self.scroll_x, bounds.bottom()),
+            point(
+                bounds.left() + line.x_for_index(start) - self.scroll_x,
+                bounds.top(),
+            ),
+            point(
+                bounds.left() + line.x_for_index(end) - self.scroll_x,
+                bounds.bottom(),
+            ),
         ))
     }
 
@@ -450,7 +469,10 @@ impl Element for TextFieldCanvas {
         };
         let style = window.text_style();
         let (display, color): (SharedString, gpui::Hsla) = if content.is_empty() {
-            (placeholder.into(), gpui::Hsla::from(self.palette.text_secondary))
+            (
+                placeholder.into(),
+                gpui::Hsla::from(self.palette.text_secondary),
+            )
         } else {
             (content.into(), gpui::Hsla::from(self.palette.text_primary))
         };
@@ -506,8 +528,14 @@ impl Element for TextFieldCanvas {
         let selection = if !selected_range.is_empty() {
             Some(fill(
                 Bounds::from_corners(
-                    point(bounds.left() + line.x_for_index(selected_range.start) - next_scroll, bounds.top()),
-                    point(bounds.left() + line.x_for_index(selected_range.end) - next_scroll, bounds.bottom()),
+                    point(
+                        bounds.left() + line.x_for_index(selected_range.start) - next_scroll,
+                        bounds.top(),
+                    ),
+                    point(
+                        bounds.left() + line.x_for_index(selected_range.end) - next_scroll,
+                        bounds.bottom(),
+                    ),
                 ),
                 rgba(0x3b82f644),
             ))
@@ -518,7 +546,10 @@ impl Element for TextFieldCanvas {
             Some(fill(
                 Bounds::new(
                     point(caret_x, bounds.top() + px(1.)),
-                    size(px(1.5), (bounds.bottom() - bounds.top() - px(2.)).max(px(8.))),
+                    size(
+                        px(1.5),
+                        (bounds.bottom() - bounds.top() - px(2.)).max(px(8.)),
+                    ),
                 ),
                 self.palette.accent,
             ))
@@ -545,7 +576,11 @@ impl Element for TextFieldCanvas {
     ) {
         let fh = self.field.read(cx).focus_handle.clone();
         let scroll_x = self.field.read(cx).scroll_x;
-        window.handle_input(&fh, ElementInputHandler::new(bounds, self.field.clone()), cx);
+        window.handle_input(
+            &fh,
+            ElementInputHandler::new(bounds, self.field.clone()),
+            cx,
+        );
         window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
             if let Some(sel) = prepaint.selection.take() {
                 window.paint_quad(sel);

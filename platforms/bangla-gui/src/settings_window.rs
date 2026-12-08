@@ -1,11 +1,11 @@
-use gpui::{div, prelude::*, px, AnyElement, Context, Entity, SharedString, Window};
+use gpui::{AnyElement, Context, Entity, SharedString, Window, div, prelude::*, px};
 use xgpui_shader::painted;
 
-use crate::app_state::{open_layout_viewer, toggle_top_bar_window, AppState, SettingsTab};
-use bangla_gui_support::gpu_surface::make_gpu_paint_dynamic;
+use crate::app_state::{AppState, SettingsTab, open_layout_viewer, toggle_top_bar_window};
 use crate::tabs;
 use crate::text_field::{TextChanged, TextField};
 use crate::ui_widgets::{action_button, info_banner, shadhin_svg_logo};
+use bangla_gui_support::gpu_surface::make_gpu_paint_dynamic;
 
 /// Main GPUI Settings Window for Shadhin (cross-platform Bengali IME & Voice).
 pub struct SettingsWindow {
@@ -29,17 +29,32 @@ impl SettingsWindow {
     pub fn new(state: Entity<AppState>, _window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
         let initial_font = state.read(cx).draft.ui_font.clone();
-        let ui_font_field = cx.new(|cx| TextField::new(initial_font, "Font family (e.g. Noto Sans Bengali)", cx));
-        let phonetic_test_input = cx.new(|cx| TextField::new("amar sOnar bangla", "Type Roman Bangla to test...", cx));
+        let ui_font_field =
+            cx.new(|cx| TextField::new(initial_font, "Font family (e.g. Noto Sans Bengali)", cx));
+        let phonetic_test_input =
+            cx.new(|cx| TextField::new("amar sOnar bangla", "Type Roman Bangla to test...", cx));
         let fixed_test_input = cx.new(|cx| TextField::new("ik", "Type Probhat/Jatiya keys...", cx));
         let ac_roman = cx.new(|cx| TextField::new("", "e.g. brb", cx));
         let ac_bangla = cx.new(|cx| TextField::new("", "e.g. এখনি আসছি", cx));
         let ac_filter = cx.new(|cx| TextField::new("", "Search AutoCorrect shortcuts...", cx));
         let uw_word = cx.new(|cx| TextField::new("", "e.g. বাংলাইএমই", cx));
         let uw_freq = cx.new(|cx| TextField::new("50000", "50000", cx));
-        let overlay_paths = cx.new(|cx| TextField::new("", "Local wordlist path(s), comma-separated (.txt / .tsv)...", cx));
-        let ansi_source = cx.new(|cx| TextField::new("আমার সোনার বাংলা।", "Paste Unicode or Bijoy ANSI text...", cx));
-        let voice_test_input = cx.new(|cx| TextField::new("আমার সোনার বাংলা দাঁড়ি", "Enter Bengali text to test 99% Guard & FST...", cx));
+        let overlay_paths = cx.new(|cx| {
+            TextField::new(
+                "",
+                "Local wordlist path(s), comma-separated (.txt / .tsv)...",
+                cx,
+            )
+        });
+        let ansi_source =
+            cx.new(|cx| TextField::new("আমার সোনার বাংলা।", "Paste Unicode or Bijoy ANSI text...", cx));
+        let voice_test_input = cx.new(|cx| {
+            TextField::new(
+                "আমার সোনার বাংলা দাঁড়ি",
+                "Enter Bengali text to test 99% Guard & FST...",
+                cx,
+            )
+        });
 
         let st_font = state.clone();
         cx.subscribe(&ui_font_field, move |_, _, ev: &TextChanged, cx| {
@@ -84,27 +99,36 @@ impl SettingsWindow {
         }
     }
 
-    fn render_active_tab(
-        &mut self,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn render_active_tab(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let (tab, palette) = {
             let st = self.state.read(cx);
             (st.active_tab, st.palette())
         };
         match tab {
             SettingsTab::General => tabs::general::render_general_tab(&self.state, &palette, cx),
-            SettingsTab::Interface => {
-                tabs::interface::render_interface_tab(&self.state, &self.ui_font_field, &palette, window, cx)
-            }
+            SettingsTab::Interface => tabs::interface::render_interface_tab(
+                &self.state,
+                &self.ui_font_field,
+                &palette,
+                window,
+                cx,
+            ),
             SettingsTab::Hotkeys => tabs::hotkeys::render_hotkeys_tab(&self.state, &palette, cx),
-            SettingsTab::Phonetic => {
-                tabs::phonetic::render_phonetic_tab(&self.state, &self.phonetic_test_input, &palette, window, cx)
-            }
-            SettingsTab::FixedLayouts => {
-                tabs::fixed::render_fixed_tab(&self.state, &self.fixed_test_input, &palette, window, cx)
-            }
+            SettingsTab::Phonetic => tabs::phonetic::render_phonetic_tab(
+                &self.state,
+                &self.phonetic_test_input,
+                &palette,
+                window,
+                cx,
+            ),
+            SettingsTab::Emoji => tabs::emoji::render_emoji_tab(&self.state, &palette, cx),
+            SettingsTab::FixedLayouts => tabs::fixed::render_fixed_tab(
+                &self.state,
+                &self.fixed_test_input,
+                &palette,
+                window,
+                cx,
+            ),
             SettingsTab::AutoCorrect => tabs::autocorrect::render_autocorrect_tab(
                 &self.state,
                 tabs::autocorrect::AutocorrectFields {
@@ -149,7 +173,18 @@ impl SettingsWindow {
 
 impl gpui::Render for SettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (palette, active_tab, is_dirty, bangla_mode, layout, top_bar_visible, status_msg, shader, ui_font, gpu_summary) = {
+        let (
+            palette,
+            active_tab,
+            is_dirty,
+            bangla_mode,
+            layout,
+            top_bar_visible,
+            status_msg,
+            shader,
+            ui_font,
+            gpu_summary,
+        ) = {
             let st = self.state.read(cx);
             (
                 st.palette(),
@@ -168,9 +203,10 @@ impl gpui::Render for SettingsWindow {
         let ui_phase = self.state.read(cx).ui_phase;
         let vp_w = window.viewport_size().width / px(1.0);
         let sidebar_w = if vp_w < 840.0 { 196.0 } else { 232.0 };
-        let header_border = shader
-            .as_ref()
-            .and_then(|s| s.border_layer(&palette, if bangla_mode { 0.85 } else { 0.25 }).ok());
+        let header_border = shader.as_ref().and_then(|s| {
+            s.border_layer(&palette, if bangla_mode { 0.85 } else { 0.25 })
+                .ok()
+        });
 
         let mut nav_items = div()
             .id("nav-items-scroll")
@@ -216,7 +252,11 @@ impl gpui::Render for SettingsWindow {
                             .px_1p5()
                             .py_0p5()
                             .rounded_sm()
-                            .bg(if selected { palette.accent } else { palette.bg_elevated })
+                            .bg(if selected {
+                                palette.accent
+                            } else {
+                                palette.bg_elevated
+                            })
                             .text_xs()
                             .font_weight(gpui::FontWeight::BOLD)
                             .text_color(if selected {
@@ -311,7 +351,11 @@ impl gpui::Render for SettingsWindow {
                     .flex_shrink_0()
                     .child(action_button(
                         "sb-toggle-topbar",
-                        if top_bar_visible { "Hide Floating Top Bar" } else { "Show Floating Top Bar" },
+                        if top_bar_visible {
+                            "Hide Floating Top Bar"
+                        } else {
+                            "Show Floating Top Bar"
+                        },
                         false,
                         &palette,
                         move |_, _, cx| toggle_top_bar_window(&st_top, false, cx),
@@ -336,7 +380,11 @@ impl gpui::Render for SettingsWindow {
             .bg_paint(make_gpu_paint_dynamic(
                 shader.as_ref(),
                 &palette,
-                if bangla_mode { [0.85, 0.35] } else { [0.2, 0.6] },
+                if bangla_mode {
+                    [0.85, 0.35]
+                } else {
+                    [0.2, 0.6]
+                },
                 0.75,
                 0.0,
                 None,
@@ -380,7 +428,11 @@ impl gpui::Render for SettingsWindow {
                     .font_family(ui_font)
                     .child(action_button(
                         "hdr-mode-btn",
-                        if bangla_mode { "Mode: বাংলা" } else { "Mode: English" },
+                        if bangla_mode {
+                            "Mode: বাংলা"
+                        } else {
+                            "Mode: English"
+                        },
                         bangla_mode,
                         &palette,
                         move |_, _, cx| st_mode_btn.update(cx, |s, cx| s.toggle_mode(cx)),
@@ -422,7 +474,12 @@ impl gpui::Render for SettingsWindow {
                         ))),
                 )
             })
-            .child(div().w_full().min_w_0().child(self.render_active_tab(window, cx)));
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .child(self.render_active_tab(window, cx)),
+            );
 
         let st_def = self.state.clone();
         let st_cancel = self.state.clone();
@@ -447,10 +504,15 @@ impl gpui::Render for SettingsWindow {
                     .flex_1()
                     .min_w(px(180.))
                     .text_xs()
-                    .text_color(if is_dirty { palette.warning } else { palette.text_secondary })
+                    .text_color(if is_dirty {
+                        palette.warning
+                    } else {
+                        palette.text_secondary
+                    })
                     .child(status_msg.unwrap_or_else(|| {
                         if is_dirty {
-                            "Unsaved changes — click Apply or OK to save across OS IME adapters.".to_owned()
+                            "Unsaved changes — click Apply or OK to save across OS IME adapters."
+                                .to_owned()
                         } else {
                             "All settings synced cleanly.".to_owned()
                         }

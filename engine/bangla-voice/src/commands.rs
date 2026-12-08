@@ -39,7 +39,10 @@ static COMMAND_PHRASES: &[(&str, PhraseRule)] = &[
     ("বিস্ময় চিহ্ন", PhraseRule::Punct("!")),
     ("মাইক বন্ধ করো", PhraseRule::Cmd(VoiceCommand::StopListening)),
     ("ভয়েস বন্ধ করো", PhraseRule::Cmd(VoiceCommand::StopListening)),
-    ("পূর্বের অংশ মুছো", PhraseRule::Cmd(VoiceCommand::UndoLastUtterance)),
+    (
+        "পূর্বের অংশ মুছো",
+        PhraseRule::Cmd(VoiceCommand::UndoLastUtterance),
+    ),
     ("প্রশ্নবোধক চিহ্ন", PhraseRule::Punct("?")),
     ("নতুন লাইন", PhraseRule::Literal("\n")),
     ("নিউ লাইন", PhraseRule::Literal("\n")),

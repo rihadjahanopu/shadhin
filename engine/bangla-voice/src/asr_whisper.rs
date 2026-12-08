@@ -4,7 +4,7 @@ use std::path::Path;
 
 use ndarray::Array2;
 
-use crate::asr_ctc::{softmax_argmax, AsrDecoderBackend};
+use crate::asr_ctc::{AsrDecoderBackend, softmax_argmax};
 use crate::error::VoiceError;
 use crate::features::WhisperMelExtractor;
 use crate::hallucination_guard::{DecoderSource, RawHypothesis};
@@ -204,8 +204,16 @@ impl AsrDecoderBackend for WhisperBnVerifier {
 
         let text = self.vocab.decode_tokens(&emitted);
         let count = emitted.len();
-        let mean_prob = if count == 0 { 0.0 } else { prob_sum / count as f32 };
-        let avg_logprob = if count == 0 { -2.0 } else { logprob_sum / count as f32 };
+        let mean_prob = if count == 0 {
+            0.0
+        } else {
+            prob_sum / count as f32
+        };
+        let avg_logprob = if count == 0 {
+            -2.0
+        } else {
+            logprob_sum / count as f32
+        };
 
         Ok(RawHypothesis {
             text,

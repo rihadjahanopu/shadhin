@@ -30,11 +30,7 @@ pub enum WaylandCommand {
     /// Atomically apply queued `set_preedit_string` / `commit_string` requests with `done` serial.
     CommitState(u32),
     /// Forward an unconsumed key event via `zwp_virtual_keyboard_v1`.
-    ForwardVirtualKey {
-        time: u32,
-        key: u32,
-        pressed: bool,
-    },
+    ForwardVirtualKey { time: u32, key: u32, pressed: bool },
     /// Delete committed UTF-8 bytes before cursor (`zwp_input_method_v2::delete_surrounding_text`).
     DeleteSurroundingBytes(u32),
     /// Update active popup visibility / candidate list.
@@ -217,10 +213,7 @@ impl WaylandImeState {
             }];
         };
 
-        if let Some(cmd) = self
-            .engine
-            .match_host_command(ev.code, ev.ascii, mods)
-        {
+        if let Some(cmd) = self.engine.match_host_command(ev.code, ev.ascii, mods) {
             self.voice_sub.request_command(cmd);
             self.consumed_keys.insert(key);
             return Vec::new();
@@ -404,7 +397,9 @@ mod tests {
 
         // Type 'k' (evdev 37)
         let cmds = ime.on_key(10, 37, true);
-        assert!(cmds.iter().any(|c| matches!(c, WaylandCommand::SetPreedit { text, .. } if text == "ক")));
+        assert!(cmds
+            .iter()
+            .any(|c| matches!(c, WaylandCommand::SetPreedit { text, .. } if text == "ক")));
         assert!(cmds.contains(&WaylandCommand::CommitState(1)));
 
         // Release 'k' must be swallowed, not forwarded via virtual keyboard.
@@ -488,8 +483,12 @@ mod tests {
             text: "বাংলা".to_owned(),
         };
         let pre_cmds = ime.apply_voice_frame(&pre);
-        assert!(pre_cmds.iter().any(|c| matches!(c, WaylandCommand::SetPreedit { text, .. } if text == "বাংলা")));
-        assert!(pre_cmds.iter().any(|c| matches!(c, WaylandCommand::CommitState(1))));
+        assert!(pre_cmds
+            .iter()
+            .any(|c| matches!(c, WaylandCommand::SetPreedit { text, .. } if text == "বাংলা")));
+        assert!(pre_cmds
+            .iter()
+            .any(|c| matches!(c, WaylandCommand::CommitState(1))));
 
         let com = VoiceIpcFrame {
             seq: 2,
@@ -542,7 +541,11 @@ mod tests {
         )));
         assert!(enter_cmds.iter().any(|c| matches!(
             c,
-            WaylandCommand::ForwardVirtualKey { key: 28, pressed: true, .. }
+            WaylandCommand::ForwardVirtualKey {
+                key: 28,
+                pressed: true,
+                ..
+            }
         )));
     }
 
@@ -551,27 +554,51 @@ mod tests {
         let mut ime = WaylandImeState::new();
         ime.on_activate();
         ime.on_done();
+        ime.engine.apply_config(&bangla_core::AppConfig::default());
         ime.engine.set_bangla_mode(false);
 
         let en = ime.on_key(1, 37, true); // 'k' in English pass-through
         assert!(en.iter().any(|c| matches!(
             c,
-            WaylandCommand::ForwardVirtualKey { key: 37, pressed: true, .. }
+            WaylandCommand::ForwardVirtualKey {
+                key: 37,
+                pressed: true,
+                ..
+            }
         )));
 
         let f12 = ime.on_key(2, 88, true); // KEY_F12
-        assert!(!f12.iter().any(|c| matches!(c, WaylandCommand::ForwardVirtualKey { .. })));
+        assert!(!f12
+            .iter()
+            .any(|c| matches!(c, WaylandCommand::ForwardVirtualKey { .. })));
         assert!(ime.engine.bangla_mode());
 
         let bn = ime.on_key(3, 37, true); // 'k' in Bangla mode
-        assert!(bn.iter().any(|c| matches!(c, WaylandCommand::SetPreedit { text, .. } if text == "ক")));
+        assert!(bn
+            .iter()
+            .any(|c| matches!(c, WaylandCommand::SetPreedit { text, .. } if text == "ক")));
 
         // Shift+F7 (evdev 65 with Shift mask 1) forwards rather than triggering F7 voice hotkey.
         ime.on_modifiers(1, 0, 0);
         let shift_f7 = ime.on_key(4, 65, true);
         assert!(shift_f7.iter().any(|c| matches!(
             c,
-            WaylandCommand::ForwardVirtualKey { key: 65, pressed: true, .. }
+            WaylandCommand::ForwardVirtualKey {
+                key: 65,
+                pressed: true,
+                ..
+            }
         )));
+
+        // Ctrl+Alt+E intercepts and triggers Emoji Picker host command even in English mode.
+        ime.engine.set_bangla_mode(false);
+        ime.on_modifiers(
+            crate::keymap::XKB_MOD_CTRL | crate::keymap::XKB_MOD_ALT,
+            0,
+            0,
+        );
+        let emoji_cmd = ime.on_key(5, 18, true); // KEY_E
+        assert!(emoji_cmd.is_empty());
+        assert!(ime.on_key(5, 18, false).is_empty());
     }
 }

@@ -56,7 +56,8 @@ pub fn unicode_to_bijoy_ansi(input: &str) -> String {
         // Pre-base kars (`ি`, `ে`, `ৈ`) reorder visually before base consonant(s) in Bijoy ANSI.
         if i + 1 < chars.len() && is_consonant(chars[i]) {
             let mut end = i + 1;
-            while end + 1 < chars.len() && chars[end] == '\u{09CD}' && is_consonant(chars[end + 1]) {
+            while end + 1 < chars.len() && chars[end] == '\u{09CD}' && is_consonant(chars[end + 1])
+            {
                 end += 2;
             }
             if end < chars.len() && matches!(chars[end], 'ি' | 'ে' | 'ৈ') {
@@ -69,7 +70,10 @@ pub fn unicode_to_bijoy_ansi(input: &str) -> String {
             }
         }
 
-        if let Some((u, b)) = UNICODE_TO_BIJOY_CONJ.iter().find(|(u, _)| rest.starts_with(u)) {
+        if let Some((u, b)) = UNICODE_TO_BIJOY_CONJ
+            .iter()
+            .find(|(u, _)| rest.starts_with(u))
+        {
             out.push_str(b);
             i += u.chars().count();
             continue;

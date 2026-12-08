@@ -1,0 +1,40 @@
+name-template: 'v$RESOLVED_VERSION — Shadhin Release'
+tag-template: 'v$RESOLVED_VERSION'
+categories:
+  - title: 'Core Engine, FFI & Phonetics'
+    labels:
+      - 'core-ime'
+  - title: 'Offline Bengali Voice & pure_nn'
+    labels:
+      - 'voice-engine'
+  - title: 'Cross-Platform IME Adapters & Installers'
+    labels:
+      - 'linux-adapters'
+      - 'windows-tsf'
+      - 'macos-imk'
+  - title: 'Shadhin GUI & Layout Viewer'
+    labels:
+      - 'gui'
+  - title: 'Performance & Benchmarks'
+    labels:
+      - 'benchmarks'
+  - title: 'Security, CI & Maintenance'
+    labels:
+      - 'ci'
+      - 'security'
+      - 'dependencies'
+change-template: '- $TITLE by @$AUTHOR in #$NUMBER'
+version-resolver:
+  major:
+    labels: ['major']
+  minor:
+    labels: ['minor', 'enhancement']
+  patch:
+    labels: ['patch', 'bug']
+  default: patch
+template: |
+  ## Highlights
+
+  $CHANGES
+
+  **Full Changelog**: https://github.com/$OWNER/$REPOSITORY/compare/$PREVIOUS_TAG...v$RESOLVED_VERSION

@@ -1,0 +1,35 @@
+core-ime:
+  - changed-files:
+      - any-glob-to-any-file: ['core/**', 'data/**']
+
+voice-engine:
+  - changed-files:
+      - any-glob-to-any-file: ['engine/bangla-voice/**']
+
+linux-adapters:
+  - changed-files:
+      - any-glob-to-any-file: ['platforms/linux-*/**', 'packaging/linux/**']
+
+windows-tsf:
+  - changed-files:
+      - any-glob-to-any-file: ['platforms/windows-tsf/**']
+
+macos-imk:
+  - changed-files:
+      - any-glob-to-any-file: ['platforms/macos-imk/**']
+
+gui:
+  - changed-files:
+      - any-glob-to-any-file: ['platforms/bangla-gui/**']
+
+benchmarks:
+  - changed-files:
+      - any-glob-to-any-file: ['**/benches/**', 'scripts/run_benchmarks.py']
+
+ci:
+  - changed-files:
+      - any-glob-to-any-file: ['.github/**', '.githooks/**', 'Makefile', 'scripts/**']
+
+documentation:
+  - changed-files:
+      - any-glob-to-any-file: ['*.md', 'architecture/**', 'docs/**']

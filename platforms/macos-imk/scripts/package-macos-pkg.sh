@@ -6,12 +6,13 @@ set -euo pipefail
 # and automatically registers + selects the Input Source via Carbon HIToolbox.
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
+CARGO_VER="$(grep -m1 '^version' "$ROOT_DIR/Cargo.toml" | sed -E 's/.*"([^"]+)".*/\1/' | tr -d '[:space:]')"
 APP_PATH="${APP_PATH:-$ROOT_DIR/target/Shadhin.app}"
 PKG_STAGE="$ROOT_DIR/target/macos-pkg-stage"
 PKG_SCRIPTS="$ROOT_DIR/target/macos-pkg-scripts"
 OUT_DIR="${OUT_DIR:-$ROOT_DIR/target/dist}"
 OUT_PKG="$OUT_DIR/Shadhin-macOS-Universal.pkg"
-PKG_VERSION="${PKG_VERSION:-0.1.0}"
+PKG_VERSION="${PKG_VERSION:-${CARGO_VER:-0.1.0}}"
 SIGN_IDENTITY="${MACOS_SIGN_IDENTITY:--}"
 
 if [[ ! -d "$APP_PATH" ]]; then
@@ -133,12 +134,29 @@ CFG
   chown -R "$CONSOLE_USER" "$CONF_DIR" || true
 
   if command -v launchctl >/dev/null 2>&1; then
+    AGENTS_DIR="$CONSOLE_HOME/Library/LaunchAgents"
+    PLIST_PATH="$AGENTS_DIR/dev.shadhin.inputmethod.gui.plist"
+    launchctl bootout "gui/$CONSOLE_UID" "$AGENTS_DIR/dev.bangla.inputmethod.gui.plist" 2>/dev/null || true
+    launchctl bootout "gui/$CONSOLE_UID" "$PLIST_PATH" 2>/dev/null || true
+    pkill -u "$CONSOLE_UID" -x BanglaIME 2>/dev/null || true
+    pkill -u "$CONSOLE_UID" -x Shadhin 2>/dev/null || true
+    pkill -u "$CONSOLE_UID" -x shadhin 2>/dev/null || true
+    sleep 0.3
+
+    LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+    if [[ -x "$LSREGISTER" ]]; then
+      "$LSREGISTER" -f -R "$APP_DEST" 2>/dev/null || true
+      if [[ -d "$GUI_APP" ]]; then
+        "$LSREGISTER" -f -R "$GUI_APP" 2>/dev/null || true
+      fi
+    fi
+
     launchctl asuser "$CONSOLE_UID" "$APP_DEST/Contents/MacOS/Shadhin" --register-only || true
+
     if [[ -x "$GUI_APP/Contents/MacOS/Shadhin" ]]; then
-      AGENTS_DIR="$CONSOLE_HOME/Library/LaunchAgents"
       mkdir -p "$AGENTS_DIR"
       rm -f "$AGENTS_DIR/dev.bangla.inputmethod.gui.plist" 2>/dev/null || true
-      cat > "$AGENTS_DIR/dev.shadhin.inputmethod.gui.plist" <<'PLIST'
+      cat > "$PLIST_PATH" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -155,10 +173,10 @@ CFG
 </dict>
 </plist>
 PLIST
-      chown "$CONSOLE_USER" "$AGENTS_DIR" "$AGENTS_DIR/dev.shadhin.inputmethod.gui.plist" 2>/dev/null || true
-      pkill -u "$CONSOLE_UID" -x Shadhin 2>/dev/null || true
-      pkill -u "$CONSOLE_UID" -x shadhin 2>/dev/null || true
-      launchctl asuser "$CONSOLE_UID" "$GUI_APP/Contents/MacOS/Shadhin" --tray </dev/null >/dev/null 2>&1 &
+      chown "$CONSOLE_USER" "$AGENTS_DIR" "$PLIST_PATH" 2>/dev/null || true
+      if ! launchctl bootstrap "gui/$CONSOLE_UID" "$PLIST_PATH" 2>/dev/null; then
+        launchctl asuser "$CONSOLE_UID" "$GUI_APP/Contents/MacOS/Shadhin" --tray </dev/null >/dev/null 2>&1 &
+      fi
     fi
   fi
 fi

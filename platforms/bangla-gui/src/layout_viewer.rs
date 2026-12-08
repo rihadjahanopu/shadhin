@@ -1,15 +1,15 @@
 use std::fs;
 use std::path::PathBuf;
 
-use bangla_core::{layout_keycaps, KeycapSpec, LayoutKind};
-use gpui::{div, prelude::*, px, relative, ClipboardItem, Context, Entity, SharedString, Window};
+use bangla_core::{KeycapSpec, LayoutKind, layout_keycaps};
+use gpui::{ClipboardItem, Context, Entity, SharedString, Window, div, prelude::*, px, relative};
 use xgpui_shader::painted;
 
 use crate::app_state::AppState;
-use bangla_gui_support::gpu_surface::make_gpu_paint_dynamic;
-use crate::text_field::{render_text_field, TextField};
-use bangla_gui_support::theme::ThemePalette;
+use crate::text_field::{TextField, render_text_field};
 use crate::ui_widgets::{action_button, pill_chip, section_card, shadhin_svg_logo};
+use bangla_gui_support::gpu_surface::make_gpu_paint_dynamic;
+use bangla_gui_support::theme::ThemePalette;
 
 const AVRO_MULTIKEY_CHEATS: &[(&str, &str, &str)] = &[
     ("rri", "ঋ / ৃ", "ঋ"),
@@ -119,11 +119,7 @@ fn format_keycap_glyph(raw: &str, key_w: f32) -> &'static str {
     } else if raw == "\u{200C}" {
         "ZWNJ"
     } else if trimmed == "্/Break" {
-        if key_w < 56.0 {
-            "্/Brk"
-        } else {
-            "্/Break"
-        }
+        if key_w < 56.0 { "্/Brk" } else { "্/Break" }
     } else {
         ""
     }
@@ -144,8 +140,15 @@ impl LayoutViewerWindow {
     pub fn new(state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
         let layout = state.read(cx).draft.layout;
-        let search_field = cx.new(|cx| TextField::new("", "Filter Bengali glyph or key (e.g. ক, ক্ষ, া, k)...", cx));
-        let composer_field = cx.new(|cx| TextField::new("", "Click keycaps or Shadhin Virtual Keypad to compose Bangla...", cx));
+        let search_field =
+            cx.new(|cx| TextField::new("", "Filter Bengali glyph or key (e.g. ক, ক্ষ, া, k)...", cx));
+        let composer_field = cx.new(|cx| {
+            TextField::new(
+                "",
+                "Click keycaps or Shadhin Virtual Keypad to compose Bangla...",
+                cx,
+            )
+        });
 
         Self {
             state,
@@ -182,7 +185,8 @@ impl LayoutViewerWindow {
             use std::os::unix::fs::PermissionsExt;
             let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
         }
-        let file = dir.join(format!("shadhin_layout_{:?}.html", self.viewer_layout).to_ascii_lowercase());
+        let file =
+            dir.join(format!("shadhin_layout_{:?}.html", self.viewer_layout).to_ascii_lowercase());
         let title_esc = escape_html(self.viewer_layout.display_name());
         let mut html = format!(
             "<!doctype html><html><head><meta charset='utf-8'><title>Shadhin — {title_esc} Layout Chart</title>\
@@ -240,7 +244,11 @@ impl LayoutViewerWindow {
         } else {
             cap.ascii_normal
         };
-        let click_val = primary_bn.split('/').next().unwrap_or(primary_bn).to_owned();
+        let click_val = primary_bn
+            .split('/')
+            .next()
+            .unwrap_or(primary_bn)
+            .to_owned();
         let display_primary = if primary_bn.is_empty() {
             "-"
         } else {
@@ -348,7 +356,11 @@ impl LayoutViewerWindow {
                     .line_height(relative(1.0))
                     .font_family(ui_font.clone())
                     .font_weight(gpui::FontWeight::BOLD)
-                    .text_color(if matches { palette.accent } else { palette.text_primary })
+                    .text_color(if matches {
+                        palette.accent
+                    } else {
+                        palette.text_primary
+                    })
                     .child(display_primary),
             )
     }
@@ -417,7 +429,11 @@ impl gpui::Render for LayoutViewerWindow {
                     .gap_2()
                     .child(pill_chip(
                         "lv-shift-toggle",
-                        if self.shift_active { "Shift Layer: ON" } else { "Shift Layer: OFF" },
+                        if self.shift_active {
+                            "Shift Layer: ON"
+                        } else {
+                            "Shift Layer: OFF"
+                        },
                         self.shift_active,
                         &palette,
                         cx.listener(|this, _, _, cx| {
@@ -427,7 +443,11 @@ impl gpui::Render for LayoutViewerWindow {
                     ))
                     .child(pill_chip(
                         "lv-mouse-toggle",
-                        if avro_mouse_mode { "Virtual Keypad: ON" } else { "Virtual Keypad" },
+                        if avro_mouse_mode {
+                            "Virtual Keypad: ON"
+                        } else {
+                            "Virtual Keypad"
+                        },
                         avro_mouse_mode,
                         &palette,
                         cx.listener(|this, _, _, cx| {
@@ -470,7 +490,9 @@ impl gpui::Render for LayoutViewerWindow {
                         &palette,
                         cx.listener(|this, _, _, cx| {
                             match this.export_printable_chart() {
-                                Ok(p) => this.export_status = Some(format!("Saved {}", p.display())),
+                                Ok(p) => {
+                                    this.export_status = Some(format!("Saved {}", p.display()))
+                                }
                                 Err(e) => this.export_status = Some(format!("Export failed: {e}")),
                             }
                             cx.notify();
@@ -478,7 +500,11 @@ impl gpui::Render for LayoutViewerWindow {
                     )),
             );
 
-        let mut rows_col = div().flex_shrink_0().flex().flex_col().gap(px(metrics.gap_px));
+        let mut rows_col = div()
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .gap(px(metrics.gap_px));
         for row_idx in 0u8..4 {
             let indent = px((row_idx as f32) * metrics.indent_step);
             let mut row_div = div()
@@ -488,7 +514,8 @@ impl gpui::Render for LayoutViewerWindow {
                 .gap(px(metrics.gap_px))
                 .pl(indent);
             for cap in caps.iter().filter(|k| k.row == row_idx) {
-                row_div = row_div.child(self.render_keycap(cap, metrics, &query, &ui_font, &palette, cx));
+                row_div =
+                    row_div.child(self.render_keycap(cap, metrics, &query, &ui_font, &palette, cx));
             }
             rows_col = rows_col.child(row_div);
         }
@@ -612,22 +639,39 @@ impl gpui::Render for LayoutViewerWindow {
                         .flex()
                         .items_center()
                         .gap_1p5()
-                        .bg(if is_match { palette.accent_soft } else { palette.bg_keycap })
+                        .bg(if is_match {
+                            palette.accent_soft
+                        } else {
+                            palette.bg_keycap
+                        })
                         .border_1()
-                        .border_color(if is_match { palette.accent } else { palette.border })
+                        .border_color(if is_match {
+                            palette.accent
+                        } else {
+                            palette.border
+                        })
                         .hover(|s| s.bg(palette.bg_keycap_hover).border_color(palette.accent))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if !glyph_owned.is_empty() {
                                 this.push_glyph(&glyph_owned, cx);
                             }
                         }))
-                        .child(div().text_xs().text_color(palette.text_secondary).child(roman))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(palette.text_secondary)
+                                .child(roman),
+                        )
                         .child(
                             div()
                                 .text_xs()
                                 .font_family(ui_font.clone())
                                 .font_weight(gpui::FontWeight::BOLD)
-                                .text_color(if is_match { palette.accent } else { palette.accent_secondary })
+                                .text_color(if is_match {
+                                    palette.accent
+                                } else {
+                                    palette.accent_secondary
+                                })
                                 .child(label),
                         ),
                 );
@@ -689,10 +733,12 @@ impl gpui::Render for LayoutViewerWindow {
             .font_family(ui_font)
             .flex()
             .flex_col()
-            .on_modifiers_changed(cx.listener(|this, ev: &gpui::ModifiersChangedEvent, _, cx| {
-                this.shift_active = ev.modifiers.shift;
-                cx.notify();
-            }))
+            .on_modifiers_changed(
+                cx.listener(|this, ev: &gpui::ModifiersChangedEvent, _, cx| {
+                    this.shift_active = ev.modifiers.shift;
+                    cx.notify();
+                }),
+            )
             .child(toolbar)
             .child(
                 div()

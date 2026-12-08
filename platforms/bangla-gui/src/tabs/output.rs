@@ -1,13 +1,13 @@
 use bangla_core::{LocaleVariant, OutputEncoding};
-use gpui::{div, prelude::*, px, AnyElement, ClipboardItem, Entity, SharedString, Window};
+use gpui::{AnyElement, ClipboardItem, Entity, SharedString, Window, div, prelude::*, px};
 
-use bangla_gui_support::ansi_converter::{bijoy_ansi_to_unicode, unicode_to_bijoy_ansi};
 use crate::app_state::AppState;
-use crate::text_field::{render_text_field, TextField};
-use bangla_gui_support::theme::ThemePalette;
+use crate::text_field::{TextField, render_text_field};
 use crate::ui_widgets::{
     action_button, info_banner, pill_chip, radio_row, section_card, shadhin_svg_logo,
 };
+use bangla_gui_support::ansi_converter::{bijoy_ansi_to_unicode, unicode_to_bijoy_ansi};
+use bangla_gui_support::theme::ThemePalette;
 
 pub fn render_output_tab(
     state: &Entity<AppState>,
@@ -81,7 +81,9 @@ pub fn render_output_tab(
     let on_b2 = on_toggle_dir;
     let converter_card = section_card(
         "Unicode <-> Legacy Bijoy ANSI Converter",
-        Some("Convert ready Bengali text safely without unsafe global hooks or clipboard sniffing."),
+        Some(
+            "Convert ready Bengali text safely without unsafe global hooks or clipboard sniffing.",
+        ),
         palette,
     )
     .child(
@@ -106,7 +108,13 @@ pub fn render_output_tab(
                 move |_, _, cx| on_b2(false, cx),
             )),
     )
-    .child(render_text_field(ansi_source, "ansi-src-input", palette, window, cx))
+    .child(render_text_field(
+        ansi_source,
+        "ansi-src-input",
+        palette,
+        window,
+        cx,
+    ))
     .child(
         div()
             .w_full()
@@ -134,24 +142,23 @@ pub fn render_output_tab(
                         converted.clone()
                     }),
             )
-            .child(action_button(
-                "conv-copy",
-                "Copy Result",
-                true,
-                palette,
-                {
-                    let st = state.clone();
-                    let res = converted.clone();
-                    move |_, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(res.clone()));
-                        st.update(cx, |s, cx| {
-                            s.status_message = Some("Copied converted text to clipboard.".to_owned());
-                            cx.notify();
-                        });
-                    }
-                },
-            )),
+            .child(action_button("conv-copy", "Copy Result", true, palette, {
+                let st = state.clone();
+                let res = converted.clone();
+                move |_, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(res.clone()));
+                    st.update(cx, |s, cx| {
+                        s.status_message = Some("Copied converted text to clipboard.".to_owned());
+                        cx.notify();
+                    });
+                }
+            })),
     );
+
+    let doctor_report =
+        bangla_gui_support::doctor::ShadhinDoctorReport::collect(Some(&st_read.config_dir));
+    let doctor_json = doctor_report.to_json_pretty();
+    let doctor_notes = doctor_report.notes.join(" | ");
 
     let diag_card = section_card(
         "Engine Diagnostics, `wgpu` Adapter & About Shadhin",
@@ -184,7 +191,10 @@ pub fn render_output_tab(
                             .text_sm()
                             .font_weight(gpui::FontWeight::BOLD)
                             .text_color(palette.text_primary)
-                            .child("Shadhin — Offline Bengali IME & Voice"),
+                            .child(format!(
+                                "Shadhin — Offline Bengali IME & Voice (Health {}/100)",
+                                doctor_report.overall_score
+                            )),
                     )
                     .child(
                         div()
@@ -196,20 +206,39 @@ pub fn render_output_tab(
     )
     .child(info_banner(
         format!(
-            "GPU Renderer: {} ({}, {}) | Config Dir: {} | Core: bangla-core 0.1.0 (#![deny(unsafe_code)]) | License: MIT OR Apache-2.0",
+            "GPU Renderer: {} ({}, {}) | Config Dir: {} | Core: bangla-core 0.1.0 (#![deny(unsafe_code)]) | {}",
             st_read.gpu_info.name,
             st_read.gpu_info.backend,
             st_read.gpu_info.device_type,
-            st_read.config_dir.display()
+            st_read.config_dir.display(),
+            doctor_notes
         ),
-        false,
+        doctor_report.overall_score < 85,
         palette,
     ))
     .child(
         div()
             .flex()
+            .flex_wrap()
             .justify_end()
+            .gap_2()
             .pt_1()
+            .child(action_button(
+                "out-copy-doctor-json",
+                "Copy Diagnostics JSON",
+                false,
+                palette,
+                {
+                    let st = state.clone();
+                    move |_, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(doctor_json.clone()));
+                        st.update(cx, |s, cx| {
+                            s.status_message = Some("Copied Shadhin Doctor JSON report to clipboard.".to_owned());
+                            cx.notify();
+                        });
+                    }
+                },
+            ))
             .child(action_button(
                 "out-restore-all",
                 "Restore All Shadhin Settings Defaults",

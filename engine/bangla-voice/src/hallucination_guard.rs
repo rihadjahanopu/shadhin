@@ -1,7 +1,7 @@
 use std::io::Write;
 
-use flate2::write::ZlibEncoder;
 use flate2::Compression;
+use flate2::write::ZlibEncoder;
 
 use crate::config::VoiceEngineConfig;
 
@@ -90,10 +90,10 @@ static PHANTOM_PHRASES: &[&str] = &[
 
 static TECH_ENGLISH_ALLOWLIST: &[&str] = &[
     "api", "app", "bangla", "bug", "ci", "cli", "cpu", "csv", "db", "dns", "docker", "email",
-    "ffi", "fst", "git", "github", "gpu", "gpui", "html", "http", "https", "ide", "ime",
-    "json", "linux", "macos", "make", "onnx", "pdf", "pr", "ram", "rust", "sdk", "sql",
-    "ssh", "tcp", "tsf", "tsv", "ui", "url", "usb", "utf8", "ux", "vad", "wgpu", "wifi",
-    "windows", "xml", "yaml", "zip",
+    "ffi", "fst", "git", "github", "gpu", "gpui", "html", "http", "https", "ide", "ime", "json",
+    "linux", "macos", "make", "onnx", "pdf", "pr", "ram", "rust", "sdk", "sql", "ssh", "tcp",
+    "tsf", "tsv", "ui", "url", "usb", "utf8", "ux", "vad", "wgpu", "wifi", "windows", "xml",
+    "yaml", "zip",
 ];
 
 /// Multi-layer OpenAI + CTC anti-hallucination gate preventing bogus typing during noise/silence.
@@ -150,7 +150,11 @@ impl<'a> HallucinationGuard<'a> {
             Some(sec) => {
                 let sec_clean = collapse_spaces(&sec.text);
                 if sec_clean.is_empty() && primary_conf < 0.90 {
-                    return abstained(AbstainReason::DualEngineDisagreement, trimmed, primary_conf * 0.7);
+                    return abstained(
+                        AbstainReason::DualEngineDisagreement,
+                        trimmed,
+                        primary_conf * 0.7,
+                    );
                 }
                 let sec_conf = calibrated_confidence(sec);
                 let sim = normalized_char_similarity(&trimmed, &sec_clean);
@@ -166,7 +170,11 @@ impl<'a> HallucinationGuard<'a> {
 
         // 7. Lexical verification check against 99.5k Bengali FST dictionary.
         if word_count >= 3 && verified_lexicon_ratio <= 0.01 && combined_conf < 0.93 {
-            return abstained(AbstainReason::ZeroLexiconVerification, trimmed, combined_conf * 0.8);
+            return abstained(
+                AbstainReason::ZeroLexiconVerification,
+                trimmed,
+                combined_conf * 0.8,
+            );
         }
 
         let chosen_text = if let Some(sec) = verifier
@@ -186,7 +194,11 @@ impl<'a> HallucinationGuard<'a> {
 
         // 8. Final Strict99 / Balanced confidence abstention threshold.
         if combined_conf < self.cfg.abstain_threshold {
-            return abstained(AbstainReason::LowAcousticConfidence, chosen_text, combined_conf);
+            return abstained(
+                AbstainReason::LowAcousticConfidence,
+                chosen_text,
+                combined_conf,
+            );
         }
 
         GuardVerdict::Accepted {
@@ -320,7 +332,9 @@ fn has_valid_script_purity(text: &str) -> bool {
     let mut alien_chars = 0usize;
 
     for tok in text.split_whitespace() {
-        let bare = tok.trim_matches(|c: char| !c.is_alphanumeric() && !('\u{0980}'..='\u{09FF}').contains(&c));
+        let bare = tok.trim_matches(|c: char| {
+            !c.is_alphanumeric() && !('\u{0980}'..='\u{09FF}').contains(&c)
+        });
         if bare.is_empty() {
             continue;
         }

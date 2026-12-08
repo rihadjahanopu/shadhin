@@ -1,0 +1,38 @@
+name: "Bug Report"
+description: "Report an IME, Voice, GUI, or packaging issue in Shadhin."
+title: "fix: [short summary]"
+labels: ["bug", "triage"]
+body:
+  - type: textarea
+    id: doctor
+    attributes:
+      label: "Diagnostics Output (`bangla_voice_cli doctor --json` / `shadhin --doctor`)"
+      description: "Paste the diagnostics summary (never include private passwords or personal files)."
+    validations:
+      required: false
+  - type: dropdown
+    id: platform
+    attributes:
+      label: "Operating System & Display / IME Server"
+      options:
+        - "Linux — GNOME Wayland (IBus / input-method)"
+        - "Linux — GNOME X11 (IBus / Fcitx5)"
+        - "Linux — KDE Plasma Wayland / X11 (Fcitx5)"
+        - "Linux — Hyprland / Sway / wlroots (input-method-v2 / Fcitx5)"
+        - "Windows 11 / 10 (TSF Win32 / UWP AppContainer)"
+        - "macOS Apple Silicon / Intel (InputMethodKit)"
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: "Steps to Reproduce & Target Application"
+      description: "Include the active layout (Avro Phonetic / Probhat / National Jatiya), keystrokes typed, and target app (e.g. Chrome, Firefox, LibreOffice, VS Code, Notepad)."
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: "Expected vs Actual Bengali Output"
+    validations:
+      required: true

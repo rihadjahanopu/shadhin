@@ -77,34 +77,9 @@ fi
 if command -v gtk-update-icon-cache >/dev/null 2>&1; then
   gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor >/dev/null 2>&1 || true
 fi
-rm -f /usr/lib/*/fcitx5/libbangla.so /usr/lib/fcitx5/libbangla.so \
-  /usr/share/fcitx5/addon/bangla.conf /usr/share/fcitx5/inputmethod/bangla.conf \
-  /usr/share/ibus/component/bangla.xml /etc/xdg/autostart/bangla-ime.desktop \
-  /etc/xdg/autostart/bangla-ime-setup.desktop 2>/dev/null || true
-for bus in /run/user/*/bus; do
-  [ -S "$bus" ] || continue
-  uid=$(basename "$(dirname "$bus")")
-  case "$uid" in ""|*[!0-9]*) continue ;; esac
-  [ "$uid" -ge 1000 ] || continue
-  usr=$(id -nu "$uid" 2>/dev/null || true)
-  [ -n "$usr" ] && [ "$usr" != "root" ] || continue
-  homedir=$(getent passwd "$usr" 2>/dev/null | cut -d: -f6 || true)
-  [ -n "$homedir" ] || continue
-  disp="${DISPLAY:-}"
-  if [ -z "$disp" ]; then
-    for xs in /tmp/.X11-unix/X*; do
-      [ -S "$xs" ] || continue
-      xnum="${xs##*/X}"
-      case "$xnum" in *[!0-9]*|"") continue ;; esac
-      disp=":$xnum"
-      break
-    done
-  fi
-  disp="${disp:-:0}"
-  pkill -u "$usr" -x bangla-gui >/dev/null 2>&1 || true
-  pkill -u "$usr" -x shadhin >/dev/null 2>&1 || true
-  su -s /bin/sh "$usr" -c 'HOME="$1" XDG_RUNTIME_DIR="/run/user/$2" DBUS_SESSION_BUS_ADDRESS="unix:path=$3" DISPLAY="$4" /usr/bin/shadhin-enable-input --force --no-gui && if command -v systemd-run >/dev/null 2>&1; then systemd-run --user --collect --quiet /usr/bin/shadhin --tray >/dev/null 2>&1 || nohup /usr/bin/shadhin --tray </dev/null >/dev/null 2>&1 & else nohup /usr/bin/shadhin --tray </dev/null >/dev/null 2>&1 & fi' sh "$homedir" "$uid" "$bus" "$disp" </dev/null >/dev/null 2>&1 || true
-done
+if [ -x /usr/bin/shadhin-enable-input ]; then
+  /usr/bin/shadhin-enable-input --system-sessions >/dev/null 2>&1 || true
+fi
 exit 0
 
 %preun

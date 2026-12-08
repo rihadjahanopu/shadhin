@@ -52,7 +52,10 @@ impl AsrDecoderBackend for StubBackend {
 }
 
 /// Runs all evaluation fixtures through `VoicePipeline` and computes clean pass & hallucination metrics.
-pub fn run_eval_fixtures(cfg: &VoiceEngineConfig, fixtures: &[EvalFixture]) -> Result<EvalReport, VoiceError> {
+pub fn run_eval_fixtures(
+    cfg: &VoiceEngineConfig,
+    fixtures: &[EvalFixture],
+) -> Result<EvalReport, VoiceError> {
     let dict = Arc::new(Dict::embedded());
     let mut clean_total = 0usize;
     let mut clean_exact_matches = 0usize;
@@ -67,12 +70,8 @@ pub fn run_eval_fixtures(cfg: &VoiceEngineConfig, fixtures: &[EvalFixture]) -> R
             Box::new(StubBackend(Some(fx.primary_hyp.clone()))),
             None,
         )?;
-        let events = pipe.evaluate_hypotheses(
-            fx.primary_hyp.clone(),
-            fx.verifier_hyp.clone(),
-            true,
-            0,
-        );
+        let events =
+            pipe.evaluate_hypotheses(fx.primary_hyp.clone(), fx.verifier_hyp.clone(), true, 0);
         let committed_text: String = events
             .iter()
             .filter_map(|e| match e {

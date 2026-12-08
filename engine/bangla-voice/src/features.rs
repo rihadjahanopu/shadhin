@@ -1,8 +1,8 @@
 use std::f32::consts::PI;
 
 use ndarray::{Array2, Array3};
-use rustfft::num_complex::Complex32;
 use rustfft::FftPlanner;
+use rustfft::num_complex::Complex32;
 
 /// Kaldi-compatible 80-bin Log-Mel Filterbank extractor used by Zipformer / Conformer ONNX ASR.
 pub struct KaldiFbank {
@@ -88,8 +88,8 @@ impl KaldiFbank {
                 raw_frame.copy_from_slice(&samples_16k[start..start + self.win_len]);
             } else {
                 // `snip_edges=false`: frame centered around `frame_idx * hop_len + hop_len / 2` with reflect clamp.
-                let start_signed =
-                    (frame_idx * self.hop_len + self.hop_len / 2) as isize - (self.win_len / 2) as isize;
+                let start_signed = (frame_idx * self.hop_len + self.hop_len / 2) as isize
+                    - (self.win_len / 2) as isize;
                 let max_idx = (samples_16k.len() - 1) as isize;
                 for (i, slot) in raw_frame.iter_mut().enumerate() {
                     let mut p = start_signed + i as isize;
@@ -108,7 +108,11 @@ impl KaldiFbank {
             fft_buf.fill(Complex32::new(0.0, 0.0));
             for i in 0..self.win_len {
                 let cur = raw_frame[i] - frame_mean;
-                let prev = if i == 0 { cur } else { raw_frame[i - 1] - frame_mean };
+                let prev = if i == 0 {
+                    cur
+                } else {
+                    raw_frame[i - 1] - frame_mean
+                };
                 let emph = cur - self.pre_emphasis * prev;
                 fft_buf[i] = Complex32::new(emph * self.window[i], 0.0);
             }
@@ -191,8 +195,8 @@ impl WhisperMelExtractor {
         padded.extend_from_slice(samples_16k);
         padded.resize(padded.len() + pad_half, 0.0);
 
-        let total_frames = ((padded.len().saturating_sub(self.n_fft)) / self.hop_len)
-            .min(self.max_frames);
+        let total_frames =
+            ((padded.len().saturating_sub(self.n_fft)) / self.hop_len).min(self.max_frames);
         let n_bins = self.n_fft / 2 + 1;
         let mut planner = FftPlanner::<f32>::new();
         let fft = planner.plan_fft_forward(self.n_fft);

@@ -195,6 +195,8 @@ pub enum HotkeyBinding {
     F12,
     CtrlSpace,
     CtrlShiftL,
+    CtrlShiftE,
+    CtrlAltE,
     CtrlAltV,
     AltShiftB,
     SuperSpaceHint,
@@ -218,6 +220,8 @@ impl HotkeyBinding {
             Self::F12 => "F12",
             Self::CtrlSpace => "Ctrl+Space",
             Self::CtrlShiftL => "Ctrl+Shift+L",
+            Self::CtrlShiftE => "Ctrl+Shift+E",
+            Self::CtrlAltE => "Ctrl+Alt+E",
             Self::CtrlAltV => "Ctrl+Alt+V",
             Self::AltShiftB => "Alt+Shift+B",
             Self::SuperSpaceHint => "Super+Space",
@@ -240,6 +244,8 @@ impl HotkeyBinding {
             "F11" => Self::F11,
             "Ctrl+Space" => Self::CtrlSpace,
             "Ctrl+Shift+L" => Self::CtrlShiftL,
+            "Ctrl+Shift+E" => Self::CtrlShiftE,
+            "Ctrl+Alt+E" => Self::CtrlAltE,
             "Ctrl+Alt+V" => Self::CtrlAltV,
             "Alt+Shift+B" => Self::AltShiftB,
             "Super+Space" => Self::SuperSpaceHint,
@@ -285,6 +291,15 @@ impl HotkeyBinding {
         Self::Disabled,
     ];
 
+    pub const EMOJI_PRESETS: &'static [Self] = &[
+        Self::CtrlAltE,
+        Self::F6,
+        Self::CtrlShiftE,
+        Self::F10,
+        Self::F11,
+        Self::Disabled,
+    ];
+
     /// Returns function key index (`1..=12`) if this binding is `F1..=F12`.
     pub fn fn_key_number(self) -> Option<u8> {
         match self {
@@ -318,6 +333,12 @@ impl HotkeyBinding {
             Self::CtrlSpace => ctrl && !alt && !shift && !super_key && ascii == b' ',
             Self::CtrlShiftL => {
                 ctrl && shift && !alt && !super_key && ascii.eq_ignore_ascii_case(&b'l')
+            }
+            Self::CtrlShiftE => {
+                ctrl && shift && !alt && !super_key && ascii.eq_ignore_ascii_case(&b'e')
+            }
+            Self::CtrlAltE => {
+                ctrl && alt && !shift && !super_key && ascii.eq_ignore_ascii_case(&b'e')
             }
             Self::CtrlAltV => {
                 ctrl && alt && !shift && !super_key && ascii.eq_ignore_ascii_case(&b'v')
@@ -432,6 +453,10 @@ pub struct PhoneticOptions {
     pub fuzzy_max_distance: u8,
     pub case_sensitive_shortcuts: bool,
     pub character_mode_default: bool,
+    pub smart_emoji_enabled: bool,
+    pub smart_emoji_shortcode: bool,
+    pub smart_emoji_standby: bool,
+    pub smart_emoji_inline: bool,
 }
 
 impl Default for PhoneticOptions {
@@ -452,6 +477,10 @@ impl Default for PhoneticOptions {
             fuzzy_max_distance: 1,
             case_sensitive_shortcuts: false,
             character_mode_default: false,
+            smart_emoji_enabled: true,
+            smart_emoji_shortcode: true,
+            smart_emoji_standby: true,
+            smart_emoji_inline: true,
         }
     }
 }
@@ -513,6 +542,8 @@ pub struct AppConfig {
     pub cycle_layout_hotkey: HotkeyBinding,
     pub toggle_topbar_hotkey: HotkeyBinding,
     pub layout_viewer_hotkey: HotkeyBinding,
+    pub emoji_picker_hotkey: HotkeyBinding,
+    pub emoji_copy_fallback: bool,
 
     // Phonetic & Fixed Engine Options
     pub phonetic: PhoneticOptions,
@@ -558,6 +589,8 @@ impl Default for AppConfig {
             cycle_layout_hotkey: HotkeyBinding::CtrlShiftL,
             toggle_topbar_hotkey: HotkeyBinding::F8,
             layout_viewer_hotkey: HotkeyBinding::F9,
+            emoji_picker_hotkey: HotkeyBinding::CtrlAltE,
+            emoji_copy_fallback: true,
             phonetic: PhoneticOptions::default(),
             fixed: FixedLayoutOptions::default(),
             voice: VoiceOptions::default(),
@@ -611,7 +644,10 @@ impl AppConfig {
             "candidate_scale={}\n",
             self.candidate_scale.as_str()
         ));
-        out.push_str(&format!("ui_font={}\n", sanitize_single_line(&self.ui_font)));
+        out.push_str(&format!(
+            "ui_font={}\n",
+            sanitize_single_line(&self.ui_font)
+        ));
 
         out.push_str(&format!("enable_mode_hotkey={}\n", self.enable_mode_hotkey));
         out.push_str(&format!("mode_hotkey={}\n", self.mode_hotkey.as_str()));
@@ -626,6 +662,14 @@ impl AppConfig {
         out.push_str(&format!(
             "layout_viewer_hotkey={}\n",
             self.layout_viewer_hotkey.as_str()
+        ));
+        out.push_str(&format!(
+            "emoji_picker_hotkey={}\n",
+            self.emoji_picker_hotkey.as_str()
+        ));
+        out.push_str(&format!(
+            "emoji_copy_fallback={}\n",
+            self.emoji_copy_fallback
         ));
 
         out.push_str(&format!(
@@ -688,6 +732,22 @@ impl AppConfig {
             "phonetic.character_mode_default={}\n",
             self.phonetic.character_mode_default
         ));
+        out.push_str(&format!(
+            "phonetic.smart_emoji_enabled={}\n",
+            self.phonetic.smart_emoji_enabled
+        ));
+        out.push_str(&format!(
+            "phonetic.smart_emoji_shortcode={}\n",
+            self.phonetic.smart_emoji_shortcode
+        ));
+        out.push_str(&format!(
+            "phonetic.smart_emoji_standby={}\n",
+            self.phonetic.smart_emoji_standby
+        ));
+        out.push_str(&format!(
+            "phonetic.smart_emoji_inline={}\n",
+            self.phonetic.smart_emoji_inline
+        ));
 
         out.push_str(&format!(
             "fixed.modern_kar_reorder={}\n",
@@ -717,13 +777,22 @@ impl AppConfig {
         out.push_str(&format!("locale={}\n", self.locale.as_str()));
 
         out.push_str(&format!("voice.enabled={}\n", self.voice.enabled));
-        out.push_str(&format!("voice.strictness={}\n", self.voice.strictness.as_str()));
+        out.push_str(&format!(
+            "voice.strictness={}\n",
+            self.voice.strictness.as_str()
+        ));
         out.push_str(&format!(
             "voice.abstain_threshold_pct={}\n",
             self.voice.abstain_threshold_pct.clamp(50, 98)
         ));
-        out.push_str(&format!("voice.auto_punctuate={}\n", self.voice.auto_punctuate));
-        out.push_str(&format!("voice.spoken_commands={}\n", self.voice.spoken_commands));
+        out.push_str(&format!(
+            "voice.auto_punctuate={}\n",
+            self.voice.auto_punctuate
+        ));
+        out.push_str(&format!(
+            "voice.spoken_commands={}\n",
+            self.voice.spoken_commands
+        ));
         out.push_str(&format!(
             "voice.second_pass_verifier={}\n",
             self.voice.second_pass_verifier
@@ -770,10 +839,14 @@ impl AppConfig {
                         cfg.max_candidates = n.clamp(1, MAX_CANDIDATES);
                     }
                 }
-                "start_bangla_mode" => cfg.start_bangla_mode = parse_bool(val, cfg.start_bangla_mode),
+                "start_bangla_mode" => {
+                    cfg.start_bangla_mode = parse_bool(val, cfg.start_bangla_mode)
+                }
                 "run_at_startup" => cfg.run_at_startup = parse_bool(val, cfg.run_at_startup),
                 "show_splash" => cfg.show_splash = parse_bool(val, cfg.show_splash),
-                "check_for_updates" => cfg.check_for_updates = parse_bool(val, cfg.check_for_updates),
+                "check_for_updates" => {
+                    cfg.check_for_updates = parse_bool(val, cfg.check_for_updates)
+                }
                 "start_in_tray" => cfg.start_in_tray = parse_bool(val, cfg.start_in_tray),
                 "track_mode_per_window" => {
                     cfg.track_mode_per_window = parse_bool(val, cfg.track_mode_per_window)
@@ -787,7 +860,9 @@ impl AppConfig {
                         cfg.top_bar_opacity_pct = n.clamp(25, 100);
                     }
                 }
-                "fade_when_inactive" => cfg.fade_when_inactive = parse_bool(val, cfg.fade_when_inactive),
+                "fade_when_inactive" => {
+                    cfg.fade_when_inactive = parse_bool(val, cfg.fade_when_inactive)
+                }
                 "always_on_top" => cfg.always_on_top = parse_bool(val, cfg.always_on_top),
                 "remember_top_bar_pos" => {
                     cfg.remember_top_bar_pos = parse_bool(val, cfg.remember_top_bar_pos)
@@ -815,9 +890,21 @@ impl AppConfig {
                     cfg.enable_mode_hotkey = parse_bool(val, cfg.enable_mode_hotkey)
                 }
                 "mode_hotkey" => cfg.mode_hotkey = HotkeyBinding::from_config_str(val),
-                "cycle_layout_hotkey" => cfg.cycle_layout_hotkey = HotkeyBinding::from_config_str(val),
-                "toggle_topbar_hotkey" => cfg.toggle_topbar_hotkey = HotkeyBinding::from_config_str(val),
-                "layout_viewer_hotkey" => cfg.layout_viewer_hotkey = HotkeyBinding::from_config_str(val),
+                "cycle_layout_hotkey" => {
+                    cfg.cycle_layout_hotkey = HotkeyBinding::from_config_str(val)
+                }
+                "toggle_topbar_hotkey" => {
+                    cfg.toggle_topbar_hotkey = HotkeyBinding::from_config_str(val)
+                }
+                "layout_viewer_hotkey" => {
+                    cfg.layout_viewer_hotkey = HotkeyBinding::from_config_str(val)
+                }
+                "emoji_picker_hotkey" => {
+                    cfg.emoji_picker_hotkey = HotkeyBinding::from_config_str(val)
+                }
+                "emoji_copy_fallback" => {
+                    cfg.emoji_copy_fallback = parse_bool(val, cfg.emoji_copy_fallback)
+                }
                 "phonetic.show_preview" => {
                     cfg.phonetic.show_preview = parse_bool(val, cfg.phonetic.show_preview)
                 }
@@ -874,6 +961,22 @@ impl AppConfig {
                     cfg.phonetic.character_mode_default =
                         parse_bool(val, cfg.phonetic.character_mode_default)
                 }
+                "phonetic.smart_emoji_enabled" => {
+                    cfg.phonetic.smart_emoji_enabled =
+                        parse_bool(val, cfg.phonetic.smart_emoji_enabled)
+                }
+                "phonetic.smart_emoji_shortcode" => {
+                    cfg.phonetic.smart_emoji_shortcode =
+                        parse_bool(val, cfg.phonetic.smart_emoji_shortcode)
+                }
+                "phonetic.smart_emoji_standby" => {
+                    cfg.phonetic.smart_emoji_standby =
+                        parse_bool(val, cfg.phonetic.smart_emoji_standby)
+                }
+                "phonetic.smart_emoji_inline" => {
+                    cfg.phonetic.smart_emoji_inline =
+                        parse_bool(val, cfg.phonetic.smart_emoji_inline)
+                }
                 "fixed.modern_kar_reorder" => {
                     cfg.fixed.modern_kar_reorder = parse_bool(val, cfg.fixed.modern_kar_reorder)
                 }
@@ -910,7 +1013,9 @@ impl AppConfig {
                 "voice.noise_suppression" => {
                     cfg.voice.noise_suppression = parse_bool(val, cfg.voice.noise_suppression)
                 }
-                "voice.voice_hotkey" => cfg.voice.voice_hotkey = HotkeyBinding::from_config_str(val),
+                "voice.voice_hotkey" => {
+                    cfg.voice.voice_hotkey = HotkeyBinding::from_config_str(val)
+                }
                 "voice.active_model_pack" => {
                     let clean = sanitize_single_line(val);
                     if !clean.is_empty() {
@@ -1030,14 +1135,12 @@ pub fn default_config_dir() -> Option<PathBuf> {
     }
     #[cfg(target_os = "macos")]
     {
-        std::env::var_os("HOME")
-            .filter(|v| !v.is_empty())
-            .map(|h| {
-                PathBuf::from(h)
-                    .join("Library")
-                    .join("Application Support")
-                    .join("Shadhin")
-            })
+        std::env::var_os("HOME").filter(|v| !v.is_empty()).map(|h| {
+            PathBuf::from(h)
+                .join("Library")
+                .join("Application Support")
+                .join("Shadhin")
+        })
     }
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
@@ -1062,14 +1165,12 @@ pub fn legacy_config_dir() -> Option<PathBuf> {
     }
     #[cfg(target_os = "macos")]
     {
-        std::env::var_os("HOME")
-            .filter(|v| !v.is_empty())
-            .map(|h| {
-                PathBuf::from(h)
-                    .join("Library")
-                    .join("Application Support")
-                    .join("BanglaIME")
-            })
+        std::env::var_os("HOME").filter(|v| !v.is_empty()).map(|h| {
+            PathBuf::from(h)
+                .join("Library")
+                .join("Application Support")
+                .join("BanglaIME")
+        })
     }
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
@@ -1139,8 +1240,8 @@ pub fn config_dir_mtime(dir: &Path) -> Option<SystemTime> {
 
 /// Loads `AppConfig` + AutoCorrect + Personal Words from `dir` with bounded read checks.
 pub fn load_config_dir(dir: &Path) -> AppConfig {
-    let raw_ini = read_bounded(&dir.join("settings.ini"))
-        .or_else(|| read_bounded(&dir.join("config.ini")));
+    let raw_ini =
+        read_bounded(&dir.join("settings.ini")).or_else(|| read_bounded(&dir.join("config.ini")));
     let mut cfg = match raw_ini {
         Some(raw) => AppConfig::from_ini(&raw),
         None => AppConfig::default(),

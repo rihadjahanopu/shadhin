@@ -201,7 +201,8 @@ impl Dispatch<zwp_input_method_keyboard_grab_v2::ZwpInputMethodKeyboardGrabV2, (
                 ..
             } => {
                 if let Ok(mut g) = state.shared.lock() {
-                    g.ime.on_modifiers(mods_depressed, mods_latched, mods_locked);
+                    g.ime
+                        .on_modifiers(mods_depressed, mods_latched, mods_locked);
                 }
                 if state.keymap_sent {
                     if let Some(vk) = &state.virtual_keyboard {

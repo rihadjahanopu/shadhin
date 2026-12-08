@@ -17,7 +17,8 @@ pub fn render_shadhin_rgba(size: u32, mode_dot: Option<bool>) -> Result<Vec<u8>,
     let px = size.max(16);
     let opts = Options::default();
     let tree = Tree::from_data(SHADHIN_SVG, &opts).map_err(|e| e.to_string())?;
-    let mut pixmap = Pixmap::new(px, px).ok_or_else(|| "Unable to allocate RGBA pixmap".to_owned())?;
+    let mut pixmap =
+        Pixmap::new(px, px).ok_or_else(|| "Unable to allocate RGBA pixmap".to_owned())?;
 
     let tree_size = tree.size();
     let sx = px as f32 / tree_size.width().max(1.0);
@@ -113,8 +114,8 @@ pub fn encode_shadhin_ico() -> Result<Vec<u8>, String> {
     let mut frames = Vec::with_capacity(5);
     for sz in [16u32, 32, 48, 64, 128] {
         let rgba = render_shadhin_rgba(sz, None)?;
-        let frame = IcoFrame::as_png(&rgba, sz, sz, ColorType::Rgba8.into())
-            .map_err(|e| e.to_string())?;
+        let frame =
+            IcoFrame::as_png(&rgba, sz, sz, ColorType::Rgba8.into()).map_err(|e| e.to_string())?;
         frames.push(frame);
     }
     let mut out = Vec::new();

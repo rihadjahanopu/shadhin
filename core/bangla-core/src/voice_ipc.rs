@@ -11,9 +11,9 @@ use std::fs;
 #[cfg(unix)]
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 #[cfg(unix)]
 use std::time::{Duration, Instant};
-use std::time::SystemTime;
 
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
@@ -66,6 +66,7 @@ pub enum VoiceInboundCommand {
     ToggleListening = 1,
     ToggleTopBar = 2,
     OpenLayoutViewer = 3,
+    OpenEmojiPicker = 4,
 }
 
 impl VoiceInboundCommand {
@@ -74,6 +75,7 @@ impl VoiceInboundCommand {
             Self::ToggleListening => "TOGGLE_VOICE",
             Self::ToggleTopBar => "TOGGLE_TOPBAR",
             Self::OpenLayoutViewer => "OPEN_LAYOUT_VIEWER",
+            Self::OpenEmojiPicker => "OPEN_EMOJI_PICKER",
         }
     }
 
@@ -82,6 +84,7 @@ impl VoiceInboundCommand {
             "TOGGLE_VOICE" => Some(Self::ToggleListening),
             "TOGGLE_TOPBAR" => Some(Self::ToggleTopBar),
             "OPEN_LAYOUT_VIEWER" => Some(Self::OpenLayoutViewer),
+            "OPEN_EMOJI_PICKER" => Some(Self::OpenEmojiPicker),
             _ => None,
         }
     }
@@ -91,6 +94,7 @@ impl VoiceInboundCommand {
             1 => Some(Self::ToggleListening),
             2 => Some(Self::ToggleTopBar),
             3 => Some(Self::OpenLayoutViewer),
+            4 => Some(Self::OpenEmojiPicker),
             _ => None,
         }
     }
@@ -132,7 +136,9 @@ impl VoiceIpcFrame {
         let utterance_id = parts.next()?.parse::<u64>().ok()?;
         let op = VoiceIpcOp::from_wire(parts.next()?)?;
         let confidence_bps = parts.next()?.parse::<u16>().ok()?.min(10_000);
-        let text: String = unescape_wire_text(parts.next().unwrap_or("")).nfc().collect();
+        let text: String = unescape_wire_text(parts.next().unwrap_or(""))
+            .nfc()
+            .collect();
         Some(Self {
             seq,
             utterance_id,
@@ -153,15 +159,13 @@ pub fn default_voice_ipc_dir() -> Option<PathBuf> {
     }
     #[cfg(target_os = "macos")]
     {
-        std::env::var_os("HOME")
-            .filter(|v| !v.is_empty())
-            .map(|h| {
-                PathBuf::from(h)
-                    .join("Library")
-                    .join("Application Support")
-                    .join("Shadhin")
-                    .join("voice")
-            })
+        std::env::var_os("HOME").filter(|v| !v.is_empty()).map(|h| {
+            PathBuf::from(h)
+                .join("Library")
+                .join("Application Support")
+                .join("Shadhin")
+                .join("voice")
+        })
     }
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
@@ -269,10 +273,26 @@ impl VoiceIpcPublisher {
         frame
     }
 
+    /// Publishes an atomic one-shot commit (e.g. from the Emoji Picker) that survives a single
+    /// focus-return `sync_baseline()` call and is claimed exclusively by the refocusing IME.
+    pub fn publish_one_shot_commit(&mut self, text: &str, ttl_ms: u64) -> bool {
+        let nfc: String = text.nfc().collect();
+        if nfc.trim().is_empty() {
+            return false;
+        }
+        let _ = ensure_private_dir(&self.dir);
+        let expires_at_ms = now_unix_ms().saturating_add(ttl_ms.clamp(250, 30_000));
+        let id = self.next_seq;
+        self.next_seq = self.next_seq.saturating_add(1);
+        let payload = format!("{id}\t{expires_at_ms}\t{}\n", escape_wire_text(&nfc));
+        write_bytes_atomic(&self.dir.join("one_shot_insert.tsv"), payload.as_bytes()).is_ok()
+    }
+
     /// Drains any non-blocking hotkey toggle/GUI triggers requested by OS IME adapters.
     pub fn poll_inbound_commands(&mut self) -> Vec<VoiceInboundCommand> {
         let mut cmds = Vec::new();
-        let cur_trig = read_trigger_seq(&self.dir.join("voice_trigger.seq")).unwrap_or(self.last_trigger_seq);
+        let cur_trig =
+            read_trigger_seq(&self.dir.join("voice_trigger.seq")).unwrap_or(self.last_trigger_seq);
         if cur_trig > self.last_trigger_seq {
             self.last_trigger_seq = cur_trig;
             cmds.push(VoiceInboundCommand::ToggleListening);
@@ -377,7 +397,8 @@ impl Default for VoiceIpcSubscriber {
 
 impl VoiceIpcSubscriber {
     pub fn new() -> Self {
-        let dir = default_voice_ipc_dir().unwrap_or_else(|| std::env::temp_dir().join("bangla-ime-voice"));
+        let dir = default_voice_ipc_dir()
+            .unwrap_or_else(|| std::env::temp_dir().join("bangla-ime-voice"));
         Self::with_dir(dir)
     }
 
@@ -467,6 +488,11 @@ impl VoiceIpcSubscriber {
                     }
                 }
             }
+        }
+
+        // Claim any fresh one-shot picker commit atomically (survives focus-in baseline reset).
+        if let Some(frame) = claim_one_shot_insert(&self.dir) {
+            out.push(frame);
         }
 
         out
@@ -569,7 +595,11 @@ pub fn publish_live_ime_status_to_dir(dir: &Path, bangla_mode: bool, layout: Lay
     let path = dir.join("ime_mode_state.tsv");
     let prev_seq = read_live_ime_status_from_dir(dir).map_or(0, |(s, _, _)| s);
     let seq = prev_seq.saturating_add(1);
-    let line = format!("{seq}\t{}\t{}\n", u8::from(bangla_mode), layout_to_str(layout));
+    let line = format!(
+        "{seq}\t{}\t{}\n",
+        u8::from(bangla_mode),
+        layout_to_str(layout)
+    );
     let _ = write_bytes_atomic(&path, line.as_bytes());
     seq
 }
@@ -591,13 +621,54 @@ pub fn read_live_ime_status_from_dir(dir: &Path) -> Option<(u64, bool, LayoutKin
     Some((seq, mode, layout))
 }
 
+fn now_unix_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+fn claim_one_shot_insert(dir: &Path) -> Option<VoiceIpcFrame> {
+    let pending_path = dir.join("one_shot_insert.tsv");
+    if !pending_path.exists() {
+        return None;
+    }
+    let claim_path = crate::fs_util::unique_temp_path(&pending_path, "one_shot.claim");
+    if fs::rename(&pending_path, &claim_path).is_err() {
+        return None;
+    }
+    let raw = crate::fs_util::read_bounded_regular_string(&claim_path, 4096).ok();
+    let _ = fs::remove_file(&claim_path);
+    let raw = raw?;
+    let mut parts = raw.lines().next()?.splitn(3, '\t');
+    let id = parts.next()?.trim().parse::<u64>().ok()?;
+    let expires_at_ms = parts.next()?.trim().parse::<u64>().ok()?;
+    let escaped = parts.next()?;
+    if now_unix_ms() > expires_at_ms {
+        return None;
+    }
+    let text: String = unescape_wire_text(escaped).nfc().collect();
+    if text.is_empty() {
+        return None;
+    }
+    Some(VoiceIpcFrame {
+        seq: 0,
+        utterance_id: id,
+        op: VoiceIpcOp::Commit,
+        confidence_bps: 10_000,
+        text,
+    })
+}
+
 fn read_inbox_frames(path: &Path) -> Vec<VoiceIpcFrame> {
-    let Ok(raw) =
-        crate::fs_util::read_bounded_regular_string(path, MAX_VOICE_IPC_LINE_BYTES * MAX_INBOX_FRAMES)
-    else {
+    let Ok(raw) = crate::fs_util::read_bounded_regular_string(
+        path,
+        MAX_VOICE_IPC_LINE_BYTES * MAX_INBOX_FRAMES,
+    ) else {
         return Vec::new();
     };
-    raw.lines().filter_map(VoiceIpcFrame::from_wire_line).collect()
+    raw.lines()
+        .filter_map(VoiceIpcFrame::from_wire_line)
+        .collect()
 }
 
 fn read_trigger_seq(path: &Path) -> Option<u64> {
@@ -658,7 +729,8 @@ mod tests {
 
     #[test]
     fn voice_ipc_wire_roundtrip_and_pub_sub_baseline_work() {
-        let dir = std::env::temp_dir().join(format!("bangla_voice_ipc_test_{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("bangla_voice_ipc_test_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
 
         let mut pub_hub = VoiceIpcPublisher::bind_dir(dir.clone()).expect("bind publisher");
@@ -678,6 +750,19 @@ mod tests {
         assert!(sub.request_toggle_listening());
         let inbound = pub_hub.poll_inbound_commands();
         assert_eq!(inbound, vec![VoiceInboundCommand::ToggleListening]);
+
+        assert!(sub.request_command(VoiceInboundCommand::OpenEmojiPicker));
+        let emoji_cmd = pub_hub.poll_inbound_commands();
+        assert_eq!(emoji_cmd, vec![VoiceInboundCommand::OpenEmojiPicker]);
+
+        // Focus-safe one-shot commit survives sync_baseline() and is claimed strictly once.
+        assert!(pub_hub.publish_one_shot_commit("😊", 5000));
+        sub.sync_baseline();
+        let claimed = sub.poll_events();
+        assert_eq!(claimed.len(), 1);
+        assert_eq!(claimed[0].op, VoiceIpcOp::Commit);
+        assert_eq!(claimed[0].text, "😊");
+        assert!(sub.poll_events().is_empty());
 
         let _ = fs::remove_dir_all(&dir);
     }

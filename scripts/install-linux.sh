@@ -11,13 +11,64 @@ cd "$ROOT_DIR"
 XDG_BIN_HOME="${XDG_BIN_HOME:-$HOME/.local/bin}"
 XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
 XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+export XDG_BIN_HOME XDG_DATA_HOME XDG_CONFIG_HOME
 
 WITH_VOICE=0
+AUTO_YES=0
+RUN_DOCTOR=0
+RUN_ROLLBACK=0
+
+if [[ "${CI:-}" == "true" || "${NONINTERACTIVE:-0}" == "1" || "${SHADHIN_AUTO_YES:-0}" == "1" ]]; then
+  AUTO_YES=1
+fi
+
 for arg in "$@"; do
   case "$arg" in
     --with-voice) WITH_VOICE=1 ;;
+    -y|--yes|--unattended) AUTO_YES=1 ;;
+    --doctor|--check) RUN_DOCTOR=1 ;;
+    --rollback|--undo) RUN_ROLLBACK=1 ;;
   esac
 done
+
+if [[ "$RUN_DOCTOR" -eq 1 ]]; then
+  if [[ -x "$XDG_BIN_HOME/shadhin" ]]; then
+    "$XDG_BIN_HOME/shadhin" --doctor
+  fi
+  if [[ -x "$XDG_BIN_HOME/bangla-voice-cli" ]]; then
+    "$XDG_BIN_HOME/bangla-voice-cli" doctor
+  fi
+  exit 0
+fi
+
+if [[ "$RUN_ROLLBACK" -eq 1 ]]; then
+  for dir in "$HOME" "$XDG_CONFIG_HOME/shadhin" "$XDG_CONFIG_HOME/environment.d"; do
+    [[ -d "$dir" ]] || continue
+    while IFS= read -r -d '' bak; do
+      orig="${bak%.shadhin_bak_*}"
+      if [[ -f "$bak" ]]; then
+        mv -f "$bak" "$orig"
+        echo "Restored backup: $orig"
+      fi
+    done < <(find "$dir" -maxdepth 1 -name '*.shadhin_bak_*' -print0 2>/dev/null)
+  done
+  exit 0
+fi
+
+if [[ "$(uname -s)" == "Darwin" ]] && [[ "$(sysctl -n sysctl.proc_translated 2>/dev/null || echo 0)" == "1" ]]; then
+  echo "  [note] Running under macOS Rosetta 2; recommend ./platforms/macos-imk/scripts/build-macos-universal.sh for native Universal arm64+x86_64."
+fi
+
+if [[ "$AUTO_YES" -eq 0 && ! -t 0 && -r /dev/tty ]]; then
+  printf 'Install Shadhin IME into %s? [Y/n] ' "$XDG_BIN_HOME" > /dev/tty
+  IFS= read -r reply < /dev/tty || reply="y"
+  case "${reply:-y}" in
+    n|N|no|NO)
+      echo "Aborted by user."
+      exit 1
+      ;;
+  esac
+fi
 
 echo "==> [1/4] Building Shadhin adapters & offline dictionary (release)..."
 cargo build --release -p bangla-dict-builder -p bangla-voice -p bangla-ibus -p bangla-wayland -p bangla-ffi
@@ -88,8 +139,29 @@ if command -v gtk-update-icon-cache >/dev/null 2>&1; then
   gtk-update-icon-cache -q -t -f "$XDG_DATA_HOME/icons/hicolor" 2>/dev/null || true
 fi
 
+if command -v fc-list >/dev/null 2>&1 && [[ -z "$(fc-list :lang=bn 2>/dev/null || true)" ]]; then
+  mkdir -p "$XDG_CONFIG_HOME/fontconfig/conf.d"
+  cat > "$XDG_CONFIG_HOME/fontconfig/conf.d/99-shadhin-bengali.conf" <<'EOF'
+<?xml version="1.0"?>
+<!DOCTYPE fontconfig SYSTEM "fonts.dtd">
+<fontconfig>
+  <alias>
+    <family>sans-serif</family>
+    <prefer>
+      <family>Noto Sans Bengali</family>
+      <family>Kalpurush</family>
+      <family>Lohit Bengali</family>
+    </prefer>
+  </alias>
+</fontconfig>
+EOF
+  if command -v fc-cache >/dev/null 2>&1; then
+    fc-cache -f >/dev/null 2>&1 || true
+  fi
+fi
+
 echo "==> [4/4] Activating zero-setup F12 typing in your desktop session..."
-XDG_BIN_HOME="$XDG_BIN_HOME" "$XDG_BIN_HOME/shadhin-enable-input" --force
+"$XDG_BIN_HOME/shadhin-enable-input" --force
 
 echo ""
 echo "Shadhin zero-setup install complete!"

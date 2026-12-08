@@ -5,7 +5,10 @@ post_install() {
   if command -v gtk-update-icon-cache >/dev/null 2>&1; then
     gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true
   fi
-  echo "==> Shadhin installed. Run 'shadhin-enable-input --force' in your desktop session or log back in to activate F12 বাংলা typing."
+  if [[ -x /usr/bin/shadhin-enable-input ]]; then
+    /usr/bin/shadhin-enable-input --system-sessions || true
+  fi
+  echo "==> Shadhin activated for active desktop sessions (or runs automatically at next login). Press F12 anywhere to type বাংলা."
 }
 
 post_upgrade() {

@@ -84,7 +84,8 @@ echo "==> [4/4] Setting up Silero VAD v5.1.2 & Bengali Zipformer (Zero External 
 "$XDG_BIN_HOME/bangla-voice-cli" setup
 "$XDG_BIN_HOME/bangla-voice-cli" doctor
 "$XDG_BIN_HOME/bangla-voice-cli" eval
-XDG_BIN_HOME="$XDG_BIN_HOME" "$XDG_BIN_HOME/shadhin-enable-input" --no-gui || true
+export XDG_BIN_HOME XDG_DATA_HOME XDG_CONFIG_HOME
+"$XDG_BIN_HOME/shadhin-enable-input" --no-gui || true
 
 echo ""
 echo "Shadhin Voice setup complete!"

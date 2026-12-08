@@ -1,0 +1,22 @@
+# Shadhin — Offline Bengali Input Method & Voice Engine
+
+> Cross-platform offline Bengali IME (`Avro Phonetic`, `Probhat`, `National Jatiya`) and pure-Rust Voice Dictation across Linux (`IBus`, `Wayland`, `Fcitx5`), Windows (`TSF`), and macOS (`InputMethodKit`).
+
+## Key Entrypoints for Developers & AI Agents
+
+- Workspace invariants & strict rules: `AGENTS.md` and `.agents/rules/`
+- Contributing & verification gates: `CONTRIBUTING.md`, `SECURITY.md`, `Makefile`
+- Architecture Decision Records: `architecture/adr/README.md`
+- Core engine (`#![deny(unsafe_code)]`): `core/bangla-core/`
+- Panic-guarded C ABI (`libbangla_ffi`): `core/bangla-ffi/include/bangla_core.h`
+- Pure-Rust offline voice VM (`pure_nn`): `engine/bangla-voice/`
+- Native IME adapters: `platforms/linux-ibus/`, `platforms/linux-wayland/`, `platforms/linux-fcitx5/`, `platforms/windows-tsf/`, `platforms/macos-imk/`
+- GPUI + wgpu desktop companion & diagnostics (`shadhin --doctor`): `platforms/bangla-gui/`, `platforms/bangla-gui-support/`
+- Benchmarks & empirical RSS harness: `core/bangla-core/benches/`, `engine/bangla-voice/benches/`, `scripts/run_benchmarks.py`
+
+## Quick Verification Commands
+
+- `make test-full` — Ordered 7-gate verification dashboard (`scripts/test_runner.sh`)
+- `make ci` — Full local CI suite (`lint`, `safety-audit`, `license-audit`, tests, Fcitx5, cross-checks)
+- `make bench` — Criterion micro-benchmarks + `os.wait4` RSS/latency harness
+- `cargo run -p bangla-gui -- --doctor --json` — Structured host IME/font/session diagnostics

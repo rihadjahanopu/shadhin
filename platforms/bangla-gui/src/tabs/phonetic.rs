@@ -1,12 +1,12 @@
 use bangla_core::{Engine, LayoutKind, MAX_CANDIDATES};
-use gpui::{div, prelude::*, AnyElement, Entity, SharedString, Window};
+use gpui::{AnyElement, Entity, SharedString, Window, div, prelude::*};
 
 use crate::app_state::AppState;
-use crate::text_field::{render_text_field, TextField};
-use bangla_gui_support::theme::ThemePalette;
+use crate::text_field::{TextField, render_text_field};
 use crate::ui_widgets::{
     action_button, numeric_stepper, pill_chip, radio_row, section_card, toggle_row,
 };
+use bangla_gui_support::theme::ThemePalette;
 
 pub fn render_phonetic_tab(
     state: &Entity<AppState>,
@@ -84,12 +84,14 @@ pub fn render_phonetic_tab(
         palette,
         {
             let st = state.clone();
-            move |_, _, cx| st.update(cx, |s, cx| {
-                s.draft.phonetic.show_preview = true;
-                s.draft.phonetic.dictionary_prediction = true;
-                s.draft.phonetic.character_mode_default = false;
-                cx.notify();
-            })
+            move |_, _, cx| {
+                st.update(cx, |s, cx| {
+                    s.draft.phonetic.show_preview = true;
+                    s.draft.phonetic.dictionary_prediction = true;
+                    s.draft.phonetic.character_mode_default = false;
+                    cx.notify();
+                })
+            }
         },
     ))
     .child(radio_row(
@@ -100,12 +102,14 @@ pub fn render_phonetic_tab(
         palette,
         {
             let st = state.clone();
-            move |_, _, cx| st.update(cx, |s, cx| {
-                s.draft.phonetic.show_preview = true;
-                s.draft.phonetic.dictionary_prediction = true;
-                s.draft.phonetic.character_mode_default = true;
-                cx.notify();
-            })
+            move |_, _, cx| {
+                st.update(cx, |s, cx| {
+                    s.draft.phonetic.show_preview = true;
+                    s.draft.phonetic.dictionary_prediction = true;
+                    s.draft.phonetic.character_mode_default = true;
+                    cx.notify();
+                })
+            }
         },
     ))
     .child(radio_row(
@@ -116,11 +120,13 @@ pub fn render_phonetic_tab(
         palette,
         {
             let st = state.clone();
-            move |_, _, cx| st.update(cx, |s, cx| {
-                s.draft.phonetic.show_preview = false;
-                s.draft.phonetic.character_mode_default = false;
-                cx.notify();
-            })
+            move |_, _, cx| {
+                st.update(cx, |s, cx| {
+                    s.draft.phonetic.show_preview = false;
+                    s.draft.phonetic.character_mode_default = false;
+                    cx.notify();
+                })
+            }
         },
     ))
     .child(radio_row(
@@ -131,7 +137,12 @@ pub fn render_phonetic_tab(
         palette,
         {
             let st = state.clone();
-            move |_, _, cx| st.update(cx, |s, cx| { s.draft.phonetic.horizontal_candidates = true; cx.notify(); })
+            move |_, _, cx| {
+                st.update(cx, |s, cx| {
+                    s.draft.phonetic.horizontal_candidates = true;
+                    cx.notify();
+                })
+            }
         },
     ))
     .child(radio_row(
@@ -142,7 +153,12 @@ pub fn render_phonetic_tab(
         palette,
         {
             let st = state.clone();
-            move |_, _, cx| st.update(cx, |s, cx| { s.draft.phonetic.horizontal_candidates = false; cx.notify(); })
+            move |_, _, cx| {
+                st.update(cx, |s, cx| {
+                    s.draft.phonetic.horizontal_candidates = false;
+                    cx.notify();
+                })
+            }
         },
     ))
     .child(numeric_stepper(
@@ -152,11 +168,21 @@ pub fn render_phonetic_tab(
         palette,
         {
             let st = state.clone();
-            move |_, _, cx| st.update(cx, |s, cx| { s.draft.max_candidates = s.draft.max_candidates.saturating_sub(1).max(1); cx.notify(); })
+            move |_, _, cx| {
+                st.update(cx, |s, cx| {
+                    s.draft.max_candidates = s.draft.max_candidates.saturating_sub(1).max(1);
+                    cx.notify();
+                })
+            }
         },
         {
             let st = state.clone();
-            move |_, _, cx| st.update(cx, |s, cx| { s.draft.max_candidates = (s.draft.max_candidates + 1).min(MAX_CANDIDATES); cx.notify(); })
+            move |_, _, cx| {
+                st.update(cx, |s, cx| {
+                    s.draft.max_candidates = (s.draft.max_candidates + 1).min(MAX_CANDIDATES);
+                    cx.notify();
+                })
+            }
         },
     ))
     .child(toggle_row(
@@ -167,12 +193,22 @@ pub fn render_phonetic_tab(
         palette,
         {
             let st = state.clone();
-            move |_, _, cx| st.update(cx, |s, cx| { s.draft.phonetic.tab_browses_candidates = !s.draft.phonetic.tab_browses_candidates; cx.notify(); })
+            move |_, _, cx| {
+                st.update(cx, |s, cx| {
+                    s.draft.phonetic.tab_browses_candidates =
+                        !s.draft.phonetic.tab_browses_candidates;
+                    cx.notify();
+                })
+            }
         },
     ));
 
     let mut fuzzy_chips = div().flex().gap_2().pt_1();
-    for (dist, label) in [(0u8, "Exact Only (0)"), (1u8, "Balanced Fuzzy (1)"), (2u8, "Forgiving Fuzzy (2)")] {
+    for (dist, label) in [
+        (0u8, "Exact Only (0)"),
+        (1u8, "Balanced Fuzzy (1)"),
+        (2u8, "Forgiving Fuzzy (2)"),
+    ] {
         let active = ph.fuzzy_max_distance == dist;
         let st = state.clone();
         fuzzy_chips = fuzzy_chips.child(pill_chip(
@@ -332,9 +368,17 @@ pub fn render_phonetic_tab(
                 .px_2()
                 .py_1()
                 .rounded_md()
-                .bg(if is_top { palette.accent_soft } else { palette.bg_elevated })
+                .bg(if is_top {
+                    palette.accent_soft
+                } else {
+                    palette.bg_elevated
+                })
                 .border_1()
-                .border_color(if is_top { palette.accent } else { palette.border })
+                .border_color(if is_top {
+                    palette.accent
+                } else {
+                    palette.border
+                })
                 .text_xs()
                 .font_family(ui_font.clone())
                 .text_color(palette.text_primary)
@@ -342,9 +386,11 @@ pub fn render_phonetic_tab(
         );
     }
 
+    let emoji_card = crate::tabs::emoji::render_smart_emoji_card(state, "ph", palette, cx);
+
     let playground_card = section_card(
         "Live Phonetic Playground (`bangla-core` Preview)",
-        Some("Type Romanized Bangla below (e.g. `amar sOnar bangla` or `byakoron`) to verify active rules instantly."),
+        Some("Type Romanized Bangla below (e.g. `amar sOnar bangla`, `:bd`, or `byakoron`) to verify active rules instantly."),
         palette,
     )
     .child(render_text_field(
@@ -382,6 +428,7 @@ pub fn render_phonetic_tab(
         .flex_col()
         .gap_4()
         .child(preview_card)
+        .child(emoji_card)
         .child(rules_card)
         .child(playground_card)
         .into_any_element()

@@ -196,7 +196,14 @@ pub fn utf16_offset_for_char(s: &str, char_idx: usize) -> usize {
 
 /// Returns true for key combinations that should never be consumed when idle,
 /// avoiding unnecessary synchronous edit session overhead on Win32/UWP shortcuts.
-pub fn is_non_intercepted_modifier_combo(shift: bool, ctrl: bool, alt: bool, win: bool, is_composing: bool, vk: u32) -> bool {
+pub fn is_non_intercepted_modifier_combo(
+    shift: bool,
+    ctrl: bool,
+    alt: bool,
+    win: bool,
+    is_composing: bool,
+    vk: u32,
+) -> bool {
     let _ = shift;
     if ctrl || win {
         return true;
@@ -255,10 +262,19 @@ mod tests {
 
     #[test]
     fn formats_clsid_registry_guid_and_shortcut_filter() {
-        assert_eq!(clsid_registry_path(), "{A3B7E840-6D4B-4E91-9A2D-5F1B0C8D4E10}");
-        assert!(is_non_intercepted_modifier_combo(false, true, false, false, true, 0x43)); // Ctrl+C
-        assert!(!is_non_intercepted_modifier_combo(false, false, true, false, true, 0x31)); // Alt+1 composing/standby
-        assert!(is_non_intercepted_modifier_combo(false, false, true, false, false, 0x31)); // Alt+1 idle
+        assert_eq!(
+            clsid_registry_path(),
+            "{A3B7E840-6D4B-4E91-9A2D-5F1B0C8D4E10}"
+        );
+        assert!(is_non_intercepted_modifier_combo(
+            false, true, false, false, true, 0x43
+        )); // Ctrl+C
+        assert!(!is_non_intercepted_modifier_combo(
+            false, false, true, false, true, 0x31
+        )); // Alt+1 composing/standby
+        assert!(is_non_intercepted_modifier_combo(
+            false, false, true, false, false, 0x31
+        )); // Alt+1 idle
 
         // Comma and F7+Shift key translation parity.
         let comma = vk_to_key_event(VK_OEM_COMMA, false, false, false, false, false, true).unwrap();
@@ -269,5 +285,12 @@ mod tests {
         assert_eq!(shift_f7.code, KeyCode::Function);
         assert_eq!(shift_f7.ascii, 7);
         assert!(shift_f7.modifiers.contains(Modifiers::SHIFT));
+
+        // Ctrl+Shift+E translation & multi-scalar flag emoji UTF-16 length check.
+        let ctrl_shift_e = vk_to_key_event(0x45, true, true, false, false, false, true).unwrap();
+        assert_eq!(ctrl_shift_e.code, KeyCode::Char);
+        assert_eq!(ctrl_shift_e.ascii, b'E');
+        assert_eq!(ctrl_shift_e.modifiers, Modifiers::CTRL | Modifiers::SHIFT);
+        assert_eq!(utf8_to_utf16_vec("🇧🇩").len(), 4);
     }
 }

@@ -1,0 +1,27 @@
+# Clippy configuration for Shadhin (bangla)
+cognitive-complexity-threshold = 35
+too-many-arguments-threshold = 10
+too-many-lines-threshold = 800
+
+doc-valid-idents = [
+    "Shadhin",
+    "Avro",
+    "Hasanta",
+    "Probhat",
+    "Jatiya",
+    "Zipformer",
+    "Silero",
+    "RNNoise",
+    "InputMethodKit",
+    "AppContainer",
+    "Wayland",
+    "XWayland",
+    "IBus",
+    "Fcitx5",
+    "GPUI",
+    "WGSL",
+    "TrueType",
+    "NFC",
+    "ONNX",
+    "FFI",
+]

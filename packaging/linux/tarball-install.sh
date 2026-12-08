@@ -68,7 +68,10 @@ if [[ "$MODE" == "system" ]]; then
       "$BIN" > "$SYSCONFDIR/xdg/autostart/shadhin.desktop"
     chmod 644 "$SYSCONFDIR/xdg/autostart/shadhin-setup.desktop" "$SYSCONFDIR/xdg/autostart/shadhin.desktop"
   fi
-  echo "System installation complete in $PREFIX (run 'shadhin-enable-input --force' in your desktop session or log back in)."
+  if [[ -x "$BIN/shadhin-enable-input" ]]; then
+    "$BIN/shadhin-enable-input" --system-sessions || true
+  fi
+  echo "System installation complete in $PREFIX (active desktop sessions activated; new sessions auto-activate at login)."
 else
   BIN="${XDG_BIN_HOME:-$HOME/.local/bin}"
   SHARE="${XDG_DATA_HOME:-$HOME/.local/share}"

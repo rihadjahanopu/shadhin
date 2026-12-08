@@ -1,11 +1,11 @@
 use bangla_core::{HotkeyBinding, VoiceStrictness};
 use bangla_voice::commands::SPOKEN_COMMANDS_HELP;
 use bangla_voice::config::default_models_dir;
-use bangla_voice::models::{inspect_all_packs, ModelPackStatus};
-use gpui::{div, prelude::*, px, AnyElement, Entity, SharedString, Window};
+use bangla_voice::models::{ModelPackStatus, inspect_all_packs};
+use gpui::{AnyElement, Entity, SharedString, Window, div, prelude::*, px};
 
 use crate::app_state::AppState;
-use crate::text_field::{render_text_field, TextField};
+use crate::text_field::{TextField, render_text_field};
 use crate::ui_widgets::{
     action_button, info_banner, numeric_stepper, pill_chip, radio_row, section_card, toggle_row,
 };
@@ -528,12 +528,21 @@ fn build_model_packs_card(
 
         let st_dl = state.clone();
         let pack_id = pack.id;
-        let mut actions = div().flex().flex_wrap().flex_shrink_0().items_center().gap_1p5();
+        let mut actions = div()
+            .flex()
+            .flex_wrap()
+            .flex_shrink_0()
+            .items_center()
+            .gap_1p5();
         if is_asr {
             let st_use = state.clone();
             actions = actions.child(pill_chip(
                 format!("voice-pack-use-{}", pack.id),
-                if is_selected { "Active Primary" } else { "Select" },
+                if is_selected {
+                    "Active Primary"
+                } else {
+                    "Select"
+                },
                 is_selected,
                 palette,
                 move |_, _, cx| {
@@ -572,7 +581,11 @@ fn build_model_packs_card(
                 .rounded_md()
                 .bg(palette.bg_elevated)
                 .border_1()
-                .border_color(if pack.installed { palette.border_strong } else { palette.border })
+                .border_color(if pack.installed {
+                    palette.border_strong
+                } else {
+                    palette.border
+                })
                 .child(
                     div()
                         .flex()
@@ -590,7 +603,11 @@ fn build_model_packs_card(
                         .child(
                             div()
                                 .text_xs()
-                                .text_color(if pack.installed { palette.success } else { palette.text_secondary })
+                                .text_color(if pack.installed {
+                                    palette.success
+                                } else {
+                                    palette.text_secondary
+                                })
                                 .child(status_label),
                         ),
                 )
@@ -624,7 +641,9 @@ fn build_eval_playground_card(
 
     let mut card = section_card(
         "99% Hallucination Guard Sandbox & Built-in Benchmark",
-        Some("Verify FST post-processing, spoken punctuation commands, and Safe Abstain rejections."),
+        Some(
+            "Verify FST post-processing, spoken punctuation commands, and Safe Abstain rejections.",
+        ),
         palette,
     )
     .child(render_text_field(
@@ -698,7 +717,11 @@ fn build_eval_playground_card(
                 .bg(palette.bg_input)
                 .font_family(ui_font.clone())
                 .text_sm()
-                .text_color(if abstain_hint.is_some() { palette.warning } else { palette.success })
+                .text_color(if abstain_hint.is_some() {
+                    palette.warning
+                } else {
+                    palette.success
+                })
                 .child(out_line),
         );
     }

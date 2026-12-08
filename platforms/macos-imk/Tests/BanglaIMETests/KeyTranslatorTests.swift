@@ -80,5 +80,26 @@ final class KeyTranslatorTests: XCTestCase {
         XCTAssertNotNil(optTranslated)
         XCTAssertEqual(optTranslated?.ascii, UInt8(ascii: "1"))
         XCTAssertEqual((optTranslated?.modifiers ?? 0) & UInt32(BANGLA_MOD_ALT.rawValue), UInt32(BANGLA_MOD_ALT.rawValue))
+
+        // Control+Shift+E resolves cleanly via charactersIgnoringModifiers for Emoji Picker hotkey.
+        guard let ctrlShiftE = NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: [.control, .shift],
+            timestamp: 0,
+            windowNumber: 0,
+            context: nil,
+            characters: "\u{05}",
+            charactersIgnoringModifiers: "E",
+            isARepeat: false,
+            keyCode: 0x0E
+        ) else {
+            return XCTFail("Failed constructing Ctrl+Shift+E event")
+        }
+        let emojiTranslated = KeyTranslator.translate(event: ctrlShiftE)
+        XCTAssertNotNil(emojiTranslated)
+        XCTAssertEqual(emojiTranslated?.ascii, UInt8(ascii: "E"))
+        XCTAssertEqual((emojiTranslated?.modifiers ?? 0) & UInt32(BANGLA_MOD_CTRL.rawValue), UInt32(BANGLA_MOD_CTRL.rawValue))
+        XCTAssertEqual((emojiTranslated?.modifiers ?? 0) & UInt32(BANGLA_MOD_SHIFT.rawValue), UInt32(BANGLA_MOD_SHIFT.rawValue))
     }
 }

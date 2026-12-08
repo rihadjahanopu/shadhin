@@ -2,3 +2,11 @@
 # Allow `yeslogic-fontconfig-sys` to dynamically load system `libfontconfig.so.1`
 # at runtime without requiring `-dev` pkg-config headers at compile time.
 RUST_FONTCONFIG_DLOPEN = "1"
+
+[alias]
+lint = "clippy --workspace --all-targets -- -D warnings"
+fmt-check = "fmt --all -- --check"
+check-fast = "check --workspace --all-targets"
+test-fast = "test --workspace --all-targets"
+doc-strict = "doc --no-deps --workspace"
+audit-check = "audit --deny warnings"

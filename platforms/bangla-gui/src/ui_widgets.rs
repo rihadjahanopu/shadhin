@@ -1,8 +1,10 @@
 use std::sync::{Arc, LazyLock};
 
-use gpui::{div, img, prelude::*, px, svg, AnyElement, ClickEvent, ElementId, Image, ImageFormat, Window};
+use gpui::{
+    AnyElement, ClickEvent, ElementId, Image, ImageFormat, Window, div, img, prelude::*, px, svg,
+};
 
-use bangla_gui_support::logo::{render_shadhin_png, SHADHIN_SVG};
+use bangla_gui_support::logo::{SHADHIN_SVG, render_shadhin_png};
 use bangla_gui_support::theme::ThemePalette;
 
 static SHADHIN_FULLCOLOR_LOGO: LazyLock<Option<Arc<Image>>> = LazyLock::new(|| {
@@ -156,17 +158,11 @@ pub fn toggle_row(
                 .bg(pill_bg)
                 .border_1()
                 .border_color(pill_border)
-                .child(
-                    div()
-                        .w(px(16.))
-                        .h(px(16.))
-                        .rounded_full()
-                        .bg(if checked {
-                            palette.text_on_accent
-                        } else {
-                            palette.text_secondary
-                        }),
-                ),
+                .child(div().w(px(16.)).h(px(16.)).rounded_full().bg(if checked {
+                    palette.text_on_accent
+                } else {
+                    palette.text_secondary
+                })),
         )
 }
 
@@ -222,7 +218,13 @@ pub fn radio_row(
                 .items_center()
                 .justify_center()
                 .when(selected, |d| {
-                    d.child(div().w(px(10.)).h(px(10.)).rounded_full().bg(palette.accent))
+                    d.child(
+                        div()
+                            .w(px(10.))
+                            .h(px(10.))
+                            .rounded_full()
+                            .bg(palette.accent),
+                    )
                 }),
         )
         .child(
@@ -404,7 +406,11 @@ pub fn numeric_stepper(
 }
 
 /// Informational / warning callout banner.
-pub fn info_banner(text: impl Into<gpui::SharedString>, is_warning: bool, palette: &ThemePalette) -> AnyElement {
+pub fn info_banner(
+    text: impl Into<gpui::SharedString>,
+    is_warning: bool,
+    palette: &ThemePalette,
+) -> AnyElement {
     let accent = if is_warning {
         palette.warning
     } else {

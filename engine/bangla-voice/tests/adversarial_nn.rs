@@ -13,7 +13,7 @@ use bangla_voice::pipeline::VoicePipeline;
 use bangla_voice::pure_fetch::extract_tar_bz2;
 use bangla_voice::pure_nn::ops_math::exec_math_or_nn;
 use bangla_voice::pure_nn::ops_shape::exec_shape_op;
-use bangla_voice::pure_nn::proto::{parse_graph_proto, OnnxAttribute, OnnxDtype};
+use bangla_voice::pure_nn::proto::{OnnxAttribute, OnnxDtype, parse_graph_proto};
 use bangla_voice::pure_nn::session::PureSession;
 use bangla_voice::pure_nn::tensor::NnTensor;
 use ndarray::{ArrayD, IxDyn};
@@ -153,41 +153,49 @@ fn pure_nn_rejects_hostile_files_deep_subgraphs_and_bad_shapes_without_panicking
 
     let no_attrs = HashMap::new();
     // Slice with step == 0
-    assert!(exec_shape_op(
-        "Slice",
-        &[
-            Some(&f2x3),
-            Some(&zero_i64),
-            Some(&zero_i64),
-            None,
-            Some(&zero_i64)
-        ],
-        &no_attrs
-    )
-    .is_err());
+    assert!(
+        exec_shape_op(
+            "Slice",
+            &[
+                Some(&f2x3),
+                Some(&zero_i64),
+                Some(&zero_i64),
+                None,
+                Some(&zero_i64)
+            ],
+            &no_attrs
+        )
+        .is_err()
+    );
     // Range with delta == 0, huge count, and NaN
-    assert!(exec_shape_op(
-        "Range",
-        &[Some(&f_zero), Some(&f_huge), Some(&f_zero)],
-        &no_attrs
-    )
-    .is_err());
-    assert!(exec_shape_op(
-        "Range",
-        &[Some(&f_zero), Some(&f_huge), Some(&f_nan)],
-        &no_attrs
-    )
-    .is_err());
-    assert!(exec_shape_op(
-        "Range",
-        &[
-            Some(&f_zero),
-            Some(&f_huge),
-            Some(&NnTensor::F32(ArrayD::from_elem(IxDyn(&[1]), 1.0)))
-        ],
-        &no_attrs
-    )
-    .is_err());
+    assert!(
+        exec_shape_op(
+            "Range",
+            &[Some(&f_zero), Some(&f_huge), Some(&f_zero)],
+            &no_attrs
+        )
+        .is_err()
+    );
+    assert!(
+        exec_shape_op(
+            "Range",
+            &[Some(&f_zero), Some(&f_huge), Some(&f_nan)],
+            &no_attrs
+        )
+        .is_err()
+    );
+    assert!(
+        exec_shape_op(
+            "Range",
+            &[
+                Some(&f_zero),
+                Some(&f_huge),
+                Some(&NnTensor::F32(ArrayD::from_elem(IxDyn(&[1]), 1.0)))
+            ],
+            &no_attrs
+        )
+        .is_err()
+    );
     // Unsqueeze duplicate axis
     assert!(exec_shape_op("Unsqueeze", &[Some(&f2x3), Some(&dup_axes_t)], &no_attrs).is_err());
     // Transpose duplicate / invalid axis
@@ -201,15 +209,17 @@ fn pure_nn_rejects_hostile_files_deep_subgraphs_and_bad_shapes_without_panicking
     );
     assert!(exec_shape_op("Transpose", &[Some(&f2x3)], &dup_perm).is_err());
     // GatherElements indexing 0-dim axis cleanly returns Err
-    assert!(exec_shape_op(
-        "GatherElements",
-        &[
-            Some(&empty_0_3),
-            Some(&NnTensor::I64(ArrayD::zeros(IxDyn(&[1, 3]))))
-        ],
-        &no_attrs
-    )
-    .is_err());
+    assert!(
+        exec_shape_op(
+            "GatherElements",
+            &[
+                Some(&empty_0_3),
+                Some(&NnTensor::I64(ArrayD::zeros(IxDyn(&[1, 3]))))
+            ],
+            &no_attrs
+        )
+        .is_err()
+    );
     // Expand huge shape hits MAX_TENSOR_ELEMENTS bound
     assert!(exec_shape_op("Expand", &[Some(&f_zero), Some(&huge_shape)], &no_attrs).is_err());
     // ConstantOfShape huge shape hits MAX_TENSOR_ELEMENTS bound
@@ -333,9 +343,11 @@ fn pure_nn_executes_end_to_end_int8_quantized_and_transformer_graph() {
         dq[0].as_f32().unwrap().iter().copied().collect::<Vec<_>>(),
         vec![-1.0, 2.0]
     );
-    assert!(NnTensor::F32(ArrayD::from_elem(IxDyn(&[1]), 42.0))
-        .cast_to(OnnxDtype::Int8)
-        .is_ok());
+    assert!(
+        NnTensor::F32(ArrayD::from_elem(IxDyn(&[1]), 42.0))
+            .cast_to(OnnxDtype::Int8)
+            .is_ok()
+    );
 
     let _ = fs::remove_dir_all(&dir);
 }

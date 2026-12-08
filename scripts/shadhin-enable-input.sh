@@ -11,7 +11,104 @@ set -euo pipefail
 #    in GNOME gsettings & selects `shadhin-phonetic` without fighting Fcitx5's IBus frontend
 # 5) Optionally launches a single `shadhin --tray` instance
 
-CURRENT_USER="${USER:-${LOGNAME:-$(id -un)}}"
+# Parse CLI flags before touching user config directories so `--system-sessions` can safely run as root.
+FORCE_REAPPLY=0
+ENSURE_ONLY=0
+ACTIVATE_NOW=0
+LAUNCH_GUI=1
+SYSTEM_SESSIONS=0
+FROM_SYSTEM=0
+for arg in "$@"; do
+  case "$arg" in
+    --force) FORCE_REAPPLY=1; ACTIVATE_NOW=1 ;;
+    --ensure-only) ENSURE_ONLY=1; LAUNCH_GUI=0 ;;
+    --activate) ACTIVATE_NOW=1 ;;
+    --no-gui) LAUNCH_GUI=0 ;;
+    --system-sessions) SYSTEM_SESSIONS=1 ;;
+    --from-system) FROM_SYSTEM=1 ;;
+  esac
+done
+
+run_system_sessions() {
+  rm -f \
+    /usr/lib/*/fcitx5/libbangla.so /usr/lib/fcitx5/libbangla.so /usr/lib64/fcitx5/libbangla.so \
+    /usr/share/fcitx5/addon/bangla.conf /usr/share/fcitx5/inputmethod/bangla.conf \
+    /usr/share/ibus/component/bangla.xml /etc/xdg/autostart/bangla-ime.desktop \
+    /etc/xdg/autostart/bangla-ime-setup.desktop 2>/dev/null || true
+
+  local self_script script_dir
+  self_script="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
+  script_dir="$(dirname "$self_script")"
+
+  if [[ "$(id -u)" -ne 0 ]]; then
+    exec "$self_script" --force
+  fi
+
+  local x_disp=""
+  local xs xnum
+  for xs in /tmp/.X11-unix/X*; do
+    [[ -S "$xs" ]] || continue
+    xnum="${xs##*/X}"
+    [[ "$xnum" =~ ^[0-9]+$ ]] || continue
+    x_disp=":$xnum"
+    break
+  done
+
+  local bus uid usr homedir wayland_disp ws
+  for bus in /run/user/*/bus; do
+    [[ -S "$bus" ]] || continue
+    uid="$(basename "$(dirname "$bus")")"
+    [[ "$uid" =~ ^[0-9]+$ ]] || continue
+    (( uid >= 1000 )) || continue
+    usr="$(id -nu "$uid" 2>/dev/null || true)"
+    [[ -n "$usr" && "$usr" != "root" ]] || continue
+    homedir="$(getent passwd "$usr" 2>/dev/null | cut -d: -f6 || true)"
+    [[ -n "$homedir" && -d "$homedir" ]] || continue
+
+    wayland_disp=""
+    for ws in "/run/user/$uid"/wayland-*; do
+      [[ -S "$ws" && "$ws" != *.lock ]] || continue
+      wayland_disp="$(basename "$ws")"
+      break
+    done
+
+    su -s /bin/sh "$usr" -c \
+      'HOME="$1" XDG_RUNTIME_DIR="/run/user/$2" DBUS_SESSION_BUS_ADDRESS="unix:path=$3" SHADHIN_FALLBACK_DISPLAY="$4" SHADHIN_FALLBACK_WAYLAND="$5" XDG_BIN_HOME="$6" exec "$7" --force --from-system' \
+      sh "$homedir" "$uid" "$bus" "$x_disp" "$wayland_disp" "$script_dir" "$self_script" </dev/null >/dev/null 2>&1 || true
+  done
+}
+
+if [[ "$SYSTEM_SESSIONS" -eq 1 ]]; then
+  run_system_sessions
+  exit 0
+fi
+
+hydrate_session_env() {
+  if command -v systemctl >/dev/null 2>&1 && [[ -d /run/systemd/system ]]; then
+    local k v
+    while IFS='=' read -r k v; do
+      case "$k" in
+        DISPLAY|WAYLAND_DISPLAY|XDG_CURRENT_DESKTOP|DESKTOP_SESSION|XDG_SESSION_TYPE|KDE_FULL_SESSION|GTK_IM_MODULE|QT_IM_MODULE|XMODIFIERS|IBUS_ADDRESS|FCITX_ADDON_DIRS)
+          if [[ -z "${!k:-}" && -n "$v" ]]; then
+            export "${k}=${v}"
+          fi
+          ;;
+      esac
+    done < <(systemctl --user show-environment 2>/dev/null || true)
+  fi
+  if [[ -z "${WAYLAND_DISPLAY:-}" && -n "${SHADHIN_FALLBACK_WAYLAND:-}" ]]; then
+    export WAYLAND_DISPLAY="$SHADHIN_FALLBACK_WAYLAND"
+  fi
+  if [[ -z "${DISPLAY:-}" && -n "${SHADHIN_FALLBACK_DISPLAY:-}" ]]; then
+    export DISPLAY="$SHADHIN_FALLBACK_DISPLAY"
+  fi
+}
+
+if [[ "$FROM_SYSTEM" -eq 1 || ( -n "${DBUS_SESSION_BUS_ADDRESS:-}" && -z "${DISPLAY:-}" && -z "${WAYLAND_DISPLAY:-}" ) ]]; then
+  hydrate_session_env
+fi
+
+CURRENT_USER="$(id -un)"
 XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
 XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
 CONF_DIR="$XDG_CONFIG_HOME/shadhin"
@@ -92,19 +189,6 @@ fi
 rm -f "$XDG_CONFIG_HOME/autostart/bangla-ime.desktop" \
       "$XDG_CONFIG_HOME/autostart/bangla-ime-setup.desktop" \
       "$XDG_DATA_HOME/ibus/component/bangla.xml" 2>/dev/null || true
-
-FORCE_REAPPLY=0
-ENSURE_ONLY=0
-ACTIVATE_NOW=0
-LAUNCH_GUI=1
-for arg in "$@"; do
-  case "$arg" in
-    --force) FORCE_REAPPLY=1; ACTIVATE_NOW=1 ;;
-    --ensure-only) ENSURE_ONLY=1; LAUNCH_GUI=0 ;;
-    --activate) ACTIVATE_NOW=1 ;;
-    --no-gui) LAUNCH_GUI=0 ;;
-  esac
-done
 
 MARKER="$CONF_DIR/.session-initialized-v4"
 if [[ "$ENSURE_ONLY" -eq 0 && "$FORCE_REAPPLY" -eq 0 && -f "$MARKER" ]]; then
@@ -205,7 +289,7 @@ PY
     export XMODIFIERS=@im=fcitx
     export SDL_IM_MODULE=fcitx
     local_fcitx_addon=""
-    for cad in /usr/local/lib64/fcitx5 /usr/local/lib/fcitx5; do
+    for cad in /usr/local/lib/*/fcitx5 /usr/local/lib64/fcitx5 /usr/local/lib/fcitx5; do
       if [[ -f "$cad/libshadhin.so" && ! -f /usr/lib/fcitx5/libshadhin.so && ! -f /usr/lib64/fcitx5/libshadhin.so && -z "$(compgen -G '/usr/lib/*/fcitx5/libshadhin.so' 2>/dev/null || true)" ]]; then
         local_fcitx_addon="$cad"
         break
@@ -596,6 +680,10 @@ fi
 # wlroots / Sway / Hyprland / River fallback when neither Fcitx5 nor IBus is active.
 if [[ "$using_fcitx5" -eq 0 && "$ibus_running" -eq 0 && -n "${WAYLAND_DISPLAY:-}" ]]; then
   if [[ "${XDG_CURRENT_DESKTOP:-}" != *GNOME* ]]; then
+    if [[ "$FORCE_REAPPLY" -eq 1 ]] && proc_running bangla-wayland; then
+      pkill -u "$CURRENT_USER" -x bangla-wayland >/dev/null 2>&1 || pkill -x bangla-wayland >/dev/null 2>&1 || true
+      sleep 0.2
+    fi
     if ! proc_running bangla-wayland; then
       script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
       for wl_bin in "$script_dir/bangla-wayland" "${SHADHIN_APPDIR:-}/usr/bin/bangla-wayland" "${XDG_BIN_HOME:-$HOME/.local/bin}/bangla-wayland" "/usr/bin/bangla-wayland" "/usr/local/bin/bangla-wayland"; do
@@ -612,7 +700,9 @@ if [[ "$ENSURE_ONLY" -eq 1 ]]; then
   exit 0
 fi
 
-touch "$MARKER"
+if [[ -n "${DISPLAY:-}" || -n "${WAYLAND_DISPLAY:-}" ]]; then
+  touch "$MARKER"
+fi
 
 launch_tray_bg() {
   local gui_bin="$1"

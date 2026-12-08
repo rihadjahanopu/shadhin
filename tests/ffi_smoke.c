@@ -104,6 +104,13 @@ int main(void) {
     BanglaKeyEvent shift_f7_ev = f7_ev;
     shift_f7_ev.modifiers = BANGLA_MOD_SHIFT;
     assert(bangla_engine_matches_voice_hotkey(engine, shift_f7_ev) == 0);
+    BanglaKeyEvent ctrl_alt_e_ev = {
+        .keyval = BANGLA_KEY_CHAR,
+        .ascii = (uint8_t)'e',
+        .modifiers = BANGLA_MOD_CTRL | BANGLA_MOD_ALT,
+        .is_press = 1,
+    };
+    assert(bangla_engine_match_host_command(engine, ctrl_alt_e_ev) == BANGLA_CMD_OPEN_EMOJI_PICKER);
 
     // Verify bangla_engine_set_bangla_mode_with_output flushes active preedit when turning off.
     for (size_t i = 0; word[i] != '\0'; ++i) {

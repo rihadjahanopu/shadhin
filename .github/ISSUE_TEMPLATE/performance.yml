@@ -1,0 +1,17 @@
+name: "Performance Issue"
+description: "Report typing latency, voice decoding slowdown, or memory bloat."
+title: "perf: [short summary]"
+labels: ["performance", "benchmarks"]
+body:
+  - type: textarea
+    id: metrics
+    attributes:
+      label: "Measured Latency / Peak RSS (`make bench` output)"
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: "CPU / RAM / OS / Voice Model Pack"
+    validations:
+      required: true

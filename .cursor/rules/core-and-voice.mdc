@@ -1,0 +1,15 @@
+---
+description: Safety invariants for core/bangla-core, core/bangla-ffi, and engine/bangla-voice
+globs:
+  - core/**
+  - engine/bangla-voice/**
+alwaysApply: false
+---
+
+Follow `.agents/rules/core-invariants.md` strictly:
+
+- Keep `core/bangla-core` and `engine/bangla-voice` enforcing `#![deny(unsafe_code)]`; keep read-only `memmap2::Mmap::map` isolated in `core/bangla-core/src/dict/mmap.rs` with regular-file checks.
+- Always construct `fst::automaton::Levenshtein` via `Levenshtein::new_with_limit` (`<= 32` UTF-8 bytes, `<= 10_000` DFA states) with fallback to exact/prefix search.
+- Avoid `.unwrap()`, `.expect()`, and `panic!` in production paths; wrap every `extern "C"` entrypoint in `core/bangla-ffi/` with `std::panic::catch_unwind`.
+- When modifying `core/bangla-ffi/include/bangla_core.h`, run `make ffi-header-sync` so `platforms/macos-imk/Sources/BanglaCBridge/include/bangla_core.h` stays byte-identical.
+- Keep `engine/bangla-voice` pure Rust (zero `Command::new`, zero `libonnxruntime` / `ort::`), enforce tensor/subgraph bounds in `pure_nn`, and keep `[profile.release]` unwinding (`panic = "unwind"`).

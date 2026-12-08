@@ -57,7 +57,10 @@ impl PureSession {
         self.metadata.get(key).map(String::as_str)
     }
 
-    pub fn run(&self, feed: Vec<(String, NnTensor)>) -> Result<Vec<(String, NnTensor)>, VoiceError> {
+    pub fn run(
+        &self,
+        feed: Vec<(String, NnTensor)>,
+    ) -> Result<Vec<(String, NnTensor)>, VoiceError> {
         let outs = run_prepared_depth(&self.prepared, feed, None, 0)?;
         Ok(outs
             .into_iter()
@@ -118,7 +121,9 @@ fn prepare_graph_depth(graph: &OnnxGraphProto, depth: usize) -> Result<PreparedG
     let mut last_consumer = HashMap::new();
     for (idx, pnode) in nodes.iter().enumerate() {
         for inp in &pnode.raw.inputs {
-            if !inp.is_empty() && !constants.contains_key(inp) && !keep_outputs.contains(inp.as_str())
+            if !inp.is_empty()
+                && !constants.contains_key(inp)
+                && !keep_outputs.contains(inp.as_str())
             {
                 last_consumer.insert(inp.clone(), idx);
             }
@@ -178,7 +183,12 @@ fn run_prepared_depth(
                 .first()
                 .and_then(|o| *o)
                 .ok_or_else(|| VoiceError::Inference("Missing If condition".to_owned()))?;
-            let cond = cond_t.to_bool_owned().iter().copied().next().unwrap_or(false);
+            let cond = cond_t
+                .to_bool_owned()
+                .iter()
+                .copied()
+                .next()
+                .unwrap_or(false);
             let branch = if cond {
                 pnode.then_branch.as_deref()
             } else {
@@ -236,9 +246,7 @@ fn run_prepared_depth(
         let val = dynamic
             .remove(name)
             .or_else(|| graph.constants.get(name).map(Arc::clone))
-            .ok_or_else(|| {
-                VoiceError::Inference(format!("Missing graph output `{name}`"))
-            })?;
+            .ok_or_else(|| VoiceError::Inference(format!("Missing graph output `{name}`")))?;
         out_pairs.push((name.clone(), val));
     }
     Ok(out_pairs)

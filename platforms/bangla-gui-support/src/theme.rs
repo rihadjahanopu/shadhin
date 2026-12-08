@@ -1,5 +1,5 @@
 use bangla_core::ThemeKind;
-use gpui::{rgba, Rgba};
+use gpui::{Rgba, rgba};
 
 /// Color tokens driving both GPUI chrome and custom `wgpu` WGSL shaders.
 #[derive(Debug, Clone, Copy)]

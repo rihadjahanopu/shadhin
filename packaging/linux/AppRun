@@ -51,4 +51,13 @@ case "${1:-}" in
     ;;
 esac
 
+case "${1:-}" in
+  ""|--tray|--top-bar|--settings|--emoji-picker)
+    conf_dir="${XDG_CONFIG_HOME:-$HOME/.config}/shadhin"
+    if [[ ! -f "$conf_dir/.session-initialized-v4" && -x "$APPDIR/usr/bin/shadhin-enable-input" ]]; then
+      "$APPDIR/usr/bin/shadhin-enable-input" --no-gui >/dev/null 2>&1 || true
+    fi
+    ;;
+esac
+
 exec "$APPDIR/usr/bin/shadhin" "$@"
