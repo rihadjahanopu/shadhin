@@ -26,7 +26,7 @@ jobs:
           - language: cpp
             build_mode: manual
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: dtolnay/rust-toolchain@stable
         if: matrix.language == 'cpp'
@@ -37,7 +37,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential cmake pkg-config libfcitx5core-dev libfcitx5utils-dev
 
-      - uses: github/codeql-action/init@v3
+      - uses: github/codeql-action/init@v4
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build_mode }}
@@ -50,6 +50,6 @@ jobs:
           make test-fcitx5
           make ffi-smoke
 
-      - uses: github/codeql-action/analyze@v3
+      - uses: github/codeql-action/analyze@v4
         with:
           category: "/language:${{ matrix.language }}"
