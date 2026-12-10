@@ -854,28 +854,24 @@ install: build dict ## Install/stage binaries, C FFI lib/header & IBus XML (supp
 			"$(BINDIR)" > "$(DESTDIR)$(DATADIR)/applications/shadhin.desktop"; \
 		chmod 644 "$(DESTDIR)$(DATADIR)/applications/shadhin.desktop"; \
 	fi
-	$(Q)if [ -d "$(FCITX5_BUILD_DIR)" ]; then \
-		if [ -f "$(FCITX5_BUILD_DIR)/cmake_install.cmake" ]; then \
-			DESTDIR="$(DESTDIR)" $(CMAKE) --install "$(FCITX5_BUILD_DIR)" --prefix "$(PREFIX)"; \
-		elif [ -f "$(FCITX5_BUILD_DIR)/libshadhin.so" ]; then \
-			pc_addondir="$$($(PKG_CONFIG) --variable=addondir Fcitx5Core 2>/dev/null || true)"; \
-			multiarch=$$(dpkg-architecture -qDEB_HOST_MULTIARCH 2>/dev/null || case "$(HOST_ARCH)" in aarch64|arm64) echo aarch64-linux-gnu ;; *) echo x86_64-linux-gnu ;; esac); \
-			if [ "$(LIBDIR)" = "$(PREFIX)/lib64" ] || [ -d /usr/lib64/fcitx5 ]; then \
-				fcitx_addon_dir="$(LIBDIR)/fcitx5"; \
-			elif [ -n "$$pc_addondir" ]; then \
-				fcitx_addon_dir="$(PREFIX)$${pc_addondir#/usr}"; \
-			elif [ -d "/usr/lib/$$multiarch/fcitx5" ]; then \
-				fcitx_addon_dir="$(PREFIX)/lib/$$multiarch/fcitx5"; \
-			elif [ -d /usr/lib/fcitx5 ]; then \
-				fcitx_addon_dir="$(LIBDIR)/fcitx5"; \
-			else \
-				fcitx_addon_dir="$(PREFIX)/lib/$$multiarch/fcitx5"; \
-			fi; \
-			$(INSTALL) -d "$(DESTDIR)$$fcitx_addon_dir" "$(DESTDIR)$(DATADIR)/fcitx5/addon" "$(DESTDIR)$(DATADIR)/fcitx5/inputmethod"; \
-			$(INSTALL) -m 755 "$(FCITX5_BUILD_DIR)/libshadhin.so" "$(DESTDIR)$$fcitx_addon_dir/libshadhin.so"; \
-			$(INSTALL) -m 644 "$(FCITX5_BUILD_DIR)/shadhin-addon.conf" "$(DESTDIR)$(DATADIR)/fcitx5/addon/shadhin.conf"; \
-			$(INSTALL) -m 644 platforms/linux-fcitx5/data/shadhin.conf "$(DESTDIR)$(DATADIR)/fcitx5/inputmethod/shadhin.conf"; \
+	$(Q)if [ -f "$(FCITX5_BUILD_DIR)/libshadhin.so" ]; then \
+		pc_addondir="$$($(PKG_CONFIG) --variable=addondir Fcitx5Core 2>/dev/null || true)"; \
+		multiarch=$$(dpkg-architecture -qDEB_HOST_MULTIARCH 2>/dev/null || case "$(HOST_ARCH)" in aarch64|arm64) echo aarch64-linux-gnu ;; *) echo x86_64-linux-gnu ;; esac); \
+		if [ "$(LIBDIR)" = "$(PREFIX)/lib64" ] || [ -d /usr/lib64/fcitx5 ]; then \
+			fcitx_addon_dir="$(LIBDIR)/fcitx5"; \
+		elif [ -n "$$pc_addondir" ]; then \
+			fcitx_addon_dir="$(PREFIX)$${pc_addondir#/usr}"; \
+		elif [ -d "/usr/lib/$$multiarch/fcitx5" ]; then \
+			fcitx_addon_dir="$(PREFIX)/lib/$$multiarch/fcitx5"; \
+		elif [ -d /usr/lib/fcitx5 ]; then \
+			fcitx_addon_dir="$(LIBDIR)/fcitx5"; \
+		else \
+			fcitx_addon_dir="$(PREFIX)/lib/$$multiarch/fcitx5"; \
 		fi; \
+		$(INSTALL) -d "$(DESTDIR)$$fcitx_addon_dir" "$(DESTDIR)$(DATADIR)/fcitx5/addon" "$(DESTDIR)$(DATADIR)/fcitx5/inputmethod"; \
+		$(INSTALL) -m 755 "$(FCITX5_BUILD_DIR)/libshadhin.so" "$(DESTDIR)$$fcitx_addon_dir/libshadhin.so"; \
+		$(INSTALL) -m 644 "$(FCITX5_BUILD_DIR)/shadhin-addon.conf" "$(DESTDIR)$(DATADIR)/fcitx5/addon/shadhin.conf"; \
+		$(INSTALL) -m 644 platforms/linux-fcitx5/data/shadhin.conf "$(DESTDIR)$(DATADIR)/fcitx5/inputmethod/shadhin.conf"; \
 	fi
 	$(Q)if [ -z "$(DESTDIR)" ] && [ "$(HOST_OS)" = "Linux" ] && [ "$$(id -u)" -eq 0 ] && [ -x "$(BINDIR)/shadhin-enable-input" ]; then \
 		"$(BINDIR)/shadhin-enable-input" --system-sessions || true; \
