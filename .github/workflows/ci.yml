@@ -41,7 +41,7 @@ jobs:
       - name: Install Linux headers needed for workspace Clippy & FFI doc checks
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential cmake pkg-config libfcitx5core-dev libfcitx5utils-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev
+          sudo apt-get install -y build-essential cmake pkg-config clang lld gcc-mingw-w64-x86-64 mingw-w64 libfcitx5core-dev libfcitx5utils-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev
 
       - name: Fetch Cargo dependencies cleanly
         run: cargo fetch --locked

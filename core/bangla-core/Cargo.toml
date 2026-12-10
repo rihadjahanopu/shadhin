@@ -2,6 +2,8 @@
 name = "bangla-core"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
 license.workspace = true
 description = "Pure-Rust offline Bengali phonetic transliteration, fixed layouts, and bounded FST dictionary engine"
 
