@@ -45,7 +45,7 @@ final class BanglaSessionPool {
 
     /// Returns the session for `controller`, resetting any leftover composition if the
     /// underlying `IMKTextInput` client proxy identity changed unexpectedly.
-    func adopt(controller: IMKInputController, client: Any?) -> BanglaSession {
+    func adopt(controller: BanglaInputController, client: Any?) -> BanglaSession {
         let key = controllerKey(controller)
         let session: BanglaSession
         if let existing = sessions[key] {
