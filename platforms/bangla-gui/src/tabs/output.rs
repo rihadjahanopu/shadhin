@@ -206,11 +206,12 @@ pub fn render_output_tab(
     )
     .child(info_banner(
         format!(
-            "GPU Renderer: {} ({}, {}) | Config Dir: {} | Core: bangla-core 0.1.2 (#![deny(unsafe_code)]) | {}",
+            "GPU Renderer: {} ({}, {}) | Config Dir: {} | Core: bangla-core {} (#![deny(unsafe_code)]) | {}",
             st_read.gpu_info.name,
             st_read.gpu_info.backend,
             st_read.gpu_info.device_type,
             st_read.config_dir.display(),
+            env!("CARGO_PKG_VERSION"),
             doctor_notes
         ),
         doctor_report.overall_score < 85,

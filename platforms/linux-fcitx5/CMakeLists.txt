@@ -1,5 +1,17 @@
 cmake_minimum_required(VERSION 3.20)
-project(shadhin-fcitx5 VERSION 0.1.2 LANGUAGES CXX)
+
+find_program(SHADHIN_PYTHON_EXECUTABLE NAMES python3 python REQUIRED)
+execute_process(
+    COMMAND "${SHADHIN_PYTHON_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../../scripts/project_version.py"
+    OUTPUT_VARIABLE SHADHIN_VERSION
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+    RESULT_VARIABLE SHADHIN_VERSION_RESULT
+)
+if(NOT SHADHIN_VERSION_RESULT EQUAL 0 OR SHADHIN_VERSION STREQUAL "")
+    message(FATAL_ERROR "Could not resolve Shadhin version from the Cargo workspace")
+endif()
+
+project(shadhin-fcitx5 VERSION "${SHADHIN_VERSION}" LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -9,14 +21,16 @@ find_package(Fcitx5Core REQUIRED)
 find_package(Fcitx5Utils REQUIRED)
 
 find_path(FCITX5_UTILS_INCLUDE_DIR
-    NAMES fcitx-utils/eventloopinterface.h
+    NAMES
+        fcitx-utils/eventloopinterface.h
+        eventloopinterface.h
     HINTS
         /usr/include/Fcitx5/Utils
         /usr/include/Fcitx5
 )
 
 if(NOT FCITX5_UTILS_INCLUDE_DIR)
-    message(FATAL_ERROR "Fcitx5Utils headers are required but fcitx-utils/eventloopinterface.h was not found")
+    message(FATAL_ERROR "Fcitx5Utils headers are required but eventloopinterface.h was not found")
 endif()
 
 set(BANGLA_FFI_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../core/bangla-ffi" CACHE PATH "Path to bangla-ffi")

@@ -69,7 +69,7 @@ jobs:
             should_release="true"
             echo "Triggered by git tag push: $tag"
           else
-            version="$(grep -m1 '^version' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/' | tr -d '[:space:]')"
+            version="$(python3 scripts/project_version.py)"
             tag="v${version}"
             echo "Cargo.toml version detected: $version ($tag)"
 
@@ -215,12 +215,14 @@ jobs:
 
       - name: Build Inno Setup installer
         shell: pwsh
+        env:
+          SHADHIN_VERSION: ${{ needs.prepare-release.outputs.version }}
         run: |
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) {
             choco install innosetup -y --no-progress | Out-Host
           }
-          & $iscc "/DAppVersion=${{ needs.prepare-release.outputs.version }}" platforms\windows-tsf\installer\Shadhin.iss
+          & $iscc platforms\windows-tsf\installer\Shadhin.iss
 
       - uses: actions/upload-artifact@v7
         with:

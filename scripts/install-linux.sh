@@ -12,6 +12,7 @@ XDG_BIN_HOME="${XDG_BIN_HOME:-$HOME/.local/bin}"
 XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
 XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
 export XDG_BIN_HOME XDG_DATA_HOME XDG_CONFIG_HOME
+SHADHIN_VERSION="$(python3 scripts/project_version.py)"
 
 WITH_VOICE=0
 AUTO_YES=0
@@ -105,7 +106,8 @@ install -m 644 data/icons/shadhin.svg "$XDG_DATA_HOME/icons/hicolor/scalable/app
 install -m 644 data/icons/shadhin.svg "$XDG_DATA_HOME/icons/hicolor/scalable/status/shadhin.svg"
 install -m 644 data/icons/shadhin.svg "$XDG_DATA_HOME/icons/hicolor/scalable/apps/fcitx-shadhin.svg"
 
-sed "s|/usr/lib/shadhin/bangla-ibus|$XDG_BIN_HOME/bangla-ibus|g" \
+sed -e "s|/usr/lib/shadhin/bangla-ibus|$XDG_BIN_HOME/bangla-ibus|g" \
+  -e "s|@SHADHIN_VERSION@|$SHADHIN_VERSION|g" \
   platforms/linux-ibus/data/shadhin.xml > "$XDG_DATA_HOME/ibus/component/shadhin.xml"
 
 rm -f "$XDG_DATA_HOME/applications/bangla-ime.desktop" "$XDG_CONFIG_HOME/autostart/bangla-ime.desktop"

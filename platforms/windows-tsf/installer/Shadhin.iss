@@ -7,7 +7,7 @@
 ; - Launches a single tray instance under the interactive user token
 
 #ifndef AppVersion
-  #define AppVersion "0.1.2"
+  #define AppVersion GetEnv("SHADHIN_VERSION")
 #endif
 
 [Setup]

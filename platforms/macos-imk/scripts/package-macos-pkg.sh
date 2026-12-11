@@ -6,13 +6,13 @@ set -euo pipefail
 # and automatically registers + selects the Input Source via Carbon HIToolbox.
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
-CARGO_VER="$(grep -m1 '^version' "$ROOT_DIR/Cargo.toml" | sed -E 's/.*"([^"]+)".*/\1/' | tr -d '[:space:]')"
+PROJECT_VERSION="$(python3 "$ROOT_DIR/scripts/project_version.py")"
 APP_PATH="${APP_PATH:-$ROOT_DIR/target/Shadhin.app}"
 PKG_STAGE="$ROOT_DIR/target/macos-pkg-stage"
 PKG_SCRIPTS="$ROOT_DIR/target/macos-pkg-scripts"
 OUT_DIR="${OUT_DIR:-$ROOT_DIR/target/dist}"
 OUT_PKG="$OUT_DIR/Shadhin-macOS-Universal.pkg"
-PKG_VERSION="${PKG_VERSION:-${CARGO_VER:-0.1.2}}"
+PKG_VERSION="${PKG_VERSION:-$PROJECT_VERSION}"
 SIGN_IDENTITY="${MACOS_SIGN_IDENTITY:--}"
 
 if [[ ! -d "$APP_PATH" ]]; then

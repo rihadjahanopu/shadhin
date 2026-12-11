@@ -1,6 +1,7 @@
 # Maintainer: Shadhin Contributors <dev@shadhin.local>
 pkgname=shadhin
-pkgver=0.1.2
+_script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+pkgver="$(python3 "$_script_dir/../../scripts/project_version.py")"
 pkgrel=1
 pkgdesc="Offline-first Bengali IME and Voice engine (Phonetic, Probhat, Jatiya, IBus, Wayland, Fcitx5)"
 arch=('x86_64' 'aarch64')

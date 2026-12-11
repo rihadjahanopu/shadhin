@@ -2,7 +2,7 @@
 <component>
   <name>org.freedesktop.IBus.Shadhin</name>
   <description>Shadhin Offline-First Bengali Input Method Engine</description>
-  <version>0.1.2</version>
+  <version>@SHADHIN_VERSION@</version>
   <license>MIT OR Apache-2.0</license>
   <author>Shadhin Contributors</author>
   <exec>/usr/lib/shadhin/bangla-ibus --ibus</exec>

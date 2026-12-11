@@ -4,8 +4,8 @@ set -euo pipefail
 # Builds a Universal Binary (`arm64` + `x86_64`) signed macOS InputMethodKit `.app` bundle.
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
-CARGO_VER="$(grep -m1 '^version' "$ROOT_DIR/Cargo.toml" | sed -E 's/.*"([^"]+)".*/\1/' | tr -d '[:space:]')"
-PKG_VERSION="${PKG_VERSION:-${CARGO_VER:-0.1.2}}"
+PROJECT_VERSION="$(python3 "$ROOT_DIR/scripts/project_version.py")"
+PKG_VERSION="${PKG_VERSION:-$PROJECT_VERSION}"
 MACOS_DIR="$ROOT_DIR/platforms/macos-imk"
 PRODUCT_BUNDLE_IDENTIFIER="${PRODUCT_BUNDLE_IDENTIFIER:-dev.shadhin.inputmethod.Shadhin}"
 SIGN_IDENTITY="${MACOS_SIGN_IDENTITY:--}"
@@ -72,10 +72,11 @@ mkdir -p "$OUT_APP/Contents/MacOS" "$OUT_APP/Contents/Resources"
 lipo -create "$BUILD_TMP/BanglaIME_arm64" "$BUILD_TMP/BanglaIME_x86_64" \
   -output "$OUT_APP/Contents/MacOS/Shadhin"
 
-sed "s|\$(PRODUCT_BUNDLE_IDENTIFIER)|$PRODUCT_BUNDLE_IDENTIFIER|g" \
+sed -e "s|\$(PRODUCT_BUNDLE_IDENTIFIER)|$PRODUCT_BUNDLE_IDENTIFIER|g" \
+  -e "s|@SHADHIN_VERSION@|$PKG_VERSION|g" \
   "$MACOS_DIR/Resources/Info.plist" > "$OUT_APP/Contents/Info.plist"
 if command -v plutil >/dev/null 2>&1; then
-  plutil -replace CFBundleShortVersionString -string "$PKG_VERSION" "$OUT_APP/Contents/Info.plist" >/dev/null 2>&1 || true
+  plutil -lint "$OUT_APP/Contents/Info.plist" >/dev/null
 fi
 
 STAGED_ENTITLEMENTS="$BUILD_TMP/Shadhin.entitlements"

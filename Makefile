@@ -37,7 +37,12 @@ SMOKE_LDFLAGS := -lws2_32 -luserenv -lbcrypt -lntdll
 endif
 
 HOST_ARCH := $(UNAME_M)
-PROJECT_VERSION := $(shell grep -m1 '^version' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')
+CARGO ?= cargo
+PYTHON ?= python3
+PROJECT_VERSION := $(shell CARGO="$(CARGO)" $(PYTHON) scripts/project_version.py)
+ifeq ($(strip $(PROJECT_VERSION)),)
+$(error Failed to resolve the workspace version; ensure Cargo and Python are available)
+endif
 GIT_REV := $(shell git rev-parse --short HEAD 2>/dev/null || echo dev)
 
 # ------------------------------------------------------------------------------
@@ -63,11 +68,9 @@ V ?= 0
 COLOR ?= auto
 REQUIRE_GUI_LINK ?= 0
 
-CARGO ?= cargo
 RUSTFMT ?= rustfmt
 CC ?= cc
 CMAKE ?= cmake
-PYTHON ?= python3
 PKG_CONFIG ?= pkg-config
 INSTALL ?= install
 
@@ -484,8 +487,17 @@ lint: ## Run strict Clippy (-D warnings) across workspace and available cross-ta
 	fi
 	$(Q)$(call log_ok,Clippy clean with zero warnings)
 
+.PHONY: version-check
+version-check: ## Verify the canonical Cargo version renders into platform metadata
+	$(Q)$(call log_step,Checking dynamic product-version metadata ($(PROJECT_VERSION))...)
+	$(Q)sed "s|@SHADHIN_VERSION@|$(PROJECT_VERSION)|g" platforms/linux-ibus/data/shadhin.xml | \
+		$(PYTHON) -c 'import sys, xml.etree.ElementTree as ET; root=ET.parse(sys.stdin).getroot(); version=root.findtext("version"); expected=sys.argv[1]; assert version == expected, f"IBus version {version!r} != {expected!r}"' "$(PROJECT_VERSION)"
+	$(Q)sed "s|@SHADHIN_VERSION@|$(PROJECT_VERSION)|g" platforms/macos-imk/Resources/Info.plist | \
+		$(PYTHON) -c 'import plistlib, sys; version=plistlib.loads(sys.stdin.buffer.read())["CFBundleShortVersionString"]; expected=sys.argv[1]; assert version == expected, f"macOS bundle version {version!r} != {expected!r}"' "$(PROJECT_VERSION)"
+	$(Q)$(call log_ok,Platform metadata resolves to $(PROJECT_VERSION))
+
 .PHONY: check
-check: lint ffi-header-check safety-audit ## Run fast static validation (Clippy, GUI check, FFI parity, safety audit)
+check: lint ffi-header-check safety-audit version-check ## Run fast static validation (Clippy, GUI check, FFI parity, safety audit)
 	$(Q)$(CARGO) check $(CARGO_V) -p bangla-gui
 	$(Q)$(call log_ok,Static checks passed)
 
@@ -775,7 +787,8 @@ install-user: build dict ## Install binaries, IBus component XML & desktop entry
 	$(Q)$(INSTALL) -m 644 data/icons/shadhin.svg "$(XDG_DATA_HOME)/icons/hicolor/scalable/status/shadhin.svg"
 	$(Q)$(INSTALL) -m 644 data/icons/shadhin.svg "$(XDG_DATA_HOME)/icons/hicolor/scalable/apps/fcitx-shadhin.svg"
 	$(Q)$(INSTALL) -m 644 "$(DICT_OUT)" "$(XDG_DATA_HOME)/shadhin/bn_seed.fst"
-	$(Q)sed "s|/usr/lib/shadhin/bangla-ibus|$(XDG_BIN_HOME)/bangla-ibus|g" \
+	$(Q)sed -e "s|/usr/lib/shadhin/bangla-ibus|$(XDG_BIN_HOME)/bangla-ibus|g" \
+		-e "s|@SHADHIN_VERSION@|$(PROJECT_VERSION)|g" \
 		platforms/linux-ibus/data/shadhin.xml > "$(XDG_DATA_HOME)/ibus/component/shadhin.xml"
 	$(Q)rm -f "$(XDG_DATA_HOME)/ibus/component/bangla.xml" "$(XDG_DATA_HOME)/applications/bangla-ime.desktop"
 	$(Q)if [ -x "$(TARGET_DIR)/shadhin" ]; then \
@@ -845,7 +858,8 @@ install: build dict ## Install/stage binaries, C FFI lib/header & IBus XML (supp
 	$(Q)$(INSTALL) -m 644 data/icons/shadhin.svg "$(DESTDIR)$(DATADIR)/icons/hicolor/scalable/status/shadhin.svg"
 	$(Q)$(INSTALL) -m 644 data/icons/shadhin.svg "$(DESTDIR)$(DATADIR)/icons/hicolor/scalable/apps/fcitx-shadhin.svg"
 	$(Q)$(INSTALL) -m 644 data/icons/shadhin.svg "$(DESTDIR)$(DATADIR)/pixmaps/shadhin.svg"
-	$(Q)sed "s|/usr/lib/shadhin/bangla-ibus|$(LIBDIR)/shadhin/bangla-ibus|g" \
+	$(Q)sed -e "s|/usr/lib/shadhin/bangla-ibus|$(LIBDIR)/shadhin/bangla-ibus|g" \
+		-e "s|@SHADHIN_VERSION@|$(PROJECT_VERSION)|g" \
 		platforms/linux-ibus/data/shadhin.xml > "$(DESTDIR)$(DATADIR)/ibus/component/shadhin.xml"
 	$(Q)chmod 644 "$(DESTDIR)$(DATADIR)/ibus/component/shadhin.xml"
 	$(Q)if [ -x "$(TARGET_DIR)/shadhin$(EXE_EXT)" ]; then \
@@ -926,7 +940,8 @@ dist: build dict ffi-header-check ## Stage portable cross-distro release tarball
 	if [ -f "$(FFI_SHARED_LIB)" ]; then cp "$(FFI_SHARED_LIB)" "$$stage/lib/"; fi; \
 	cp "$(FFI_HEADER_CORE)" "$$stage/include/"; \
 	cp "$(DICT_OUT)" "$$stage/share/shadhin/bn_seed.fst"; \
-	cp platforms/linux-ibus/data/shadhin.xml "$$stage/share/ibus/component/"; \
+	sed "s|@SHADHIN_VERSION@|$(PROJECT_VERSION)|g" platforms/linux-ibus/data/shadhin.xml \
+		> "$$stage/share/ibus/component/shadhin.xml"; \
 	cp data/icons/shadhin.svg "$$stage/share/icons/hicolor/scalable/apps/shadhin.svg"; \
 	cp data/icons/shadhin.svg "$$stage/share/icons/hicolor/scalable/status/shadhin.svg"; \
 	cp data/icons/shadhin.svg "$$stage/share/icons/hicolor/scalable/apps/fcitx-shadhin.svg"; \
