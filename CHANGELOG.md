@@ -2,6 +2,16 @@
 
 All notable changes to Shadhin will be documented in this file.
 
+## [0.1.3] - 2026-12-11
+
+### Fixed
+
+- Support both namespaced and flat Fcitx5 Utils event-loop header layouts.
+
+### Changed
+
+- Centralize product version metadata on the Cargo workspace version for platform packages and installers.
+
 ## [0.1.2] - 2026-12-11
 
 ### Fixed
