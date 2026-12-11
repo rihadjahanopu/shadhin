@@ -3,7 +3,6 @@
 #include "bangla_fcitx5.h"
 #include "bangla_fcitx5_util.h"
 
-#include <fcitx-utils/event.h>
 #include <fcitx-utils/key.h>
 #include <fcitx-utils/keysym.h>
 #include <fcitx-utils/textformatflags.h>

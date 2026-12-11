@@ -57,6 +57,8 @@ jobs:
           fetch-depth: 0
 
       - id: meta
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           if [[ -n "${{ github.event.inputs.tag }}" ]]; then
             tag="${{ github.event.inputs.tag }}"
@@ -75,12 +77,20 @@ jobs:
 
             if git rev-parse "$tag" >/dev/null 2>&1 || git ls-remote --tags origin "$tag" | grep -q "$tag"; then
               echo "Tag $tag already exists on origin."
-              if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
-                echo "Manual workflow_dispatch: proceeding with release for $tag."
+              release_status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+                --header "Accept: application/vnd.github+json" \
+                --header "Authorization: Bearer $GH_TOKEN" \
+                --header "X-GitHub-Api-Version: 2022-11-28" \
+                "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/tags/$tag")"
+              if [[ "$release_status" == "200" ]]; then
+                echo "GitHub Release for $tag already exists; skipping."
+                should_release="false"
+              elif [[ "$release_status" == "404" ]]; then
+                echo "Tag $tag exists but its release was not published; resuming release."
                 should_release="true"
               else
-                echo "No unreleased version bump in Cargo.toml ($tag already released). Skipping."
-                should_release="false"
+                echo "Could not check release status for $tag (GitHub API HTTP $release_status)." >&2
+                exit 1
               fi
             else
               echo "New version bump detected ($tag)! Creating and pushing annotated tag..."

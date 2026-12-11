@@ -3,13 +3,7 @@
 
 #pragma once
 
-#if __has_include(<fcitx-utils/eventloopinterface.h>)
-#include <fcitx-utils/eventloopinterface.h>
-#elif __has_include(<eventloopinterface.h>)
-#include <eventloopinterface.h>
-#else
-#error "Fcitx5 Utils eventloopinterface.h is required"
-#endif
+#include <fcitx-utils/event.h>
 #include <fcitx/addonfactory.h>
 #include <fcitx/addoninstance.h>
 #include <fcitx/inputcontext.h>
