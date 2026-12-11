@@ -11,13 +11,13 @@
 <p align="center">
   <a href="https://github.com/rihadjahanopu/shadhin/actions/workflows/ci.yml"><img src="https://github.com/rihadjahanopu/shadhin/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://github.com/rihadjahanopu/shadhin/releases"><img src="https://img.shields.io/github/v/release/rihadjahanopu/shadhin?color=brightgreen" alt="Release"></a>
-  <img src="https://img.shields.io/badge/version-0.1.1-blue" alt="Version 0.1.1">
+  <img src="https://img.shields.io/badge/version-0.1.2-blue" alt="Version 0.1.2">
   <a href="LICENSE-MIT"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue" alt="License"></a>
 </p>
 
 Shadhin is a native, privacy-focused Bengali Input Method Engine and voice-to-text application built around a pure Rust core. It supports Avro-style phonetic typing, Probhat, Jatiya, conjunct composition, Unicode normalization, and offline speech recognition without OS-wide keyboard hooks or always-on external daemons.
 
-> **Current release:** `0.1.1`
+> **Current release:** `0.1.2`
 >
 > **Status:** cross-platform development and packaging; suitable for testing and daily-use feedback.
 

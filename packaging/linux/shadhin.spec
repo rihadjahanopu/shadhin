@@ -1,5 +1,5 @@
 %global debug_package %{nil}
-%{!?_ver:%global _ver 0.1.1}
+%{!?_ver:%global _ver 0.1.2}
 %{!?_with_fcitx5:%global _with_fcitx5 1}
 
 Name:           shadhin

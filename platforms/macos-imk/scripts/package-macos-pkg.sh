@@ -12,7 +12,7 @@ PKG_STAGE="$ROOT_DIR/target/macos-pkg-stage"
 PKG_SCRIPTS="$ROOT_DIR/target/macos-pkg-scripts"
 OUT_DIR="${OUT_DIR:-$ROOT_DIR/target/dist}"
 OUT_PKG="$OUT_DIR/Shadhin-macOS-Universal.pkg"
-PKG_VERSION="${PKG_VERSION:-${CARGO_VER:-0.1.1}}"
+PKG_VERSION="${PKG_VERSION:-${CARGO_VER:-0.1.2}}"
 SIGN_IDENTITY="${MACOS_SIGN_IDENTITY:--}"
 
 if [[ ! -d "$APP_PATH" ]]; then

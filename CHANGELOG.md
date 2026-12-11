@@ -2,6 +2,13 @@
 
 All notable changes to Shadhin will be documented in this file.
 
+## [0.1.2] - 2026-12-11
+
+### Fixed
+
+- Fixed Linux Fcitx5 addon builds by explicitly locating and linking the Fcitx5 Utils development headers and target.
+- Rebuilt release artifacts for both x86_64 and aarch64 Linux.
+
 ## [0.1.1] - 2026-12-11
 
 ### Fixed
