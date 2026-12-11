@@ -5,7 +5,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 CARGO_VER="$(grep -m1 '^version' "$ROOT_DIR/Cargo.toml" | sed -E 's/.*"([^"]+)".*/\1/' | tr -d '[:space:]')"
-PKG_VERSION="${PKG_VERSION:-${CARGO_VER:-0.1.0}}"
+PKG_VERSION="${PKG_VERSION:-${CARGO_VER:-0.1.1}}"
 MACOS_DIR="$ROOT_DIR/platforms/macos-imk"
 PRODUCT_BUNDLE_IDENTIFIER="${PRODUCT_BUNDLE_IDENTIFIER:-dev.shadhin.inputmethod.Shadhin}"
 SIGN_IDENTITY="${MACOS_SIGN_IDENTITY:--}"

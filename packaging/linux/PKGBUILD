@@ -1,6 +1,6 @@
 # Maintainer: Shadhin Contributors <dev@shadhin.local>
 pkgname=shadhin
-pkgver=0.1.0
+pkgver=0.1.1
 pkgrel=1
 pkgdesc="Offline-first Bengali IME and Voice engine (Phonetic, Probhat, Jatiya, IBus, Wayland, Fcitx5)"
 arch=('x86_64' 'aarch64')

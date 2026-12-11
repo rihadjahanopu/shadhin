@@ -206,7 +206,7 @@ pub fn render_output_tab(
     )
     .child(info_banner(
         format!(
-            "GPU Renderer: {} ({}, {}) | Config Dir: {} | Core: bangla-core 0.1.0 (#![deny(unsafe_code)]) | {}",
+            "GPU Renderer: {} ({}, {}) | Config Dir: {} | Core: bangla-core 0.1.1 (#![deny(unsafe_code)]) | {}",
             st_read.gpu_info.name,
             st_read.gpu_info.backend,
             st_read.gpu_info.device_type,
