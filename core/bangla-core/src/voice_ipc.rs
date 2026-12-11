@@ -478,7 +478,8 @@ impl VoiceIpcSubscriber {
         let inbox = self.dir.join("voice_inbox.tsv");
         if let Ok(meta) = fs::metadata(&inbox) {
             if let Ok(mtime) = meta.modified() {
-                if self.last_inbox_mtime != Some(mtime) {
+                // Windows filesystems may preserve the same timestamp across fast atomic replacements.
+                if cfg!(windows) || self.last_inbox_mtime != Some(mtime) {
                     self.last_inbox_mtime = Some(mtime);
                     for frame in read_inbox_frames(&inbox) {
                         if frame.seq > self.last_seq {
