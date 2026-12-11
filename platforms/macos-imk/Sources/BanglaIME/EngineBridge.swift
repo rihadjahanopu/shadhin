@@ -94,7 +94,7 @@ final class EngineBridge {
     }
 
     func matchHostCommand(_ event: BanglaKeyEvent) -> Int32 {
-        guard let engine = handle else { return BANGLA_CMD_NONE.rawValue }
+        guard let engine = handle else { return Int32(BANGLA_CMD_NONE.rawValue) }
         return bangla_engine_match_host_command(engine, event)
     }
 

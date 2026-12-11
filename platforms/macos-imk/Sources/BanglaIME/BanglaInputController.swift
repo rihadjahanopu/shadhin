@@ -5,151 +5,139 @@ import BanglaCBridge
 /// Main `IMKInputController` entry point declared in `Info.plist`
 /// (`InputMethodServerControllerClass = BanglaInputController`).
 ///
-/// All AppKit/IMK callbacks bounce safely through `MainActor.assumeIsolated`,
-/// keeping every Objective-C object, `IMKTextInput` proxy, and `NSPanel` call
-/// strictly on `@MainActor`.
+/// The whole controller is isolated to `@MainActor`, keeping Objective-C objects,
+/// `IMKTextInput` proxies, and `NSPanel` calls on the UI actor.
 @objc(BanglaInputController)
+@MainActor
 final class BanglaInputController: IMKInputController {
     override func recognizedEvents(_ sender: Any!) -> Int {
         Int(NSEvent.EventTypeMask.keyDown.rawValue)
     }
 
     override func activateServer(_ sender: Any!) {
-        MainActor.assumeIsolated {
-            let session = BanglaSessionPool.shared.adopt(controller: self, client: sender ?? self.client())
-            BanglaSessionPool.shared.syncConfig(session: session)
-            BanglaSessionPool.shared.syncVoiceBaseline(controller: self)
-        }
+        let session = BanglaSessionPool.shared.adopt(controller: self, client: resolvedClient(sender))
+        BanglaSessionPool.shared.syncConfig(session: session)
+        BanglaSessionPool.shared.syncVoiceBaseline(controller: self)
     }
 
     override func deactivateServer(_ sender: Any!) {
-        MainActor.assumeIsolated {
-            self.flushPendingComposition(client: sender ?? self.client())
-            BanglaSessionPool.shared.retire(controller: self)
-        }
+        self.flushPendingComposition(client: resolvedClient(sender))
+        BanglaSessionPool.shared.retire(controller: self)
     }
 
     override func commitComposition(_ sender: Any!) {
-        MainActor.assumeIsolated {
-            self.flushPendingComposition(client: sender ?? self.client())
-        }
+        self.flushPendingComposition(client: resolvedClient(sender))
     }
 
     override func handle(_ event: NSEvent!, client sender: Any!) -> Bool {
         guard let event else { return false }
-        return MainActor.assumeIsolated {
-            guard let banglaEvent = KeyTranslator.translate(event: event) else {
-                if KeyTranslator.isVoiceToggleHotkey(event: event) {
-                    BanglaSessionPool.shared.toggleVoiceListening()
-                    return true
-                }
-                return false
-            }
-
-            let resolvedClient = sender ?? self.client()
-            let session = BanglaSessionPool.shared.adopt(controller: self, client: resolvedClient)
-            BanglaSessionPool.shared.syncLiveOverrides(session: session)
-
-            let hostCmd = session.bridge.matchHostCommand(banglaEvent)
-            if hostCmd != BANGLA_CMD_NONE.rawValue {
-                BanglaSessionPool.shared.sendHostCommand(hostCmd)
+        guard let banglaEvent = KeyTranslator.translate(event: event) else {
+            if KeyTranslator.isVoiceToggleHotkey(event: event) {
+                BanglaSessionPool.shared.toggleVoiceListening()
                 return true
             }
-            session.lastVoiceUtf16Len = 0
-            guard let result = session.bridge.processKey(banglaEvent) else {
-                return false
-            }
+            return false
+        }
 
-            guard result.consume else {
-                if let textInput = resolvedClient as? IMKTextInput {
-                    self.updateCandidatePanel(result, textInput: textInput)
-                } else {
-                    CandidatePanel.shared.hide()
-                }
-                return false
-            }
+        let resolvedClient = resolvedClient(sender)
+        let session = BanglaSessionPool.shared.adopt(controller: self, client: resolvedClient)
+        BanglaSessionPool.shared.syncLiveOverrides(session: session)
 
-            BanglaSessionPool.shared.syncLayoutFromBridge(session.bridge)
-            self.applyEngineResult(result, session: session, client: resolvedClient)
+        let hostCmd = session.bridge.matchHostCommand(banglaEvent)
+        if hostCmd != Int32(BANGLA_CMD_NONE.rawValue) {
+            BanglaSessionPool.shared.sendHostCommand(hostCmd)
             return true
         }
+        session.lastVoiceUtf16Len = 0
+        guard let result = session.bridge.processKey(banglaEvent) else {
+            return false
+        }
+
+        guard result.consume else {
+            if let textInput = resolvedClient as? IMKTextInput {
+                self.updateCandidatePanel(result, textInput: textInput)
+            } else {
+                CandidatePanel.shared.hide()
+            }
+            return false
+        }
+
+        BanglaSessionPool.shared.syncLayoutFromBridge(session.bridge)
+        self.applyEngineResult(result, session: session, client: resolvedClient)
+        return true
     }
 
     override func menu() -> NSMenu! {
-        MainActor.assumeIsolated {
-            let menu = NSMenu(title: "Shadhin")
-            let isBangla = BanglaSessionPool.shared.activeBanglaMode()
-            let current = BanglaSessionPool.shared.activeLayout()
+        let menu = NSMenu(title: "Shadhin")
+        let isBangla = BanglaSessionPool.shared.activeBanglaMode()
+        let current = BanglaSessionPool.shared.activeLayout()
 
-            let modeToggle = NSMenuItem(
-                title: isBangla ? "Bangla Mode Active (F12 -> EN)" : "English Pass-Through (F12 -> বাংলা)",
-                action: #selector(toggleBanglaMode(_:)),
-                keyEquivalent: ""
-            )
-            modeToggle.target = self
-            modeToggle.state = isBangla ? .on : .off
-            menu.addItem(modeToggle)
-            menu.addItem(NSMenuItem.separator())
+        let modeToggle = NSMenuItem(
+            title: isBangla ? "Bangla Mode Active (F12 -> EN)" : "English Pass-Through (F12 -> বাংলা)",
+            action: #selector(toggleBanglaMode(_:)),
+            keyEquivalent: ""
+        )
+        modeToggle.target = self
+        modeToggle.state = isBangla ? .on : .off
+        menu.addItem(modeToggle)
+        menu.addItem(NSMenuItem.separator())
 
-            let phonetic = NSMenuItem(
-                title: "Shadhin Phonetic",
-                action: #selector(selectPhonetic(_:)),
-                keyEquivalent: ""
-            )
-            phonetic.target = self
-            phonetic.state = current == BANGLA_LAYOUT_PHONETIC ? .on : .off
+        let phonetic = NSMenuItem(
+            title: "Shadhin Phonetic",
+            action: #selector(selectPhonetic(_:)),
+            keyEquivalent: ""
+        )
+        phonetic.target = self
+        phonetic.state = current == BANGLA_LAYOUT_PHONETIC ? .on : .off
 
-            let probhat = NSMenuItem(
-                title: "Shadhin Probhat",
-                action: #selector(selectProbhat(_:)),
-                keyEquivalent: ""
-            )
-            probhat.target = self
-            probhat.state = current == BANGLA_LAYOUT_PROBHAT ? .on : .off
+        let probhat = NSMenuItem(
+            title: "Shadhin Probhat",
+            action: #selector(selectProbhat(_:)),
+            keyEquivalent: ""
+        )
+        probhat.target = self
+        probhat.state = current == BANGLA_LAYOUT_PROBHAT ? .on : .off
 
-            let jatiya = NSMenuItem(
-                title: "Shadhin Jatiya",
-                action: #selector(selectJatiya(_:)),
-                keyEquivalent: ""
-            )
-            jatiya.target = self
-            jatiya.state = current == BANGLA_LAYOUT_JATIYA ? .on : .off
+        let jatiya = NSMenuItem(
+            title: "Shadhin Jatiya",
+            action: #selector(selectJatiya(_:)),
+            keyEquivalent: ""
+        )
+        jatiya.target = self
+        jatiya.state = current == BANGLA_LAYOUT_JATIYA ? .on : .off
 
-            menu.addItem(phonetic)
-            menu.addItem(probhat)
-            menu.addItem(jatiya)
-            return menu
+        menu.addItem(phonetic)
+        menu.addItem(probhat)
+        menu.addItem(jatiya)
+        return menu
+    }
+
+    private func resolvedClient(_ sender: Any!) -> Any? {
+        if let sender = sender as Any? {
+            return sender
         }
+        return self.client()
     }
 
     @objc private func toggleBanglaMode(_ sender: Any?) {
-        MainActor.assumeIsolated {
-            let next = !BanglaSessionPool.shared.activeBanglaMode()
-            BanglaSessionPool.shared.setBanglaMode(next)
-        }
+        let next = !BanglaSessionPool.shared.activeBanglaMode()
+        BanglaSessionPool.shared.setBanglaMode(next)
     }
 
     @objc private func selectPhonetic(_ sender: Any?) {
-        MainActor.assumeIsolated {
-            BanglaSessionPool.shared.setLayout(BANGLA_LAYOUT_PHONETIC)
-        }
+        BanglaSessionPool.shared.setLayout(BANGLA_LAYOUT_PHONETIC)
     }
 
     @objc private func selectProbhat(_ sender: Any?) {
-        MainActor.assumeIsolated {
-            BanglaSessionPool.shared.setLayout(BANGLA_LAYOUT_PROBHAT)
-        }
+        BanglaSessionPool.shared.setLayout(BANGLA_LAYOUT_PROBHAT)
     }
 
     @objc private func selectJatiya(_ sender: Any?) {
-        MainActor.assumeIsolated {
-            BanglaSessionPool.shared.setLayout(BANGLA_LAYOUT_JATIYA)
-        }
+        BanglaSessionPool.shared.setLayout(BANGLA_LAYOUT_JATIYA)
     }
 
-    @MainActor
     func applyVoiceEvent(_ ev: VoiceEvent) {
-        let resolvedClient = self.client()
+        let resolvedClient: Any? = self.client()
         guard let textInput = resolvedClient as? IMKTextInput else { return }
         let session = BanglaSessionPool.shared.adopt(controller: self, client: resolvedClient)
         if ev.op == UInt8(BANGLA_VOICE_PREEDIT.rawValue) {
