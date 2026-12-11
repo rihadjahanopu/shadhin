@@ -6,6 +6,18 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 find_package(Fcitx5Core REQUIRED)
+find_package(Fcitx5Utils REQUIRED)
+
+find_path(FCITX5_UTILS_INCLUDE_DIR
+    NAMES fcitx-utils/eventloopinterface.h
+    HINTS
+        /usr/include/Fcitx5/Utils
+        /usr/include/Fcitx5
+)
+
+if(NOT FCITX5_UTILS_INCLUDE_DIR)
+    message(FATAL_ERROR "Fcitx5Utils headers are required but fcitx-utils/eventloopinterface.h was not found")
+endif()
 
 set(BANGLA_FFI_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../core/bangla-ffi" CACHE PATH "Path to bangla-ffi")
 set(BANGLA_FFI_LIB "${CMAKE_CURRENT_SOURCE_DIR}/../../target/release/libbangla_ffi.a" CACHE FILEPATH "Path to libbangla_ffi.a")
@@ -16,10 +28,12 @@ add_library(shadhin MODULE
 
 target_include_directories(shadhin PRIVATE
     "${BANGLA_FFI_ROOT}/include"
+    "${FCITX5_UTILS_INCLUDE_DIR}"
 )
 
 target_link_libraries(shadhin PRIVATE
     Fcitx5::Core
+    Fcitx5::Utils
     "${BANGLA_FFI_LIB}"
     pthread
     dl
