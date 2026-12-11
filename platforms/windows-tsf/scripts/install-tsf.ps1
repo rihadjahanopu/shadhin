@@ -86,7 +86,7 @@ if (-not $UserActivationOnly) {
         & icacls $ConfigDir /grant "*S-1-15-2-1:(OI)(CI)(RX)" /T | Out-Null
         & icacls $ConfigDir /setintegritylevel Low | Out-Null
     } catch {
-        # Best effort for AppContainer config visibility
+        Write-Warning "Could not set AppContainer access on $ConfigDir; AppContainer-hosted apps may not be able to read Shadhin settings. $($_.Exception.Message)"
     }
 }
 
