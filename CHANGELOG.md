@@ -6,7 +6,7 @@ All notable changes to Shadhin will be documented in this file.
 
 ### Fixed
 
-- Support both namespaced and flat Fcitx5 Utils event-loop header layouts.
+- Use the Fcitx5 Utils event API available in Ubuntu 22.04's 5.0.14 headers.
 
 ### Changed
 
