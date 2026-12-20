@@ -50,7 +50,7 @@ GIT_REV := $(shell git rev-parse --short HEAD 2>/dev/null || echo dev)
 # ------------------------------------------------------------------------------
 RELEASE ?= 0
 ifeq ($(origin PROFILE), undefined)
-ifneq ($(filter build-release install install-user dist deb rpm appdir appimage arch-pkg packages build-fcitx5,$(MAKECMDGOALS)),)
+ifneq ($(filter build-release install install-user dist deb rpm appdir appimage arch-pkg packages build-fcitx5 exe,$(MAKECMDGOALS)),)
 PROFILE := release
 else
 PROFILE := debug
@@ -111,6 +111,10 @@ ALLOW_NO_FCITX5 ?= 0
 RPMBUILD ?= rpmbuild
 APPIMAGETOOL ?= appimagetool
 APPIMAGE_RUNTIME ?=
+ISCC ?=
+WIN_TARGET ?= x86_64-pc-windows-msvc
+WIN_ISS := platforms/windows-tsf/installer/Shadhin.iss
+WIN_SETUP_EXE := $(DIST_DIR)/Shadhin-Setup-Windows-x64.exe
 
 # Packaging / Installation Paths
 DESTDIR ?=
@@ -1189,6 +1193,51 @@ packages: dist appdir arch-pkg ## Build all available Linux distro packages on t
 	$(Q)if command -v $(RPMBUILD) >/dev/null 2>&1; then $(MAKE) rpm PROFILE=$(PROFILE) V=$(V); fi
 	$(Q)if command -v $(APPIMAGETOOL) >/dev/null 2>&1 || [ -n "$(APPIMAGE_RUNTIME)" ]; then $(MAKE) appimage PROFILE=$(PROFILE) V=$(V); fi
 	$(Q)$(call log_ok,Available Linux packages staged in $(DIST_DIR))
+
+.PHONY: exe
+exe: ## Build Windows release binaries, FST dict & Inno Setup installer ($(WIN_SETUP_EXE))
+	$(Q)if [ "$(HOST_OS)" != "Windows" ]; then \
+		$(call log_warn,Windows installer (.exe) requires a Windows host with MSVC + Inno Setup 6); \
+		exit 1; \
+	fi
+	$(Q)iscc_bin="$(ISCC)"; \
+	if [ -z "$$iscc_bin" ]; then \
+		if command -v ISCC.exe >/dev/null 2>&1; then \
+			iscc_bin="$$(command -v ISCC.exe)"; \
+		elif command -v iscc >/dev/null 2>&1; then \
+			iscc_bin="$$(command -v iscc)"; \
+		else \
+			for cand in \
+				"/c/Program Files (x86)/Inno Setup 6/ISCC.exe" \
+				"/c/Program Files/Inno Setup 6/ISCC.exe" \
+				"$${LOCALAPPDATA:-}/Programs/Inno Setup 6/ISCC.exe" \
+				"C:/Program Files (x86)/Inno Setup 6/ISCC.exe" \
+				"C:/Program Files/Inno Setup 6/ISCC.exe"; do \
+				if [ -n "$$cand" ] && [ -f "$$cand" ]; then \
+					iscc_bin="$$cand"; \
+					break; \
+				fi; \
+			done; \
+		fi; \
+	fi; \
+	if [ -z "$$iscc_bin" ] || ( ! [ -f "$$iscc_bin" ] && ! command -v "$$iscc_bin" >/dev/null 2>&1 ); then \
+		$(call log_warn,Inno Setup 6 (ISCC.exe) not found -> install with: winget install JRSoftware.InnoSetup); \
+		exit 1; \
+	fi; \
+	win_ver="$$(printf '%s' "$(PROJECT_VERSION)" | tr -d '\r')"; \
+	$(call log_step,Building Windows release binaries ($(WIN_TARGET))...); \
+	$(CARGO) build --release $(CARGO_V) $(CARGO_FLAGS) \
+		-p bangla-windows-tsf -p bangla-gui -p bangla-voice -p bangla-dict-builder \
+		--target $(WIN_TARGET); \
+	$(call log_step,Compiling FST dictionary $(DICT_INPUT) -> target/bn_seed.fst...); \
+	mkdir -p target "$(DIST_DIR)"; \
+	"target/$(WIN_TARGET)/release/bangla-dict-builder.exe" --input "$(DICT_INPUT)" --output "target/bn_seed.fst"; \
+	$(call log_step,Packaging Inno Setup installer -> $(WIN_SETUP_EXE)...); \
+	SHADHIN_VERSION="$$win_ver" "$$iscc_bin" "$(WIN_ISS)"; \
+	if command -v sha256sum >/dev/null 2>&1; then \
+		(cd "$(DIST_DIR)" && sha256sum "Shadhin-Setup-Windows-x64.exe" > "Shadhin-Setup-Windows-x64.exe.sha256"); \
+	fi; \
+	$(call log_ok,Created $(WIN_SETUP_EXE))
 
 .PHONY: clean-local
 clean-local: ## Clean staged binaries/dicts/dist/CMake builds while keeping Cargo cache

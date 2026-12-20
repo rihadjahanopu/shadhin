@@ -28,8 +28,8 @@ use windows::Win32::UI::TextServices::{
     ITfDisplayAttributeProvider_Impl, ITfDocumentMgr, ITfEditSession, ITfKeyEventSink,
     ITfKeyEventSink_Impl, ITfKeystrokeMgr, ITfSource, ITfTextInputProcessorEx,
     ITfTextInputProcessorEx_Impl, ITfTextInputProcessor_Impl, ITfThreadMgr, ITfThreadMgrEventSink,
-    ITfThreadMgrEventSink_Impl, TF_ATTR_INPUT, TF_CT_NONE, TF_DISPLAYATTRIBUTE, TF_ES_READWRITE,
-    TF_ES_SYNC, TF_LS_DOT,
+    ITfThreadMgrEventSink_Impl, TF_ATTR_INPUT, TF_CT_NONE, TF_DISPLAYATTRIBUTE,
+    TF_ES_ASYNCDONTCARE, TF_ES_READWRITE, TF_ES_SYNC, TF_E_SYNCHRONOUS, TF_LS_DOT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 
@@ -174,6 +174,20 @@ impl Drop for BanglaTextService {
     }
 }
 
+/// Executes an edit session synchronously via `TF_ES_SYNC | TF_ES_READWRITE`, falling back to
+/// `TF_ES_ASYNCDONTCARE | TF_ES_READWRITE` only if the host rejects synchronous locks with
+/// `TF_E_SYNCHRONOUS` (seen in Win11 Notepad / RichEdit during layout passes).
+fn request_edit_session(context: &ITfContext, client_id: u32, session: &ITfEditSession) {
+    let res = unsafe { context.RequestEditSession(client_id, session, TF_ES_SYNC | TF_ES_READWRITE) };
+    let needs_async_fallback = matches!(res, Err(ref e) if e.code() == TF_E_SYNCHRONOUS)
+        || matches!(res, Ok(hr) if hr == TF_E_SYNCHRONOUS);
+    if needs_async_fallback {
+        let _ = unsafe {
+            context.RequestEditSession(client_id, session, TF_ES_ASYNCDONTCARE | TF_ES_READWRITE)
+        };
+    }
+}
+
 impl BanglaTextService_Impl {
     fn flush_voice_events_to_focused(&self) {
         let (tm_opt, client_id, tracker, events) = {
@@ -214,13 +228,7 @@ impl BanglaTextService_Impl {
                     let session: ITfEditSession =
                         UndoLastVoiceEditSession::new(context.clone(), n_u16, Rc::clone(&tracker))
                             .into();
-                    let _ = unsafe {
-                        context.RequestEditSession(
-                            client_id,
-                            &session,
-                            TF_ES_SYNC | TF_ES_READWRITE,
-                        )
-                    };
+                    request_edit_session(&context, client_id, &session);
                 }
                 continue;
             }
@@ -262,9 +270,7 @@ impl BanglaTextService_Impl {
                 Rc::clone(&tracker),
             )
             .into();
-            let _ = unsafe {
-                context.RequestEditSession(client_id, &session, TF_ES_SYNC | TF_ES_READWRITE)
-            };
+            request_edit_session(&context, client_id, &session);
         }
     }
     fn activate_internal(&self, thread_mgr: Option<&ITfThreadMgr>, tid: u32) -> Result<()> {
@@ -337,6 +343,7 @@ impl BanglaTextService_Impl {
             st.last_voice_utf16_len = 0;
             if let Ok(mut t) = st.tracker.try_borrow_mut() {
                 t.active = None;
+                t.inline_preedit_u16.clear();
             }
             if let Some(popup) = &st.popup {
                 popup.hide();
@@ -371,6 +378,7 @@ impl ITfTextInputProcessor_Impl for BanglaTextService_Impl {
         }
         if let Ok(mut t) = st.tracker.try_borrow_mut() {
             t.active = None;
+            t.inline_preedit_u16.clear();
         }
         st.popup = None;
 
@@ -458,6 +466,25 @@ impl ITfKeyEventSink_Impl for BanglaTextService_Impl {
         let Some(ev) = vk_to_key_event(vk, shift, ctrl, alt, win, caps, true) else {
             return Ok(BOOL(0));
         };
+        // In inline RichEdit mode, moving the caret with Left/Right commits the already-shaped
+        // word cleanly without swallowing the navigation key or leaving stale preedit offsets.
+        if matches!(ev.code, bangla_core::KeyCode::Left | bangla_core::KeyCode::Right) {
+            let has_inline = st
+                .tracker
+                .try_borrow()
+                .map(|t| !t.inline_preedit_u16.is_empty())
+                .unwrap_or(false);
+            if has_inline {
+                st.engine.reset();
+                if let Ok(mut t) = st.tracker.try_borrow_mut() {
+                    t.inline_preedit_u16.clear();
+                }
+                if let Some(popup) = &st.popup {
+                    popup.hide();
+                }
+            }
+            return Ok(BOOL(0));
+        }
         // Avoid consuming navigation/Enter/Backspace/Space or non-composition punctuation when idle.
         let might_consume = match ev.code {
             bangla_core::KeyCode::Char => {
@@ -541,7 +568,7 @@ impl ITfKeyEventSink_Impl for BanglaTextService_Impl {
             let has_active_comp = st
                 .tracker
                 .try_borrow()
-                .map(|t| t.active.is_some())
+                .map(|t| t.active.is_some() || !t.inline_preedit_u16.is_empty())
                 .unwrap_or(false);
             let needs_edit_session =
                 !action.commit.is_empty() || !action.preedit.is_empty() || has_active_comp;
@@ -564,9 +591,7 @@ impl ITfKeyEventSink_Impl for BanglaTextService_Impl {
                 Rc::clone(&tracker),
             )
             .into();
-            let _ = unsafe {
-                context.RequestEditSession(client_id, &session, TF_ES_SYNC | TF_ES_READWRITE)
-            };
+            request_edit_session(&context, client_id, &session);
         }
 
         let rect = tracker

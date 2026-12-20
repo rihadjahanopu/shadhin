@@ -3,7 +3,7 @@ use std::sync::Arc;
 use image::codecs::ico::{IcoEncoder, IcoFrame};
 use image::{ColorType, RgbaImage};
 use resvg::tiny_skia::{Pixmap, Transform};
-use resvg::usvg::{Options, Tree};
+use resvg::usvg::{Options, Resolvers, Tree};
 
 /// Master pure-vector Shadhin logo embedded across desktop, tray, UI chrome, and window icons.
 pub const SHADHIN_SVG: &[u8] = include_bytes!("../../../data/icons/shadhin.svg");
@@ -16,7 +16,8 @@ pub const SHADHIN_SVG: &[u8] = include_bytes!("../../../data/icons/shadhin.svg")
 pub fn render_shadhin_rgba(size: u32, mode_dot: Option<bool>) -> Result<Vec<u8>, String> {
     let px = size.max(16);
     let opts = Options::default();
-    let tree = Tree::from_data(SHADHIN_SVG, &opts).map_err(|e| e.to_string())?;
+    let resolvers = Resolvers::default();
+    let tree = Tree::from_data(SHADHIN_SVG, &opts, &resolvers).map_err(|e| e.to_string())?;
     let mut pixmap =
         Pixmap::new(px, px).ok_or_else(|| "Unable to allocate RGBA pixmap".to_owned())?;
 

@@ -1,19 +1,28 @@
 //! COM CLSID registry registration, TSF language profiles, and AppContainer category tags.
 
 use windows::core::{BOOL, GUID, PCSTR, PCWSTR};
-use windows::Win32::Foundation::{FreeLibrary, E_FAIL, HMODULE, MAX_PATH};
-use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
+use windows::Win32::Foundation::{FreeLibrary, E_FAIL, HMODULE, MAX_PATH, S_FALSE, S_OK};
+use windows::Win32::System::Com::{
+    CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
+    COINIT_APARTMENTTHREADED,
+};
 use windows::Win32::System::LibraryLoader::{GetModuleFileNameW, GetProcAddress, LoadLibraryW};
 use windows::Win32::System::Registry::{
-    RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegSetValueExW, HKEY, HKEY_CLASSES_ROOT,
-    KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ,
+    RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW,
+    RegSetValueExW, HKEY, HKEY_CLASSES_ROOT, HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE,
+    KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ, REG_VALUE_TYPE,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::HKL;
+use windows::Win32::UI::Input::KeyboardAndMouse::{LoadKeyboardLayoutW, HKL, KLF_ACTIVATE};
 use windows::Win32::UI::TextServices::{
     CLSID_TF_CategoryMgr, CLSID_TF_InputProcessorProfiles, ITfCategoryMgr,
     ITfInputProcessorProfileMgr, GUID_TFCAT_DISPLAYATTRIBUTEPROVIDER,
     GUID_TFCAT_TIPCAP_IMMERSIVESUPPORT, GUID_TFCAT_TIPCAP_SECUREMODE,
     GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT, GUID_TFCAT_TIPCAP_UIELEMENTENABLED, GUID_TFCAT_TIP_KEYBOARD,
+    TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE, TF_IPPMF_ENABLEPROFILE, TF_IPPMF_FORSESSION,
+    TF_PROFILETYPE_INPUTPROCESSOR,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    SystemParametersInfoW, SPIF_SENDCHANGE, SPIF_UPDATEINIFILE, SPI_SETDEFAULTINPUTLANG,
 };
 
 use crate::keymap::{
@@ -154,6 +163,52 @@ pub fn register_server(hmodule: HMODULE) -> windows::core::Result<()> {
     Ok(())
 }
 
+/// Immediately switches the active interactive desktop session to Shadhin (`bn-BD`) without
+/// requiring the user to press `Win+Space`. Intended to be run under the interactive user token
+/// (e.g. via `rundll32.exe bangla_windows_tsf.dll,ActivateShadhinProfile`).
+pub fn activate_profile_for_session() -> windows::core::Result<()> {
+    struct ComGuard(bool);
+    impl Drop for ComGuard {
+        fn drop(&mut self) {
+            if self.0 {
+                unsafe { CoUninitialize() };
+            }
+        }
+    }
+
+    let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+    let _com_guard = ComGuard(hr == S_OK || hr == S_FALSE);
+
+    activate_tip_profile(true);
+
+    unsafe {
+        let profile_mgr: ITfInputProcessorProfileMgr =
+            CoCreateInstance(&CLSID_TF_InputProcessorProfiles, None, CLSCTX_INPROC_SERVER)?;
+        profile_mgr.ActivateProfile(
+            TF_PROFILETYPE_INPUTPROCESSOR,
+            LANGID_BN_BD,
+            &CLSID_BANGLA_TIP,
+            &GUID_BANGLA_PROFILE_PHONETIC,
+            HKL::default(),
+            TF_IPPMF_FORSESSION | TF_IPPMF_ENABLEPROFILE | TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE,
+        )?;
+
+        let klid_w = to_wide_nul(&format!("{LANGID_BN_BD:08X}"));
+        if let Ok(mut hkl) = LoadKeyboardLayoutW(PCWSTR(klid_w.as_ptr()), KLF_ACTIVATE) {
+            if !hkl.0.is_null() {
+                let _ = SystemParametersInfoW(
+                    SPI_SETDEFAULTINPUTLANG,
+                    0,
+                    Some((&mut hkl as *mut HKL).cast::<core::ffi::c_void>()),
+                    SPIF_UPDATEINIFILE | SPIF_SENDCHANGE,
+                );
+            }
+        }
+    }
+
+    Ok(())
+}
+
 /// Enables/selects (or removes) the `bn-BD` TSF keyboard profile via `input.dll` so users can
 /// press `F12` right away without visiting Windows Language Settings.
 fn activate_tip_profile(install: bool) {
@@ -190,7 +245,70 @@ fn activate_tip_profile(install: bool) {
     }
 }
 
+fn clear_input_method_override_if_ours() {
+    let tip_desc = format!(
+        "{:04X}:{}{}",
+        LANGID_BN_BD,
+        format_guid(CLSID_BANGLA_TIP_BYTES),
+        format_guid(GUID_BANGLA_PROFILE_PHONETIC_BYTES)
+    );
+    let subkey_w = to_wide_nul(r"Control Panel\International\User Profile");
+    let value_w = to_wide_nul("InputMethodOverride");
+    unsafe {
+        let mut hkey = HKEY::default();
+        if RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            PCWSTR(subkey_w.as_ptr()),
+            Some(0),
+            KEY_QUERY_VALUE | KEY_SET_VALUE,
+            &mut hkey,
+        )
+        .0 != 0
+        {
+            return;
+        }
+        let mut val_type = REG_VALUE_TYPE::default();
+        let mut cb_data = 0u32;
+        let query_ok = RegQueryValueExW(
+            hkey,
+            PCWSTR(value_w.as_ptr()),
+            None,
+            Some(&mut val_type),
+            None,
+            Some(&mut cb_data),
+        )
+        .0 == 0;
+        if query_ok && val_type == REG_SZ && cb_data >= 2 && cb_data <= 1024 {
+            let mut buf = vec![0u16; (cb_data as usize).div_ceil(2)];
+            let mut read_len = (buf.len() * 2) as u32;
+            if RegQueryValueExW(
+                hkey,
+                PCWSTR(value_w.as_ptr()),
+                None,
+                Some(&mut val_type),
+                Some(buf.as_mut_ptr().cast::<u8>()),
+                Some(&mut read_len),
+            )
+            .0 == 0
+            {
+                let units = (read_len as usize / 2).min(buf.len());
+                let trimmed = &buf[..units];
+                let end = trimmed
+                    .iter()
+                    .position(|&c| c == 0)
+                    .unwrap_or(trimmed.len());
+                let current = String::from_utf16_lossy(&trimmed[..end]);
+                if current.eq_ignore_ascii_case(&tip_desc) {
+                    let _ = RegDeleteValueW(hkey, PCWSTR(value_w.as_ptr()));
+                }
+            }
+        }
+        let _ = RegCloseKey(hkey);
+    }
+}
+
 pub fn unregister_server() -> windows::core::Result<()> {
+    clear_input_method_override_if_ours();
     activate_tip_profile(false);
     unsafe {
         if let Ok(cat_mgr) =

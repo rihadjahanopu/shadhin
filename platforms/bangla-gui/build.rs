@@ -57,6 +57,47 @@ fn collect_search_dirs(target_arch: &str) -> Vec<PathBuf> {
     dirs
 }
 
+fn find_windows_rc_exe() -> Option<PathBuf> {
+    if std::process::Command::new("rc.exe")
+        .arg("/?")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok()
+    {
+        return Some(PathBuf::from("rc.exe"));
+    }
+    let sdk_arch = match env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
+        Ok("aarch64") => "arm64",
+        Ok("x86") => "x86",
+        _ => "x64",
+    };
+    let mut roots = Vec::new();
+    if let Some(dir) = env::var_os("WindowsSdkDir") {
+        roots.push(PathBuf::from(dir).join("bin"));
+    }
+    roots.push(PathBuf::from(r"C:\Program Files (x86)\Windows Kits\10\bin"));
+    roots.push(PathBuf::from(r"C:\Program Files\Windows Kits\10\bin"));
+
+    let mut candidates = Vec::new();
+    for root in roots {
+        let direct = root.join(sdk_arch).join("rc.exe");
+        if direct.is_file() {
+            candidates.push(direct);
+        }
+        if let Ok(entries) = fs::read_dir(&root) {
+            for entry in entries.flatten() {
+                let p = entry.path().join(sdk_arch).join("rc.exe");
+                if p.is_file() {
+                    candidates.push(p);
+                }
+            }
+        }
+    }
+    candidates.sort();
+    candidates.pop()
+}
+
 fn embed_windows_icon() {
     println!("cargo:rerun-if-changed=res/shadhin.rc");
     println!("cargo:rerun-if-changed=../windows-tsf/res/shadhin.ico");
@@ -72,14 +113,20 @@ fn embed_windows_icon() {
 
     if target_env == "msvc" {
         let res_out = PathBuf::from(out_dir).join("shadhin.res");
-        if let Ok(st) = std::process::Command::new("rc.exe")
+        let rc_tool = find_windows_rc_exe().unwrap_or_else(|| PathBuf::from("rc.exe"));
+        match std::process::Command::new(rc_tool)
             .arg("/fo")
             .arg(&res_out)
             .arg(&rc_file)
             .status()
-            && st.success()
         {
-            println!("cargo:rustc-link-arg-bin=shadhin={}", res_out.display());
+            Ok(st) if st.success() => {
+                println!("cargo:rustc-link-arg-bin=shadhin={}", res_out.display());
+            }
+            Ok(_) => println!("cargo:warning=rc.exe failed to compile shadhin.rc"),
+            Err(_) => {
+                println!("cargo:warning=rc.exe not found; PE icon resource ID 1 was not embedded")
+            }
         }
     } else if target_env == "gnu" {
         let obj_out = PathBuf::from(out_dir).join("shadhin_res.o");

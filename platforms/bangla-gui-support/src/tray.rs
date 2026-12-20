@@ -155,6 +155,7 @@ impl TrayController {
         let icon = build_badge_icon(bangla_mode);
         let tray = TrayIconBuilder::new()
             .with_menu(Box::new(menu))
+            .with_menu_on_left_click(false)
             .with_tooltip(format_tooltip(bangla_mode, layout))
             .with_icon(icon)
             .build()

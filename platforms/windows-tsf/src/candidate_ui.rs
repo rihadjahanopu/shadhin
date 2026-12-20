@@ -25,6 +25,7 @@ struct PopupState {
     candidates: Vec<String>,
     selected: usize,
     dpi: u32,
+    last_anchor: RECT,
 }
 
 pub struct CandidateWindow {
@@ -51,6 +52,12 @@ impl CandidateWindow {
             candidates: Vec::new(),
             selected: 0,
             dpi: 96,
+            last_anchor: RECT {
+                left: 100,
+                top: 100,
+                right: 100,
+                bottom: 124,
+            },
         }));
         let state_ptr = &*state as *const RefCell<PopupState> as *const core::ffi::c_void;
 
@@ -101,25 +108,42 @@ impl CandidateWindow {
             }
         };
 
-        if let Ok(mut guard) = self.state.try_borrow_mut() {
+        let anchor_valid = anchor.left != 0
+            || anchor.top != 0
+            || anchor.right != 0
+            || anchor.bottom != 0;
+        let effective_anchor = if let Ok(mut guard) = self.state.try_borrow_mut() {
             guard.candidates = candidates.to_vec();
             guard.selected = selected;
             guard.dpi = dpi;
-        }
+            if anchor_valid {
+                guard.last_anchor = anchor;
+            }
+            guard.last_anchor
+        } else if anchor_valid {
+            anchor
+        } else {
+            RECT {
+                left: 100,
+                top: 100,
+                right: 100,
+                bottom: 124,
+            }
+        };
 
         let row_h = ((26 * dpi) / 96) as i32;
         let width = ((240 * dpi) / 96) as i32;
         let height = (candidates.len() as i32 * row_h) + ((8 * dpi) / 96) as i32;
         let gap = ((4 * dpi) / 96) as i32;
 
-        let mut x = anchor.left;
-        let mut y = anchor.bottom + gap;
+        let mut x = effective_anchor.left;
+        let mut y = effective_anchor.bottom + gap;
 
         unsafe {
             let monitor = MonitorFromPoint(
                 POINT {
-                    x: anchor.left,
-                    y: anchor.bottom,
+                    x: effective_anchor.left,
+                    y: effective_anchor.bottom,
                 },
                 MONITOR_DEFAULTTONEAREST,
             );
@@ -129,8 +153,8 @@ impl CandidateWindow {
             };
             if GetMonitorInfoW(monitor, &mut mi).as_bool() {
                 let work = mi.rcWork;
-                if y + height > work.bottom && anchor.top - height - gap >= work.top {
-                    y = anchor.top - height - gap;
+                if y + height > work.bottom && effective_anchor.top - height - gap >= work.top {
+                    y = effective_anchor.top - height - gap;
                 }
                 let max_x = (work.right - width).max(work.left);
                 let max_y = (work.bottom - height).max(work.top);

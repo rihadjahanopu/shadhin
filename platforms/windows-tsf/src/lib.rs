@@ -14,18 +14,21 @@ mod register;
 #[cfg(windows)]
 mod dll_exports {
     use core::ffi::c_void;
+    use std::panic::{catch_unwind, AssertUnwindSafe};
     use std::sync::atomic::{AtomicIsize, Ordering};
 
-    use windows::core::{Interface, BOOL, GUID, HRESULT};
+    use windows::core::{Interface, BOOL, GUID, HRESULT, PCSTR};
     use windows::Win32::Foundation::{
-        CLASS_E_CLASSNOTAVAILABLE, E_FAIL, E_POINTER, HINSTANCE, HMODULE, S_FALSE, S_OK,
+        CLASS_E_CLASSNOTAVAILABLE, E_FAIL, E_POINTER, HINSTANCE, HMODULE, HWND, S_FALSE, S_OK,
     };
     use windows::Win32::System::Com::IClassFactory;
     use windows::Win32::System::LibraryLoader::DisableThreadLibraryCalls;
     use windows::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 
     use crate::com::{BanglaClassFactory, ACTIVE_COM_OBJECTS};
-    use crate::register::{register_server, unregister_server, CLSID_BANGLA_TIP};
+    use crate::register::{
+        activate_profile_for_session, register_server, unregister_server, CLSID_BANGLA_TIP,
+    };
 
     static MODULE_HANDLE: AtomicIsize = AtomicIsize::new(0);
 
@@ -51,43 +54,66 @@ mod dll_exports {
         riid: *const GUID,
         ppv: *mut *mut c_void,
     ) -> HRESULT {
-        if rclsid.is_null() || riid.is_null() || ppv.is_null() {
-            return E_POINTER;
-        }
-        unsafe {
-            *ppv = core::ptr::null_mut();
-            if *rclsid != CLSID_BANGLA_TIP {
-                return CLASS_E_CLASSNOTAVAILABLE;
+        catch_unwind(AssertUnwindSafe(|| {
+            if rclsid.is_null() || riid.is_null() || ppv.is_null() {
+                return E_POINTER;
             }
-            let hinst = HINSTANCE(MODULE_HANDLE.load(Ordering::SeqCst) as *mut c_void);
-            let factory: IClassFactory = BanglaClassFactory::new(hinst).into();
-            factory.query(&*riid, ppv)
-        }
+            unsafe {
+                *ppv = core::ptr::null_mut();
+                if *rclsid != CLSID_BANGLA_TIP {
+                    return CLASS_E_CLASSNOTAVAILABLE;
+                }
+                let hinst = HINSTANCE(MODULE_HANDLE.load(Ordering::SeqCst) as *mut c_void);
+                let factory: IClassFactory = BanglaClassFactory::new(hinst).into();
+                factory.query(&*riid, ppv)
+            }
+        }))
+        .unwrap_or(E_FAIL)
     }
 
     #[no_mangle]
     pub extern "system" fn DllCanUnloadNow() -> HRESULT {
-        if ACTIVE_COM_OBJECTS.load(Ordering::Relaxed) == 0 {
-            S_OK
-        } else {
-            S_FALSE
-        }
+        catch_unwind(AssertUnwindSafe(|| {
+            if ACTIVE_COM_OBJECTS.load(Ordering::Relaxed) == 0 {
+                S_OK
+            } else {
+                S_FALSE
+            }
+        }))
+        .unwrap_or(S_FALSE)
     }
 
     #[no_mangle]
     pub extern "system" fn DllRegisterServer() -> HRESULT {
-        let hmod = HMODULE(MODULE_HANDLE.load(Ordering::SeqCst) as *mut c_void);
-        match register_server(hmod) {
-            Ok(()) => S_OK,
-            Err(_) => E_FAIL,
-        }
+        catch_unwind(AssertUnwindSafe(|| {
+            let hmod = HMODULE(MODULE_HANDLE.load(Ordering::SeqCst) as *mut c_void);
+            match register_server(hmod) {
+                Ok(()) => S_OK,
+                Err(_) => E_FAIL,
+            }
+        }))
+        .unwrap_or(E_FAIL)
     }
 
     #[no_mangle]
     pub extern "system" fn DllUnregisterServer() -> HRESULT {
-        match unregister_server() {
+        catch_unwind(AssertUnwindSafe(|| match unregister_server() {
             Ok(()) => S_OK,
             Err(_) => E_FAIL,
-        }
+        }))
+        .unwrap_or(E_FAIL)
+    }
+
+    /// `rundll32.exe` entrypoint to switch the current interactive user session to Shadhin.
+    #[no_mangle]
+    pub extern "system" fn ActivateShadhinProfile(
+        _hwnd: HWND,
+        _hinst: HINSTANCE,
+        _cmdline: PCSTR,
+        _cmd_show: i32,
+    ) {
+        let _ = catch_unwind(AssertUnwindSafe(|| {
+            let _ = activate_profile_for_session();
+        }));
     }
 }

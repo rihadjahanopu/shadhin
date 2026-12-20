@@ -34,7 +34,6 @@ OutputBaseFilename=Shadhin-Setup-Windows-x64
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
-WizardResizable=yes
 DisableProgramGroupPage=yes
 
 [Languages]
@@ -71,7 +70,8 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 Filename: "icacls.exe"; Parameters: """{app}"" /grant ""*S-1-15-2-1:(OI)(CI)(RX)"" /T"; Flags: runhidden waituntilterminated; StatusMsg: "Applying UWP/AppContainer read permissions..."
 Filename: "icacls.exe"; Parameters: """{app}\bangla_windows_tsf.dll"" /setintegritylevel Low"; Flags: runhidden waituntilterminated; StatusMsg: "Setting Low Mandatory Level integrity on TSF DLL..."
 Filename: "regsvr32.exe"; Parameters: "/s ""{app}\bangla_windows_tsf.dll"""; Flags: runhidden waituntilterminated; StatusMsg: "Registering Shadhin TSF COM service..."
-Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\install-tsf.ps1"" -UserActivationOnly -SkipGuiLaunch -SkipRunKey"; Tasks: activateim; Flags: runasoriginaluser runhidden waituntilterminated; StatusMsg: "Enabling Shadhin keyboard layout for current user..."
+Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\install-tsf.ps1"" -UserActivationOnly -SkipGuiLaunch -SkipRunKey -SkipUserActivation"; Flags: runasoriginaluser runhidden waituntilterminated; StatusMsg: "Applying AppContainer permissions for Shadhin settings..."
+Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\install-tsf.ps1"" -UserActivationOnly -SkipGuiLaunch -SkipRunKey -SkipConfigAcl"; Tasks: activateim; Flags: runasoriginaluser runhidden waituntilterminated; StatusMsg: "Enabling and switching to Shadhin keyboard layout..."
 Filename: "{app}\shadhin.exe"; Parameters: "--tray"; Description: "Launch Shadhin tray now (Press F12 anywhere to type বাংলা)"; Flags: nowait postinstall runasoriginaluser skipifsilent
 Filename: "{app}\shadhin.exe"; Parameters: "--tray"; Flags: nowait runasoriginaluser skipifnotsilent
 
@@ -79,14 +79,54 @@ Filename: "{app}\shadhin.exe"; Parameters: "--tray"; Flags: nowait runasoriginal
 Filename: "taskkill.exe"; Parameters: "/F /IM shadhin.exe"; Flags: runhidden waituntilterminated; RunOnceId: "KillShadhinTray"
 Filename: "regsvr32.exe"; Parameters: "/s /u ""{app}\bangla_windows_tsf.dll"""; Flags: runhidden waituntilterminated; RunOnceId: "UnregisterShadhinTSF"
 
+[UninstallDelete]
+Type: files; Name: "{app}\bangla_windows_tsf.dll.old-*"
+
 [Code]
+function GetTickCount: DWORD; external 'GetTickCount@kernel32.dll stdcall';
+
+procedure CleanupOldTsfDlls(AppDir: String);
+var
+  FindRec: TFindRec;
+begin
+  if FindFirst(AddBackslash(AppDir) + 'bangla_windows_tsf.dll.old-*', FindRec) then
+  begin
+    try
+      repeat
+        DeleteFile(AddBackslash(AppDir) + FindRec.Name);
+      until not FindNext(FindRec);
+    finally
+      FindClose(FindRec);
+    end;
+  end;
+end;
+
+procedure MoveLockedTsfDllAside(AppDir: String);
+var
+  DllPath: String;
+  BackupPath: String;
+begin
+  DllPath := AddBackslash(AppDir) + 'bangla_windows_tsf.dll';
+  if not FileExists(DllPath) then
+    Exit;
+  if DeleteFile(DllPath) then
+    Exit;
+  { NTFS lets us rename a mapped in-use DLL so the new DLL installs immediately without reboot. }
+  BackupPath := DllPath + '.old-' + IntToStr(GetTickCount);
+  RenameFile(DllPath, BackupPath);
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   ResultCode: Integer;
+  AppDir: String;
 begin
   if CurStep = ssInstall then
   begin
     Exec('taskkill.exe', '/F /IM bangla-gui.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
     Exec('taskkill.exe', '/F /IM shadhin.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    AppDir := ExpandConstant('{app}');
+    CleanupOldTsfDlls(AppDir);
+    MoveLockedTsfDllAside(AppDir);
   end;
 end;

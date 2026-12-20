@@ -1,3 +1,5 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod app_state;
 mod emoji_picker;
 mod layout_viewer;
@@ -24,13 +26,34 @@ use crate::app_state::{
     open_layout_viewer, open_or_focus_settings, toggle_top_bar_window,
 };
 
+#[cfg(all(target_os = "windows", not(debug_assertions)))]
+fn attach_parent_console_if_needed() {
+    const STD_OUTPUT_HANDLE: u32 = -11i32 as u32;
+    const ATTACH_PARENT_PROCESS: u32 = u32::MAX;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetStdHandle(n_std_handle: u32) -> isize;
+        fn AttachConsole(dw_process_id: u32) -> i32;
+    }
+    // Preserve redirected stdout (pipes/files); only attach when launched interactively with no handle.
+    unsafe {
+        if GetStdHandle(STD_OUTPUT_HANDLE) == 0 {
+            let _ = AttachConsole(ATTACH_PARENT_PROCESS);
+        }
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--version" || a == "-V") {
+        #[cfg(all(target_os = "windows", not(debug_assertions)))]
+        attach_parent_console_if_needed();
         println!("shadhin {}", env!("CARGO_PKG_VERSION"));
         return;
     }
     if args.iter().any(|a| a == "--doctor") {
+        #[cfg(all(target_os = "windows", not(debug_assertions)))]
+        attach_parent_console_if_needed();
         migrate_legacy_config_if_needed();
         let report = bangla_gui_support::doctor::ShadhinDoctorReport::collect(None);
         if args.iter().any(|a| a == "--json") {

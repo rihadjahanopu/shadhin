@@ -842,6 +842,7 @@ impl PhoneticTransliterator {
         let short_syllable = input.len() <= 3 && ranked_dict.is_empty();
         let explicit_exact_primary =
             has_explicit_avro_marker(input) && dict.exact_freq(&primary).is_some();
+        let explicit_hasanta = input.contains(",,");
         let pure_conjunct_stem = is_pure_conjunct_stem(&primary);
         let explicit_initial_o = input.starts_with('o')
             && primary.starts_with('অ')
@@ -850,6 +851,7 @@ impl PhoneticTransliterator {
             || single_rule
             || short_syllable
             || explicit_exact_primary
+            || explicit_hasanta
             || pure_conjunct_stem
             || explicit_initial_o;
 
@@ -1170,6 +1172,31 @@ fn generate_phonetic_variants(
         }
     }
 
+    // Unjoin auto-conjuncts (`্` -> split) BEFORE Stage 1/2 phonetic equivalence expansion so
+    // stems like `debjani` (`দেব্জানি` -> `দেবজানি`) can expand `জ->য` + `ি->ী` into `দেবযানী`
+    // without getting starved by `MAX_VARIANTS`.
+    if primary.contains(HASANTA) {
+        let mut rest_idx = 0usize;
+        while let Some(pos) = primary[rest_idx..].find(HASANTA) {
+            if out.len() >= MAX_VARIANTS {
+                break;
+            }
+            let abs = rest_idx + pos;
+            let mut unjoined = String::with_capacity(primary.len());
+            unjoined.push_str(&primary[..abs]);
+            unjoined.push_str(&primary[abs + HASANTA.len_utf8()..]);
+            push_variant(&mut out, &mut seen, unjoined.clone());
+            // Also handle `ট`/`ত` equivalence after unjoining (e.g., `ekTa` -> `একটা`, `Kolkata` -> `কলকাতা`).
+            if unjoined.contains('ত') {
+                push_variant(&mut out, &mut seen, unjoined.replacen('ত', "ট", 1));
+            }
+            rest_idx = abs + HASANTA.len_utf8();
+        }
+        if primary.matches(HASANTA).count() >= 2 && out.len() < MAX_VARIANTS {
+            push_variant(&mut out, &mut seen, primary.replace(HASANTA, ""));
+        }
+    }
+
     // Single-substitution phonetic equivalences covering common Bengali orthography ambiguities.
     let pairs: &[(&str, &str)] = &[
         ("স", "শ"),
@@ -1284,30 +1311,6 @@ fn generate_phonetic_variants(
             if out.len() < MAX_VARIANTS {
                 push_variant(&mut out, &mut seen, format!("{stem}ী"));
             }
-        }
-    }
-
-    // Unjoin auto-conjuncts (`্` -> split) when a word has separate consonants in Dict
-    // (e.g. `kinte` -> `কিনতে`, `ekTa` -> `একটা`, `Kolkata` -> `কলকাতা`, `amra` -> `আমরা`).
-    if primary.contains(HASANTA) {
-        let mut rest_idx = 0usize;
-        while let Some(pos) = primary[rest_idx..].find(HASANTA) {
-            if out.len() >= MAX_VARIANTS {
-                break;
-            }
-            let abs = rest_idx + pos;
-            let mut unjoined = String::with_capacity(primary.len());
-            unjoined.push_str(&primary[..abs]);
-            unjoined.push_str(&primary[abs + HASANTA.len_utf8()..]);
-            push_variant(&mut out, &mut seen, unjoined.clone());
-            // Also handle `ট`/`ত` equivalence after unjoining (e.g., `ekTa` -> `একটা`, `Kolkata` -> `কলকাতা`).
-            if unjoined.contains('ত') {
-                push_variant(&mut out, &mut seen, unjoined.replacen('ত', "ট", 1));
-            }
-            rest_idx = abs + HASANTA.len_utf8();
-        }
-        if primary.matches(HASANTA).count() >= 2 && out.len() < MAX_VARIANTS {
-            push_variant(&mut out, &mut seen, primary.replace(HASANTA, ""));
         }
     }
 
@@ -1453,6 +1456,30 @@ mod tests {
         assert_eq!(
             tr.candidates("baRi", &dict, 5).first().map(String::as_str),
             Some("বাড\u{09BC}ি")
+        );
+
+        // Auto-conjunct unjoin runs before equivalence/vowel expansion so `debjani` finds `দেবযানী`.
+        let debjani_cands = tr.candidates("debjani", &dict, 9);
+        assert!(
+            debjani_cands.iter().any(|c| c == "দেবযানী"),
+            "expected দেবযানী in debjani candidates: {debjani_cands:?}"
+        );
+        assert!(
+            debjani_cands.iter().any(|c| c == "দেব্জানি"),
+            "expected দেব্জানি preserved in debjani candidates: {debjani_cands:?}"
+        );
+        assert_eq!(
+            tr.candidates("sobji", &dict, 5).first().map(String::as_str),
+            Some("সবজি")
+        );
+        let kobja_cands = tr.candidates("kobja", &dict, 5);
+        assert!(kobja_cands.iter().any(|c| c == "কব্জা"));
+        assert!(kobja_cands.iter().any(|c| c == "কবজা"));
+        assert_eq!(
+            tr.candidates("deb,,jani", &dict, 5)
+                .first()
+                .map(String::as_str),
+            Some("দেব্জানি")
         );
     }
 
