@@ -108,10 +108,8 @@ impl CandidateWindow {
             }
         };
 
-        let anchor_valid = anchor.left != 0
-            || anchor.top != 0
-            || anchor.right != 0
-            || anchor.bottom != 0;
+        let anchor_valid =
+            anchor.left != 0 || anchor.top != 0 || anchor.right != 0 || anchor.bottom != 0;
         let effective_anchor = if let Ok(mut guard) = self.state.try_borrow_mut() {
             guard.candidates = candidates.to_vec();
             guard.selected = selected;

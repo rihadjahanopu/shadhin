@@ -178,7 +178,8 @@ impl Drop for BanglaTextService {
 /// `TF_ES_ASYNCDONTCARE | TF_ES_READWRITE` only if the host rejects synchronous locks with
 /// `TF_E_SYNCHRONOUS` (seen in Win11 Notepad / RichEdit during layout passes).
 fn request_edit_session(context: &ITfContext, client_id: u32, session: &ITfEditSession) {
-    let res = unsafe { context.RequestEditSession(client_id, session, TF_ES_SYNC | TF_ES_READWRITE) };
+    let res =
+        unsafe { context.RequestEditSession(client_id, session, TF_ES_SYNC | TF_ES_READWRITE) };
     let needs_async_fallback = matches!(res, Err(ref e) if e.code() == TF_E_SYNCHRONOUS)
         || matches!(res, Ok(hr) if hr == TF_E_SYNCHRONOUS);
     if needs_async_fallback {
@@ -468,7 +469,10 @@ impl ITfKeyEventSink_Impl for BanglaTextService_Impl {
         };
         // In inline RichEdit mode, moving the caret with Left/Right commits the already-shaped
         // word cleanly without swallowing the navigation key or leaving stale preedit offsets.
-        if matches!(ev.code, bangla_core::KeyCode::Left | bangla_core::KeyCode::Right) {
+        if matches!(
+            ev.code,
+            bangla_core::KeyCode::Left | bangla_core::KeyCode::Right
+        ) {
             let has_inline = st
                 .tracker
                 .try_borrow()
