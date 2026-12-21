@@ -2,36 +2,53 @@ name-template: 'v$RESOLVED_VERSION — Shadhin Release'
 tag-template: 'v$RESOLVED_VERSION'
 categories:
   - title: 'Core Engine, FFI & Phonetics'
-    labels:
-      - 'core-ime'
+    when:
+      labels:
+        - 'core-ime'
   - title: 'Offline Bengali Voice & pure_nn'
-    labels:
-      - 'voice-engine'
+    when:
+      labels:
+        - 'voice-engine'
   - title: 'Cross-Platform IME Adapters & Installers'
-    labels:
-      - 'linux-adapters'
-      - 'windows-tsf'
-      - 'macos-imk'
+    when:
+      labels:
+        - 'linux-adapters'
+        - 'windows-tsf'
+        - 'macos-imk'
   - title: 'Shadhin GUI & Layout Viewer'
-    labels:
-      - 'gui'
+    when:
+      labels:
+        - 'gui'
   - title: 'Performance & Benchmarks'
-    labels:
-      - 'benchmarks'
+    when:
+      labels:
+        - 'benchmarks'
   - title: 'Security, CI & Maintenance'
-    labels:
-      - 'ci'
-      - 'security'
-      - 'dependencies'
-change-template: '- $TITLE by @$AUTHOR in #$NUMBER'
-version-resolver:
-  major:
-    labels: ['major']
-  minor:
-    labels: ['minor', 'enhancement']
-  patch:
-    labels: ['patch', 'bug']
-  default: patch
+    when:
+      labels:
+        - 'ci'
+        - 'security'
+        - 'dependencies'
+  - type: 'version-resolver'
+    semver-increment: 'major'
+    when:
+      labels:
+        - 'major'
+  - type: 'version-resolver'
+    semver-increment: 'minor'
+    when:
+      labels:
+        - 'minor'
+        - 'enhancement'
+  - type: 'version-resolver'
+    semver-increment: 'patch'
+    when:
+      labels:
+        - 'patch'
+        - 'bug'
+  - type: 'version-resolver'
+    semver-increment: 'patch'
+change-template: '- $CHANGE_TITLE by @$CHANGE_AUTHOR in $CHANGE_REFERENCE'
 template: |
   ## Highlights
 
