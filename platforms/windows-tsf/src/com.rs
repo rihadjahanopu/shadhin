@@ -595,7 +595,7 @@ impl ITfKeyEventSink_Impl for BanglaTextService_Impl {
                 Rc::clone(&tracker),
             )
             .into();
-            request_edit_session(&context, client_id, &session);
+            request_edit_session(context, client_id, &session);
         }
 
         let rect = tracker

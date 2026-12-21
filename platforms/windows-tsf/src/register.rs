@@ -278,7 +278,7 @@ fn clear_input_method_override_if_ours() {
             Some(&mut cb_data),
         )
         .0 == 0;
-        if query_ok && val_type == REG_SZ && cb_data >= 2 && cb_data <= 1024 {
+        if query_ok && val_type == REG_SZ && (2..=1024).contains(&cb_data) {
             let mut buf = vec![0u16; (cb_data as usize).div_ceil(2)];
             let mut read_len = (buf.len() * 2) as u32;
             if RegQueryValueExW(
