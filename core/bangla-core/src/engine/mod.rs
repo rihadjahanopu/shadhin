@@ -1892,7 +1892,7 @@ impl Engine {
 }
 
 fn is_phonetic_composition_char(ch: char) -> bool {
-    ch.is_ascii_alphanumeric() || matches!(ch, '`' | '^' | ':' | '\'' | '.' | ',')
+    ch.is_ascii_alphanumeric() || matches!(ch, '`' | '^' | ':' | '.' | ',')
 }
 
 fn single_prebase_kar(s: &str) -> Option<char> {

@@ -453,6 +453,7 @@ pub struct PhoneticOptions {
     pub fuzzy_max_distance: u8,
     pub case_sensitive_shortcuts: bool,
     pub character_mode_default: bool,
+    pub jo_nukta_shift_j: bool,
     pub smart_emoji_enabled: bool,
     pub smart_emoji_shortcode: bool,
     pub smart_emoji_standby: bool,
@@ -477,6 +478,7 @@ impl Default for PhoneticOptions {
             fuzzy_max_distance: 1,
             case_sensitive_shortcuts: false,
             character_mode_default: false,
+            jo_nukta_shift_j: true,
             smart_emoji_enabled: true,
             smart_emoji_shortcode: true,
             smart_emoji_standby: true,
@@ -733,6 +735,10 @@ impl AppConfig {
             self.phonetic.character_mode_default
         ));
         out.push_str(&format!(
+            "phonetic.jo_nukta_shift_j={}\n",
+            self.phonetic.jo_nukta_shift_j
+        ));
+        out.push_str(&format!(
             "phonetic.smart_emoji_enabled={}\n",
             self.phonetic.smart_emoji_enabled
         ));
@@ -960,6 +966,9 @@ impl AppConfig {
                 "phonetic.character_mode_default" => {
                     cfg.phonetic.character_mode_default =
                         parse_bool(val, cfg.phonetic.character_mode_default)
+                }
+                "phonetic.jo_nukta_shift_j" => {
+                    cfg.phonetic.jo_nukta_shift_j = parse_bool(val, cfg.phonetic.jo_nukta_shift_j)
                 }
                 "phonetic.smart_emoji_enabled" => {
                     cfg.phonetic.smart_emoji_enabled =

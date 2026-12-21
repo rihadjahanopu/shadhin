@@ -21,6 +21,7 @@ const HASANTA: char = '\u{09CD}';
 enum PrevState {
     WordStart,
     AfterConsonant(char),
+    AfterReph,
     AfterInherentO,
     AfterVowel,
     Other,
@@ -133,18 +134,6 @@ static PHONETIC_RULES: &[Rule] = &[
         action: Action::Cluster("জ্ঞ"),
     },
     Rule {
-        pattern: "nng",
-        action: Action::Cluster("ঙ্গ"),
-    },
-    Rule {
-        pattern: "ngg",
-        action: Action::Cluster("ঙ্গ"),
-    },
-    Rule {
-        pattern: "ngk",
-        action: Action::Cluster("ঙ্ক"),
-    },
-    Rule {
         pattern: "nch",
         action: Action::Cluster("ঞ্ছ"),
     },
@@ -208,10 +197,6 @@ static PHONETIC_RULES: &[Rule] = &[
     Rule {
         pattern: "..",
         action: Action::Punct("."),
-    },
-    Rule {
-        pattern: "t'",
-        action: Action::Sign("ৎ"),
     },
     // 2-char vowels, glides & conjuncts
     Rule {
@@ -636,7 +621,7 @@ impl PhoneticTransliterator {
                             out.push('ও');
                             state = PrevState::AfterVowel;
                         }
-                        PrevState::WordStart | PrevState::Other => {
+                        PrevState::WordStart | PrevState::Other | PrevState::AfterReph => {
                             out.push('অ');
                             state = PrevState::AfterVowel;
                         }
@@ -671,6 +656,11 @@ impl PhoneticTransliterator {
                         PrevState::AfterConsonant(_) => {
                             push_consonant(&mut out, &mut state, 'য');
                         }
+                        PrevState::AfterReph => {
+                            // Official Avro `rry` (`arryo` -> `আর্য`, `karryo` -> `কার্য`).
+                            out.push('য');
+                            state = PrevState::AfterConsonant('য');
+                        }
                         PrevState::WordStart | PrevState::Other => {
                             // Word-initial `y` (`yahoo` -> `ইয়াহু`) maps to `ইয়`.
                             out.push('ই');
@@ -697,6 +687,11 @@ impl PhoneticTransliterator {
                         PrevState::AfterConsonant(_) => {
                             push_consonant(&mut out, &mut state, 'ব');
                         }
+                        PrevState::AfterReph => {
+                            // Official Avro `rrw` (`arrw` -> `আর্ব`).
+                            out.push('ব');
+                            state = PrevState::AfterConsonant('ব');
+                        }
                         PrevState::WordStart | PrevState::Other => {
                             // Word-initial `w` (`wajib` -> `ওয়াজিব`, `wakto` -> `ওয়াক্ত`).
                             out.push('ও');
@@ -708,19 +703,45 @@ impl PhoneticTransliterator {
                         out.push_str("অ\u{09CD}য\u{09BE}");
                         state = PrevState::AfterVowel;
                     }
-                    Action::ForcedJophola => {
-                        out.push(HASANTA);
-                        out.push('য');
-                        state = PrevState::AfterConsonant('য');
-                    }
+                    Action::ForcedJophola => match state {
+                        PrevState::AfterConsonant('র') => {
+                            // Bengali `র‍্য` requires ZWJ (`U+200D`) so shapers do not form Reph (`র্য`).
+                            out.push('\u{200D}');
+                            out.push(HASANTA);
+                            out.push('য');
+                            state = PrevState::AfterConsonant('য');
+                        }
+                        PrevState::AfterReph => {
+                            out.push('য');
+                            state = PrevState::AfterConsonant('য');
+                        }
+                        PrevState::AfterVowel
+                            if out.ends_with('া')
+                                && out.chars().rev().nth(1).is_some_and(is_consonant) =>
+                        {
+                            // Avoid invalid `C + া + ্ + য` (`বা্য`); reorder to `C + ্ + য + া` (`ব্যা`).
+                            out.pop();
+                            out.push(HASANTA);
+                            out.push('য');
+                            out.push('া');
+                            state = PrevState::AfterVowel;
+                        }
+                        _ => {
+                            out.push(HASANTA);
+                            out.push('য');
+                            state = PrevState::AfterConsonant('য');
+                        }
+                    },
                     Action::Reph => {
                         // Official Avro `rr` -> Reph (`র্`) before consonant or end-of-word (`orrko` -> `অর্ক`).
                         out.push('র');
                         out.push(HASANTA);
-                        state = PrevState::Other;
+                        state = PrevState::AfterReph;
                     }
                     Action::Cluster(cluster) => {
-                        if let Some(last_ch) = cluster.chars().last() {
+                        if rule.pattern == "J" && !opts.jo_nukta_shift_j {
+                            push_consonant(&mut out, &mut state, 'জ');
+                        } else if let Some(last_ch) = cluster.chars().last() {
                             if let Some(first_ch) = cluster.chars().next() {
                                 if let PrevState::AfterConsonant(prev) = state {
                                     if should_auto_conjunct(prev, first_ch) {
@@ -1132,7 +1153,8 @@ fn should_auto_conjunct(prev: char, next: char) -> bool {
     }
 }
 
-const MAX_VARIANTS: usize = 80;
+const MAX_VARIANTS: usize = 96;
+const STAGE1_VARIANT_CAP: usize = 64;
 
 fn push_variant(out: &mut Vec<String>, seen: &mut HashSet<String>, candidate: String) {
     if out.len() < MAX_VARIANTS && seen.insert(candidate.clone()) {
@@ -1172,13 +1194,30 @@ fn generate_phonetic_variants(
         }
     }
 
+    // Casual multi-char Banglish `ri`/`rri` recovery (`krishi`->`কৃষি`, `bristi`->`বৃষ্টি`, `ritu`->`ঋতু`)
+    // runs ahead of unjoin/pairs so `ৃ`-stems are always visible to Stage 2 refinement.
+    if raw_ascii.len() >= 4 {
+        let ri_snapshot = out.clone();
+        for base in &ri_snapshot {
+            if out.len() >= STAGE1_VARIANT_CAP {
+                break;
+            }
+            if base.contains("\u{09CD}রি") {
+                push_variant(&mut out, &mut seen, base.replacen("\u{09CD}রি", "ৃ", 1));
+            }
+            if base.contains("রি") {
+                push_variant(&mut out, &mut seen, base.replacen("রি", "ঋ", 1));
+            }
+        }
+    }
+
     // Unjoin auto-conjuncts (`্` -> split) BEFORE Stage 1/2 phonetic equivalence expansion so
     // stems like `debjani` (`দেব্জানি` -> `দেবজানি`) can expand `জ->য` + `ি->ী` into `দেবযানী`
     // without getting starved by `MAX_VARIANTS`.
     if primary.contains(HASANTA) {
         let mut rest_idx = 0usize;
         while let Some(pos) = primary[rest_idx..].find(HASANTA) {
-            if out.len() >= MAX_VARIANTS {
+            if out.len() >= STAGE1_VARIANT_CAP {
                 break;
             }
             let abs = rest_idx + pos;
@@ -1187,12 +1226,12 @@ fn generate_phonetic_variants(
             unjoined.push_str(&primary[abs + HASANTA.len_utf8()..]);
             push_variant(&mut out, &mut seen, unjoined.clone());
             // Also handle `ট`/`ত` equivalence after unjoining (e.g., `ekTa` -> `একটা`, `Kolkata` -> `কলকাতা`).
-            if unjoined.contains('ত') {
+            if unjoined.contains('ত') && out.len() < STAGE1_VARIANT_CAP {
                 push_variant(&mut out, &mut seen, unjoined.replacen('ত', "ট", 1));
             }
             rest_idx = abs + HASANTA.len_utf8();
         }
-        if primary.matches(HASANTA).count() >= 2 && out.len() < MAX_VARIANTS {
+        if primary.matches(HASANTA).count() >= 2 && out.len() < STAGE1_VARIANT_CAP {
             push_variant(&mut out, &mut seen, primary.replace(HASANTA, ""));
         }
     }
@@ -1224,7 +1263,10 @@ fn generate_phonetic_variants(
         ("র", "ড\u{09BC}"),
         ("ড\u{09BC}", "র"),
         ("ং", "ঙ"),
-        ("ং", "ঙ্গ"),
+        ("ংক", "ঙ্ক"),
+        ("ংগ", "ঙ্গ"),
+        ("ঙ", "ঙ্গ"),
+        ("খ", "খ্য"),
         ("গ্গ", "জ্ঞ"),
         ("ভ", "ব"),
         ("ো", "ও"),
@@ -1258,7 +1300,9 @@ fn generate_phonetic_variants(
     let snapshot = out.clone();
     for base in &snapshot {
         for (from, to) in pairs {
-            if out.len() >= MAX_VARIANTS {
+            // Reserve headroom inside `MAX_VARIANTS` so Stage 2 (`স্ত`->`ষ্ট`, `ি`->`ী`),
+            // final `ত`->`ৎ`, and Reph variants are never starved.
+            if out.len() >= STAGE1_VARIANT_CAP {
                 break;
             }
             if explicit_v && *from == "ভ" && *to == "ব" {
@@ -1266,18 +1310,9 @@ fn generate_phonetic_variants(
             }
             if base.contains(from) {
                 push_variant(&mut out, &mut seen, base.replacen(from, to, 1));
-                if base == primary {
+                if base == primary && out.len() < STAGE1_VARIANT_CAP {
                     push_variant(&mut out, &mut seen, base.replace(from, to));
                 }
-            }
-        }
-        // Casual multi-char Banglish `ri`/`rri` recovery (`krishi`->`কৃষি`, `prithibi`->`পৃথিবী`, `ritu`->`ঋতু`).
-        if raw_ascii.len() >= 4 {
-            if base.contains("\u{09CD}রি") && out.len() < MAX_VARIANTS {
-                push_variant(&mut out, &mut seen, base.replacen("\u{09CD}রি", "ৃ", 1));
-            }
-            if base.contains("রি") && out.len() < MAX_VARIANTS {
-                push_variant(&mut out, &mut seen, base.replacen("রি", "ঋ", 1));
             }
         }
     }
@@ -1875,8 +1910,117 @@ mod tests {
             ("ucchrito", "উচ্ছ্রিত"),
             ("bighno", "বিঘ্ন"),
             ("prrithwI", "পৃথ্বী"),
+            // Additional PDF pp. 14-17 alias coverage
+            ("kZ", "ক্য"),
+            ("kxw", "ক্ষ্ব"),
+            ("kxN", "ক্ষ্ণ"),
+            ("kxm", "ক্ষ্ম"),
+            ("kxy", "ক্ষ্য"),
+            ("kxZ", "ক্ষ্য"),
+            ("gny", "গ্ন্য"),
+            ("gnZ", "গ্ন্য"),
+            ("Ngky", "ঙ্ক্য"),
+            ("Ngkx", "ঙ্ক্ষ"),
+            ("NggZ", "ঙ্গ্য"),
+            ("Ngghy", "ঙ্ঘ্য"),
+            ("NGc", "ঞ্চ"),
+            ("NGch", "ঞ্ছ"),
+            ("NGj", "ঞ্জ"),
+            ("NGjh", "ঞ্ঝ"),
+            ("phr", "ফ্র"),
+            ("phl", "ফ্ল"),
+            ("bhr", "ভ্র"),
+            ("bhl", "ভ্ল"),
+            ("mph", "ম্ফ"),
+            ("mw", "ম্ব"),
+            ("mbh", "ম্ভ"),
+            ("mbhr", "ম্ভ্র"),
+            ("lw", "ল্ব"),
+            ("lbh", "ল্ভ"),
+            ("Sc", "শ্চ"),
+            ("Sch", "শ্ছ"),
+            ("St", "শ্ত"),
+            ("Sn", "শ্ন"),
+            ("Sw", "শ্ব"),
+            ("Sm", "শ্ম"),
+            ("Sy", "শ্য"),
+            ("SZ", "শ্য"),
+            ("Sr", "শ্র"),
+            ("Sl", "শ্ল"),
+            ("ShTZ", "ষ্ট্য"),
+            ("ShThZ", "ষ্ঠ্য"),
+            ("Shf", "ষ্ফ"),
+            ("stZ", "স্ত্য"),
+            ("sthZ", "স্থ্য"),
+            ("hZ", "হ্য"),
+            // Reph before y/w/Z, ZWJ `র‍্য`, non-greedy ng*, strict `t'`, and `baZ`/`kaZ` safety
+            ("arryo", "আর্য"),
+            ("karryo", "কার্য"),
+            ("surryo", "সুর্য"),
+            ("arrw", "আর্ব"),
+            ("rrZ", "র্য"),
+            ("rZab", "র\u{200D}\u{09CD}\u{09AF}াব"),
+            ("rZom", "র\u{200D}\u{09CD}\u{09AF}ম"),
+            ("ngk", "ংক"),
+            ("ngkh", "ংখ"),
+            ("ngkkh", "ংক্ষ"),
+            ("ngg", "ংগ"),
+            ("nggh", "ংঘ"),
+            ("nng", "নং"),
+            ("t'", "ত'"),
+            ("baZ", "ব্যা"),
+            ("kaZ", "ক্যা"),
+            ("baZTa", "ব্যাটা"),
         ] {
             assert_eq!(tr.transliterate(roman), bn, "failed for cluster `{roman}`");
+        }
+
+        // Shift+J Jo+Nukta toggle (Avro 5 PDF p. 11)
+        let plain_j = PhoneticOptions {
+            jo_nukta_shift_j: false,
+            ..PhoneticOptions::default()
+        };
+        assert_eq!(tr.transliterate_with_options("J", plain_j), "জ");
+        assert_eq!(tr.transliterate_with_options("Ja", plain_j), "জা");
+        assert_eq!(tr.transliterate("J"), "\u{099C}\u{09BC}");
+
+        // Dictionary ranking on non-greedy ng* inputs & clean-room `sir` shortcut
+        let dict = Dict::embedded();
+        assert_eq!(
+            tr.candidates("songkha", &dict, 5)
+                .first()
+                .map(String::as_str),
+            Some("সংখ্যা")
+        );
+        assert_eq!(
+            tr.candidates("songkhyok", &dict, 5)
+                .first()
+                .map(String::as_str),
+            Some("সংখ্যক")
+        );
+        let ongko = tr.candidates("ongko", &dict, 5);
+        assert!(ongko.iter().any(|c| c == "অঙ্ক"), "got {ongko:?}");
+        assert!(ongko.iter().any(|c| c == "অংক"), "got {ongko:?}");
+        assert_eq!(
+            tr.candidates("bongo", &dict, 5).first().map(String::as_str),
+            Some("বঙ্গ")
+        );
+        assert_eq!(
+            tr.candidates("sir", &dict, 5).first().map(String::as_str),
+            Some("স্যার")
+        );
+        assert_eq!(
+            tr.candidates_with_options("sir", &dict, 5, plain_j_char_mode())
+                .first()
+                .map(String::as_str),
+            Some("সির")
+        );
+    }
+
+    fn plain_j_char_mode() -> PhoneticOptions {
+        PhoneticOptions {
+            character_mode_default: true,
+            ..PhoneticOptions::default()
         }
     }
 }

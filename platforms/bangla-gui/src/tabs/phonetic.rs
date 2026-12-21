@@ -277,12 +277,23 @@ pub fn render_phonetic_tab(
     .child(toggle_row(
         "ph-old-reph",
         "Prioritize Old-Style Reph (`র্`) ranking",
-        "Raises Reph clusters (e.g. `কর্ম`, `দুর্নীতি`) when ambiguity exists.",
+        "Avro Phonetic always types Reph (`rr`) before consonants; this boosts Reph dictionary matches.",
         ph.old_style_reph,
         palette,
         {
             let st = state.clone();
             move |_, _, cx| st.update(cx, |s, cx| { s.draft.phonetic.old_style_reph = !s.draft.phonetic.old_style_reph; cx.notify(); })
+        },
+    ))
+    .child(toggle_row(
+        "ph-jo-nukta",
+        "Type Jo+Nukta (`জ\u{09BC}`) with Shift+J",
+        "Matches Avro 5 option: when disabled, Shift+J emits plain `জ`.",
+        ph.jo_nukta_shift_j,
+        palette,
+        {
+            let st = state.clone();
+            move |_, _, cx| st.update(cx, |s, cx| { s.draft.phonetic.jo_nukta_shift_j = !s.draft.phonetic.jo_nukta_shift_j; cx.notify(); })
         },
     ))
     .child(toggle_row(

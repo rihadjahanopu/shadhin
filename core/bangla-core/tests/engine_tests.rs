@@ -841,6 +841,14 @@ fn avro_pdf_bare_conjuncts_omor_byakti_and_preview_modes_work() {
     assert_eq!(sanitize_lexicon_token("অই-১"), None);
     assert_eq!(sanitize_lexicon_token("ক্"), None);
     assert_eq!(sanitize_lexicon_token("অনায়াসে").as_deref(), Some("অনায়াসে"));
+    assert_eq!(
+        sanitize_lexicon_token("র\u{200D}\u{09CD}\u{09AF}াব").as_deref(),
+        Some("র\u{200D}\u{09CD}\u{09AF}াব")
+    );
+    assert_eq!(
+        sanitize_lexicon_token("বা\u{200D}ংলা").as_deref(),
+        Some("বাংলা")
+    );
 
     let dir = std::env::temp_dir().join(format!("shadhin_overlay_test_{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
@@ -974,10 +982,17 @@ fn smart_emoji_shortcode_standby_inline_and_settings_disable_work() {
         "master disable must suppress inline emoji companion"
     );
 
-    // 5. INI config roundtrip includes emoji fields cleanly.
+    // 5. INI config roundtrip includes emoji & jo_nukta_shift_j fields cleanly.
+    cfg.phonetic.jo_nukta_shift_j = false;
     let ini = cfg.to_ini();
     let mut round = AppConfig::from_ini(&ini);
     round.emoji_copy_fallback = cfg.emoji_copy_fallback;
     assert_eq!(round.phonetic, cfg.phonetic);
     assert_eq!(round.emoji_picker_hotkey, cfg.emoji_picker_hotkey);
+
+    // 6. Apostrophe flushes phonetic preedit instead of forming `ৎ` (`t'` -> `ত'`).
+    engine.reset();
+    let t_ap = type_str(&mut engine, "t'");
+    assert_eq!(t_ap, "ত'");
+    assert_eq!(type_str(&mut engine, "t``"), "ৎ");
 }

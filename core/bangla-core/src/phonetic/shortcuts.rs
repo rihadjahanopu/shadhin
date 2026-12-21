@@ -42,6 +42,7 @@ static ROMAN_SHORTCUTS: &[(&str, &[&str])] = &[
     ("shathe", &["সাথে"]),
     ("shikkha", &["শিক্ষা"]),
     ("shongbidhan", &["সংবিধান"]),
+    ("sir", &["স্যার"]),
     ("uddog", &["উদ্যোগ"]),
     ("udyog", &["উদ্যোগ"]),
     ("upodesh", &["উপদেশ"]),

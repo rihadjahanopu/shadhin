@@ -353,18 +353,58 @@ fn is_leading_combining_mark(ch: char) -> bool {
     )
 }
 
+fn has_only_valid_bengali_word_chars(word: &str) -> bool {
+    let chars: Vec<char> = word.chars().collect();
+    for (i, &ch) in chars.iter().enumerate() {
+        if is_pure_bengali_word_char(ch) {
+            continue;
+        }
+        // Preserve ZWJ (`U+200D`) strictly inside `র‍্য` (`U+09B0 U+200D U+09CD U+09AF`).
+        let valid_ra_jophola_zwj = ch == '\u{200D}'
+            && i > 0
+            && chars[i - 1] == 'র'
+            && chars.get(i + 1) == Some(&'\u{09CD}')
+            && chars.get(i + 2) == Some(&'\u{09AF}');
+        if !valid_ra_jophola_zwj {
+            return false;
+        }
+    }
+    true
+}
+
+fn strip_stray_joiners(input: &str) -> String {
+    let chars: Vec<char> = input.chars().collect();
+    let mut out = String::with_capacity(input.len());
+    for (i, &ch) in chars.iter().enumerate() {
+        if ch == '\u{200C}' {
+            continue;
+        }
+        if ch == '\u{200D}' {
+            let valid_ra_jophola_zwj = i > 0
+                && chars[i - 1] == 'র'
+                && chars.get(i + 1) == Some(&'\u{09CD}')
+                && chars.get(i + 2) == Some(&'\u{09AF}');
+            if !valid_ra_jophola_zwj {
+                continue;
+            }
+        }
+        out.push(ch);
+    }
+    out
+}
+
 /// Validates and canonicalizes a single raw lexicon token into clean NFC Bengali script.
 ///
 /// Rejects ASCII/ITRANS entries, punctuation/digits, single-character fragments,
 /// leading combining marks, and malformed trailing-hasanta stems while upgrading
-/// legacy Khanda-Ta (`ত্‍` / `ত্‌`) into `ৎ`.
+/// legacy Khanda-Ta (`ত্‍` / `ত্‌`) into `ৎ` and preserving ZWJ strictly inside `র‍্য`.
 pub fn sanitize_lexicon_token(raw: &str) -> Option<String> {
-    let cleaned = raw
+    let pre = raw
         .trim()
         .trim_start_matches('\u{FEFF}')
         .replace(LEGACY_KHANDA_TA_ZWNJ, KHANDA_TA)
-        .replace(LEGACY_KHANDA_TA, KHANDA_TA)
-        .replace(['\u{200C}', '\u{200D}'], "");
+        .replace(LEGACY_KHANDA_TA, KHANDA_TA);
+    let cleaned = strip_stray_joiners(&pre);
     let folded: String = fold_bengali_key(&cleaned).into_owned();
     let mut chars = folded.chars();
     let first = chars.next()?;
@@ -374,7 +414,7 @@ pub fn sanitize_lexicon_token(raw: &str) -> Option<String> {
     if folded.chars().count() < 2 || folded.ends_with('\u{09CD}') {
         return None;
     }
-    if !folded.chars().all(is_pure_bengali_word_char) {
+    if !has_only_valid_bengali_word_chars(&folded) {
         return None;
     }
     Some(folded)
