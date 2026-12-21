@@ -1,6 +1,6 @@
 use gpui::{App, Window};
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 /// Distinct window class / app_id for floating utilities (`TopBar`, `EmojiPicker`, tooltips)
@@ -16,6 +16,44 @@ pub fn configure_floating_utility_window(window: &Window, always_on_top: bool) {
 
     #[cfg(not(target_os = "linux"))]
     let _ = (window, always_on_top);
+}
+
+/// Starts an OS-managed drag for frameless floating utility windows (`TopBar`, `EmojiPicker`).
+/// `xgpui-windows` leaves `Window::start_window_move` as a no-op, so on Windows we drop capture
+/// and queue `WM_SYSCOMMAND(SC_MOVE | HTCAPTION)` outside the active input callback borrow.
+pub fn start_floating_window_move(window: &Window) {
+    #[cfg(target_os = "windows")]
+    start_windows_window_move(window);
+
+    #[cfg(not(target_os = "windows"))]
+    window.start_window_move();
+}
+
+#[cfg(target_os = "windows")]
+fn start_windows_window_move(window: &Window) {
+    const WM_SYSCOMMAND: u32 = 0x0112;
+    const SC_MOVE_HTCAPTION: usize = 0xF012;
+
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn ReleaseCapture() -> i32;
+        fn PostMessageW(hwnd: isize, msg: u32, wparam: usize, lparam: isize) -> i32;
+    }
+
+    let Ok(handle) = HasWindowHandle::window_handle(window) else {
+        return;
+    };
+    let RawWindowHandle::Win32(win) = handle.as_raw() else {
+        return;
+    };
+    let hwnd = win.hwnd.get();
+    // SAFETY: `hwnd` is borrowed from the live GPUI `Window` handle; `ReleaseCapture` drops
+    // GPUI's client capture and `PostMessageW` queues `WM_SYSCOMMAND(SC_MOVE | HTCAPTION)` so
+    // `DefWindowProcW` runs the modal move loop without re-entering the active input handler.
+    unsafe {
+        let _ = ReleaseCapture();
+        let _ = PostMessageW(hwnd, WM_SYSCOMMAND, SC_MOVE_HTCAPTION, 0);
+    }
 }
 
 /// Synchronizes macOS `ActivationPolicy` so `--tray`, `TopBar`, and `EmojiPicker` run quietly

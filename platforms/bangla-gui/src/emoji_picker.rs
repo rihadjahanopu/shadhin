@@ -7,6 +7,7 @@ use gpui::{
 use crate::app_state::AppState;
 use crate::text_field::{TextChanged, TextField, render_text_field};
 use crate::ui_widgets::{action_button, pill_chip};
+use crate::utility_window::start_floating_window_move;
 use bangla_gui_support::theme::ThemePalette;
 
 const GRID_COLUMNS: usize = 8;
@@ -308,8 +309,9 @@ impl gpui::Render for EmojiPickerWindow {
                             .h_full()
                             .cursor_grab()
                             .window_control_area(gpui::WindowControlArea::Drag)
-                            .on_mouse_down(MouseButton::Left, |_, window, _| {
-                                window.start_window_move();
+                            .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                                cx.stop_propagation();
+                                start_floating_window_move(window);
                             })
                             .text_sm()
                             .font_weight(gpui::FontWeight::SEMIBOLD)

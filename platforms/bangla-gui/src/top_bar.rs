@@ -12,6 +12,7 @@ use crate::app_state::{
     open_or_focus_settings,
 };
 use crate::ui_widgets::shadhin_svg_logo;
+use crate::utility_window::start_floating_window_move;
 use bangla_gui_support::gpu_surface::make_gpu_paint_dynamic;
 use bangla_gui_support::theme::ThemePalette;
 
@@ -378,7 +379,7 @@ impl TopBarWindow {
                             this.press_slot = None;
                             this.suppress_next_click = true;
                             this.clear_all_tooltips(cx);
-                            window.start_window_move();
+                            start_floating_window_move(window);
                         }
                     }
                 }),
@@ -787,7 +788,8 @@ impl gpui::Render for TopBarWindow {
                                 MouseButton::Left,
                                 cx.listener(|this, _, window, cx| {
                                     this.clear_all_tooltips(cx);
-                                    window.start_window_move();
+                                    cx.stop_propagation();
+                                    start_floating_window_move(window);
                                 }),
                             )
                             .child(
@@ -831,7 +833,7 @@ impl gpui::Render for TopBarWindow {
                                         cx.listener(|this, _, window, cx| {
                                             this.clear_all_tooltips(cx);
                                             cx.stop_propagation();
-                                            window.start_window_move();
+                                            start_floating_window_move(window);
                                         }),
                                     )
                                     .child(
