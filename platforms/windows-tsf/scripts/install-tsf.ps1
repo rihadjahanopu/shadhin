@@ -32,10 +32,11 @@ function Write-InstallLog {
         Add-Content -Path $LogPath -Value "[$stamp] $Message" -Encoding UTF8 -ErrorAction SilentlyContinue
     } catch {
         # Best-effort diagnostic log only.
+        Write-Verbose "Failed to append install log: $($_.Exception.Message)"
     }
 }
 
-function Invoke-CheckedIcacls {
+function Invoke-IcaclsCommand {
     param(
         [string[]]$Arguments,
         [switch]$ShowOutput
@@ -172,12 +173,12 @@ if (-not $UserActivationOnly) {
     Write-Host "Applying AppContainer read+execute ACLs on $DllDir and $ResolvedDll..."
     # S-1-15-2-1 = ALL APPLICATION PACKAGES (UWP / Edge / Store apps / Win11 Notepad)
     # S-1-16-4096 = Low Mandatory Level integrity label (AppContainer)
-    [void](Invoke-CheckedIcacls -Arguments @($DllDir, "/grant", "*S-1-15-2-1:(OI)(CI)(RX)", "/T") -ShowOutput)
-    [void](Invoke-CheckedIcacls -Arguments @($ResolvedDll, "/grant", "*S-1-15-2-1:(RX)") -ShowOutput)
-    [void](Invoke-CheckedIcacls -Arguments @($ResolvedDll, "/setintegritylevel", "Low") -ShowOutput)
+    [void](Invoke-IcaclsCommand -Arguments @($DllDir, "/grant", "*S-1-15-2-1:(OI)(CI)(RX)", "/T") -ShowOutput)
+    [void](Invoke-IcaclsCommand -Arguments @($ResolvedDll, "/grant", "*S-1-15-2-1:(RX)") -ShowOutput)
+    [void](Invoke-IcaclsCommand -Arguments @($ResolvedDll, "/setintegritylevel", "Low") -ShowOutput)
     if (-not $SkipConfigAcl) {
-        [void](Invoke-CheckedIcacls -Arguments @($ConfigDir, "/grant", "*S-1-15-2-1:(OI)(CI)(RX)", "/T") -ShowOutput)
-        [void](Invoke-CheckedIcacls -Arguments @($ConfigDir, "/setintegritylevel", "(OI)(CI)Low", "/T") -ShowOutput)
+        [void](Invoke-IcaclsCommand -Arguments @($ConfigDir, "/grant", "*S-1-15-2-1:(OI)(CI)(RX)", "/T") -ShowOutput)
+        [void](Invoke-IcaclsCommand -Arguments @($ConfigDir, "/setintegritylevel", "(OI)(CI)Low", "/T") -ShowOutput)
     }
 
     Write-Host "Registering Shadhin TSF COM server via regsvr32.exe..."
@@ -188,8 +189,8 @@ if (-not $UserActivationOnly) {
     }
     Write-InstallLog "regsvr32.exe registered $ResolvedDll"
 } elseif (-not $SkipConfigAcl) {
-    $okGrant = Invoke-CheckedIcacls -Arguments @($ConfigDir, "/grant", "*S-1-15-2-1:(OI)(CI)(RX)", "/T")
-    $okLow = Invoke-CheckedIcacls -Arguments @($ConfigDir, "/setintegritylevel", "(OI)(CI)Low", "/T")
+    $okGrant = Invoke-IcaclsCommand -Arguments @($ConfigDir, "/grant", "*S-1-15-2-1:(OI)(CI)(RX)", "/T")
+    $okLow = Invoke-IcaclsCommand -Arguments @($ConfigDir, "/setintegritylevel", "(OI)(CI)Low", "/T")
     if (-not ($okGrant -and $okLow)) {
         Write-Warning "Could not fully set AppContainer ACLs on $ConfigDir; see $LogPath."
     }
@@ -291,7 +292,7 @@ public static class ShadhinInputSetup {
             if (Test-DllHasExport -Path $ResolvedActivationDll -ExportName "ActivateShadhinProfile") {
                 $rd = Start-Process -FilePath "rundll32.exe" -ArgumentList "`"$ResolvedActivationDll`",ActivateShadhinProfile" -PassThru
                 if (-not $rd.WaitForExit(10000)) {
-                    try { $rd.Kill() } catch {}
+                    try { $rd.Kill() } catch { Write-Verbose "Failed to terminate timed-out rundll32: $($_.Exception.Message)" }
                     Write-InstallLog "rundll32 ActivateShadhinProfile timed out"
                 } else {
                     Write-InstallLog "rundll32 ActivateShadhinProfile exited $($rd.ExitCode)"
