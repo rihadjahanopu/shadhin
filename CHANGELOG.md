@@ -2,6 +2,20 @@
 
 All notable changes to Shadhin will be documented in this file.
 
+## [0.1.5] - 2026-12-22
+
+### Fixed
+
+- Always start fresh Shadhin desktop sessions from `start_bangla_mode` (default: English) instead of restoring a stale `ime_mode_state.tsv` left over from a previous OS boot.
+- Fix Windows PowerShell 5.1 parse error in `install-tsf.ps1` caused by a non-ASCII em-dash in a UTF-8 file without BOM.
+- Remove `--keepParent` from macOS portable ZIP packaging so `macos-activate.sh` extracts directly at archive root, and use explicit `[System64Folder]` paths in WiX custom actions.
+
+### Added
+
+- Add additive, non-blocking release artifacts and jobs in `.github/workflows/release.yml`: Arch `.pkg.tar.zst` + `.SRCINFO`, optional Flatpak/Snap template jobs, WiX Toolset `.msi` (with Authenticode signing reuse), Windows portable `.zip`, macOS `.dmg`/`.zip` + optional notarization/stapling, pre-upload smoke checks, optional CycloneDX SBOM, `release-manifest.json`, optional Cosign bundle, and an auto-appended Download & Install Matrix.
+- Add unified activation/diagnostic scripts under `packaging/activation/`, store manifest templates (`packaging/homebrew/`, `packaging/winget/`, `packaging/scoop/`, `packaging/flatpak/`, `packaging/snap/`), and `scripts/generate-release-metadata.py`.
+- Add best-effort IBus/Fcitx5 cache refresh and `.deb` `postrm` handling in Linux packaging scripts.
+
 ## [0.1.4] - 2026-12-21
 
 ### Fixed
