@@ -1,0 +1,37 @@
+{
+  "version": "@VERSION@",
+  "description": "Offline-first Bengali Input Method Engine (IME) and Voice companion for Windows TSF.",
+  "homepage": "https://github.com/@REPO@",
+  "license": "MIT|Apache-2.0",
+  "architecture": {
+    "64bit": {
+      "url": "https://github.com/@REPO@/releases/download/v@VERSION@/Shadhin-Windows-x64-Portable.zip",
+      "hash": "@ZIP_SHA256@"
+    }
+  },
+  "bin": [
+    "shadhin.exe",
+    "bangla_voice_cli.exe"
+  ],
+  "shortcuts": [
+    [
+      "shadhin.exe",
+      "Shadhin"
+    ]
+  ],
+  "post_install": [
+    "Write-Host 'To register the Windows TSF COM IME (requires Admin), run:'",
+    "Write-Host \"  powershell -ExecutionPolicy Bypass -File `\"$dir\\windows-activate.ps1`\" -Install\""
+  ],
+  "pre_uninstall": [
+    "Stop-Process -Name shadhin -Force -ErrorAction SilentlyContinue"
+  ],
+  "checkver": "github",
+  "autoupdate": {
+    "architecture": {
+      "64bit": {
+        "url": "https://github.com/@REPO@/releases/download/v$version/Shadhin-Windows-x64-Portable.zip"
+      }
+    }
+  }
+}

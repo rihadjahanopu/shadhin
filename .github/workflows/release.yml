@@ -190,10 +190,113 @@ jobs:
             cp target/dist/arch-pkg/shadhin.install "target/release-stage/shadhin.install"
           fi
 
+      - name: Pre-upload Linux smoke checks (${{ matrix.arch }})
+        run: |
+          for f in target/release-stage/*; do
+            [[ -f "$f" ]] || continue
+            test -s "$f"
+          done
+          for f in target/release-stage/*.deb; do
+            [[ -f "$f" ]] && dpkg-deb --info "$f" >/dev/null
+          done
+          for f in target/release-stage/*.rpm; do
+            [[ -f "$f" ]] && rpm -qpR "$f" >/dev/null
+          done
+          for f in target/release-stage/*.tar.gz; do
+            [[ -f "$f" ]] && tar -tzf "$f" >/dev/null
+          done
+
       - uses: actions/upload-artifact@v7
         with:
           name: release-linux-${{ matrix.arch }}
           path: target/release-stage/*
+
+  build-arch-package:
+    needs: prepare-release
+    if: needs.prepare-release.outputs.should_release == 'true'
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    timeout-minutes: 45
+    steps:
+      - name: Install Arch build dependencies
+        run: |
+          pacman -Sy --noconfirm --needed git rust cargo cmake fcitx5 pkgconf python libxcb libxkbcommon libxkbcommon-x11 wayland alsa-lib hicolor-icon-theme tar
+          useradd -m -s /bin/bash builder
+          echo 'builder ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/builder
+
+      - uses: actions/checkout@v7
+
+      - name: Build Arch .pkg.tar.zst and .SRCINFO (non-blocking)
+        run: |
+          chown -R builder:builder "$PWD"
+          su - builder -c "cd '$PWD' && make arch-pkg"
+          mkdir -p target/arch-stage
+          if compgen -G 'target/dist/arch-pkg/*.pkg.tar.zst' >/dev/null; then
+            cp target/dist/arch-pkg/*.pkg.tar.zst target/arch-stage/
+            for z in target/arch-stage/*.pkg.tar.zst; do
+              test -s "$z"
+              bsdtar -tf "$z" >/dev/null || tar -tf "$z" >/dev/null
+            done
+          fi
+          su - builder -c "cd '$PWD/target/dist/arch-pkg' && makepkg --printsrcinfo" > target/arch-stage/shadhin.SRCINFO || true
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-linux-arch-pkg
+          path: target/arch-stage/*
+          if-no-files-found: warn
+
+  build-flatpak:
+    needs: prepare-release
+    if: needs.prepare-release.outputs.should_release == 'true'
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Validate & optionally build Flatpak bundle (non-blocking)
+        run: |
+          manifest="packaging/flatpak/dev.shadhin.Shadhin.yml"
+          test -s "$manifest"
+          python3 -c 'import importlib.util, sys; (importlib.util.find_spec("yaml") is not None) and __import__("yaml").safe_load(open(sys.argv[1], encoding="utf-8"))' "$manifest"
+          if command -v flatpak-builder >/dev/null 2>&1; then
+            mkdir -p target/flatpak-stage
+            flatpak-builder --force-clean --repo=target/flatpak-repo target/flatpak-build "$manifest"
+            flatpak build-bundle target/flatpak-repo target/flatpak-stage/Shadhin-x86_64.flatpak dev.shadhin.Shadhin
+          else
+            echo "::warning::flatpak-builder not installed on runner; skipping optional .flatpak build (template validated)."
+          fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-linux-flatpak
+          path: target/flatpak-stage/*.flatpak
+          if-no-files-found: ignore
+
+  build-snap:
+    needs: prepare-release
+    if: needs.prepare-release.outputs.should_release == 'true'
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Validate & optionally build Snap package (non-blocking)
+        run: |
+          manifest="packaging/snap/snapcraft.yaml"
+          test -s "$manifest"
+          python3 -c 'import importlib.util, sys; (importlib.util.find_spec("yaml") is not None) and __import__("yaml").safe_load(open(sys.argv[1], encoding="utf-8"))' "$manifest"
+          if command -v snapcraft >/dev/null 2>&1; then
+            mkdir -p target/snap-stage
+            (cd packaging/snap && snapcraft pack --destructive-mode --output "$GITHUB_WORKSPACE/target/snap-stage/shadhin_amd64.snap")
+          else
+            echo "::warning::snapcraft not installed on runner; skipping optional .snap build (template validated)."
+          fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-linux-snap
+          path: target/snap-stage/*.snap
+          if-no-files-found: ignore
 
   build-windows:
     needs: prepare-release
@@ -239,6 +342,93 @@ jobs:
           name: release-windows-x64
           path: target/dist/Shadhin-Setup-Windows-x64.exe
 
+      - name: Build WiX Toolset MSI installer (additive, non-blocking)
+        continue-on-error: true
+        shell: pwsh
+        env:
+          SHADHIN_VERSION: ${{ needs.prepare-release.outputs.version }}
+        run: |
+          if (-not (Get-Command wix -ErrorAction SilentlyContinue)) {
+            dotnet tool install --global wix | Out-Host
+            $env:PATH = "$env:USERPROFILE\.dotnet\tools;$env:PATH"
+          }
+          New-Item -ItemType Directory -Force -Path "target\dist" | Out-Null
+          wix build platforms\windows-tsf\installer\Shadhin.wxs `
+            -arch x64 `
+            -b "platforms\windows-tsf\installer" `
+            -d "AppVersion=$env:SHADHIN_VERSION" `
+            -d "BuildRoot=..\..\.." `
+            -o "target\dist\Shadhin-Setup-Windows-x64.msi"
+          if (-not (Test-Path "target\dist\Shadhin-Setup-Windows-x64.msi")) {
+            throw "WiX MSI output missing"
+          }
+
+      - name: Optional Authenticode signing of WiX MSI installer
+        continue-on-error: true
+        if: env.WINDOWS_CERT_THUMBPRINT != '' && hashFiles('target/dist/Shadhin-Setup-Windows-x64.msi') != ''
+        env:
+          WINDOWS_CERT_THUMBPRINT: ${{ secrets.WINDOWS_CERT_THUMBPRINT }}
+        shell: pwsh
+        run: |
+          .\platforms\windows-tsf\scripts\sign-tsf.ps1 -DllPath "target\dist\Shadhin-Setup-Windows-x64.msi" -CertThumbprint $env:WINDOWS_CERT_THUMBPRINT
+
+      - name: Build Windows portable archive (additive)
+        shell: pwsh
+        env:
+          SHADHIN_VERSION: ${{ needs.prepare-release.outputs.version }}
+        run: |
+          $stage = "target\win-portable-stage"
+          if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item "target\x86_64-pc-windows-msvc\release\bangla_windows_tsf.dll" $stage
+          Copy-Item "target\x86_64-pc-windows-msvc\release\shadhin.exe" $stage
+          Copy-Item "target\x86_64-pc-windows-msvc\release\bangla_voice_cli.exe" $stage
+          Copy-Item "target\bn_seed.fst" $stage
+          Copy-Item "platforms\windows-tsf\res\shadhin.ico" $stage
+          Copy-Item "data\icons\shadhin.svg" $stage
+          Copy-Item "platforms\windows-tsf\scripts\install-tsf.ps1" $stage
+          Copy-Item "packaging\activation\windows-activate.ps1" $stage
+          foreach ($lic in @("README.md", "LICENSE-MIT", "LICENSE-APACHE", "THIRD_PARTY_NOTICES.md")) {
+            if (Test-Path $lic) { Copy-Item $lic $stage }
+          }
+          @"
+Shadhin v$env:SHADHIN_VERSION — Windows x64 Portable
+
+Quick start (run PowerShell as Administrator to register TSF COM DLL):
+  powershell -ExecutionPolicy Bypass -File .\windows-activate.ps1 -Install
+
+Health check:
+  powershell -ExecutionPolicy Bypass -File .\windows-activate.ps1 -Doctor
+
+Uninstall COM registration:
+  powershell -ExecutionPolicy Bypass -File .\windows-activate.ps1 -Uninstall
+"@ | Out-File -FilePath (Join-Path $stage "README-PORTABLE.txt") -Encoding UTF8
+          $zip = "target\dist\Shadhin-Windows-x64-Portable.zip"
+          if (Test-Path $zip) { Remove-Item -Force $zip }
+          Compress-Archive -Path "$stage\*" -DestinationPath $zip -CompressionLevel Optimal
+          Remove-Item -Recurse -Force $stage
+
+      - name: Pre-upload Windows smoke checks
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          foreach ($f in @("target\dist\Shadhin-Setup-Windows-x64.exe", "target\dist\Shadhin-Windows-x64-Portable.zip")) {
+            if (-not (Test-Path $f) -or (Get-Item $f).Length -le 0) {
+              throw "Missing or empty Windows artifact: $f"
+            }
+          }
+          $z = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path "target\dist\Shadhin-Windows-x64-Portable.zip").Path)
+          if ($z.Entries.Count -lt 5) { throw "Portable ZIP looks incomplete" }
+          $z.Dispose()
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-windows-extras
+          path: |
+            target/dist/Shadhin-Setup-Windows-x64.msi
+            target/dist/Shadhin-Windows-x64-Portable.zip
+          if-no-files-found: warn
+
   build-macos:
     needs: prepare-release
     if: needs.prepare-release.outputs.should_release == 'true'
@@ -271,8 +461,54 @@ jobs:
           name: release-macos-universal
           path: target/dist/Shadhin-macOS-Universal.pkg
 
+      - name: Build Universal macOS DMG & portable ZIP (additive)
+        continue-on-error: true
+        env:
+          PKG_VERSION: ${{ needs.prepare-release.outputs.version }}
+        run: |
+          chmod +x platforms/macos-imk/scripts/package-macos-dmg-zip.sh packaging/activation/macos-activate.sh
+          ./platforms/macos-imk/scripts/package-macos-dmg-zip.sh
+
+      - name: Optional macOS notarization & stapling (.pkg / .dmg)
+        continue-on-error: true
+        if: env.MACOS_NOTARY_APPLE_ID != '' && env.MACOS_NOTARY_PASSWORD != '' && env.MACOS_NOTARY_TEAM_ID != ''
+        env:
+          MACOS_NOTARY_APPLE_ID: ${{ secrets.MACOS_NOTARY_APPLE_ID }}
+          MACOS_NOTARY_PASSWORD: ${{ secrets.MACOS_NOTARY_PASSWORD }}
+          MACOS_NOTARY_TEAM_ID: ${{ secrets.MACOS_NOTARY_TEAM_ID }}
+        run: |
+          for art in target/dist/Shadhin-macOS-Universal.pkg target/dist/Shadhin-macOS-Universal.dmg; do
+            [[ -f "$art" ]] || continue
+            xcrun notarytool submit "$art" \
+              --apple-id "$MACOS_NOTARY_APPLE_ID" \
+              --password "$MACOS_NOTARY_PASSWORD" \
+              --team-id "$MACOS_NOTARY_TEAM_ID" \
+              --wait
+            xcrun stapler staple "$art"
+          done
+
+      - name: Pre-upload macOS smoke checks
+        run: |
+          test -s target/dist/Shadhin-macOS-Universal.pkg
+          if [[ -f target/dist/Shadhin-macOS-Universal.dmg ]]; then
+            test -s target/dist/Shadhin-macOS-Universal.dmg
+            hdiutil verify target/dist/Shadhin-macOS-Universal.dmg
+          fi
+          if [[ -f target/dist/Shadhin-macOS-Universal.zip ]]; then
+            test -s target/dist/Shadhin-macOS-Universal.zip
+            unzip -t target/dist/Shadhin-macOS-Universal.zip >/dev/null
+          fi
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-macos-extras
+          path: |
+            target/dist/Shadhin-macOS-Universal.dmg
+            target/dist/Shadhin-macOS-Universal.zip
+          if-no-files-found: warn
+
   finalize-release:
-    needs: [prepare-release, build-linux, build-windows, build-macos]
+    needs: [prepare-release, build-linux, build-windows, build-macos, build-arch-package, build-flatpak, build-snap]
     if: needs.prepare-release.outputs.should_release == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -290,6 +526,34 @@ jobs:
           path: release-assets
           merge-multiple: true
 
+      - name: Optional SBOM generation (CycloneDX JSON)
+        continue-on-error: true
+        run: |
+          if command -v syft >/dev/null 2>&1; then
+            syft dir:. -o cyclonedx-json=release-assets/shadhin-sbom.cdx.json
+          elif cargo cyclonedx --version >/dev/null 2>&1; then
+            cargo cyclonedx --format json --override-filename shadhin-sbom
+            if [[ -f shadhin-sbom.json ]]; then
+              mv shadhin-sbom.json release-assets/shadhin-sbom.cdx.json
+            fi
+          else
+            echo "::warning::No SBOM tool (syft / cargo-cyclonedx) available; skipping SBOM generation."
+          fi
+
+      - name: Render package-manager manifests, release-manifest.json & install matrix
+        env:
+          BASE_NOTES: ${{ needs.prepare-release.outputs.release_notes }}
+        run: |
+          printf '%s\n' "$BASE_NOTES" > /tmp/base-release-notes.md
+          python3 scripts/generate-release-metadata.py \
+            --assets-dir release-assets \
+            --version "${{ needs.prepare-release.outputs.version }}" \
+            --tag "${{ needs.prepare-release.outputs.tag }}" \
+            --repo "$GITHUB_REPOSITORY" \
+            --sha "$GITHUB_SHA" \
+            --notes-in /tmp/base-release-notes.md \
+            --body-out release-body.md
+
       - name: Generate per-file .sha256 & unified SHA256SUMS.txt
         run: |
           cd release-assets
@@ -299,6 +563,16 @@ jobs:
             sha256sum "$f" > "${f}.sha256"
           done
           sha256sum $(ls -1 | grep -v '\.sha256$' | grep -v '^SHA256SUMS\.txt$') > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+
+      - name: Optional Sigstore Cosign keyless signing bundle for SHA256SUMS.txt
+        continue-on-error: true
+        run: |
+          if command -v cosign >/dev/null 2>&1; then
+            cosign sign-blob --yes --bundle release-assets/SHA256SUMS.txt.bundle release-assets/SHA256SUMS.txt
+          else
+            echo "::warning::cosign not installed on runner; skipping optional Sigstore bundle."
+          fi
 
       - name: Generate SLSA Build Provenance Attestation
         uses: actions/attest-build-provenance@v4
@@ -310,7 +584,7 @@ jobs:
         with:
           tag_name: ${{ needs.prepare-release.outputs.tag }}
           name: Shadhin ${{ needs.prepare-release.outputs.tag }}
-          body: ${{ needs.prepare-release.outputs.release_notes }}
+          body_path: release-body.md
           draft: ${{ needs.prepare-release.outputs.draft == 'true' }}
           generate_release_notes: true
           files: release-assets/*

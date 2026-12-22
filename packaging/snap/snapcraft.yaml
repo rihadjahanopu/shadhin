@@ -1,0 +1,64 @@
+# Template Snapcraft manifest for Shadhin (non-blocking / store submission ready).
+# Note: Shadhin uses native Wayland/IBus/Fcitx5 IME protocols; it intentionally does NOT
+# request `raw-input` / `/dev/input/event*` sniffing permissions.
+name: shadhin
+base: core24
+version: git
+summary: Offline-first Bengali Input Method Engine (IME) and Voice companion
+description: |
+  Shadhin is a fast, memory-safe, offline Bengali IME and Voice-to-Text suite
+  supporting Avro Phonetic, Probhat, and Jatiya layouts. Press F12 anywhere to
+  toggle between English pass-through and Bangla.
+license: MIT OR Apache-2.0
+grade: devel
+confinement: strict
+
+apps:
+  shadhin:
+    command: usr/bin/shadhin
+    plugs:
+      - desktop
+      - desktop-legacy
+      - wayland
+      - x11
+      - opengl
+      - audio-record
+      - gsettings
+      - unity7
+  bangla-wayland:
+    command: usr/bin/bangla-wayland
+    plugs:
+      - wayland
+  bangla-voice-cli:
+    command: usr/bin/bangla-voice-cli
+    plugs:
+      - audio-record
+  shadhin-activate:
+    command: usr/bin/shadhin-activate
+    plugs:
+      - desktop
+      - wayland
+      - x11
+
+parts:
+  shadhin:
+    plugin: nil
+    source: ../..
+    build-packages:
+      - build-essential
+      - pkg-config
+      - libxkbcommon-dev
+      - libxkbcommon-x11-dev
+      - libxcb1-dev
+      - python3
+    override-build: |
+      make build-release
+      make build-gui RELEASE=1
+      make dict PROFILE=release
+      install -Dm755 target/release/shadhin "$CRAFT_PART_INSTALL/usr/bin/shadhin"
+      install -Dm755 target/release/bangla-ibus "$CRAFT_PART_INSTALL/usr/bin/bangla-ibus"
+      install -Dm755 target/release/bangla-wayland "$CRAFT_PART_INSTALL/usr/bin/bangla-wayland"
+      install -Dm755 target/release/bangla_voice_cli "$CRAFT_PART_INSTALL/usr/bin/bangla-voice-cli"
+      install -Dm755 packaging/activation/linux-activate.sh "$CRAFT_PART_INSTALL/usr/bin/shadhin-activate"
+      install -Dm644 target/bn_seed.fst "$CRAFT_PART_INSTALL/usr/share/shadhin/bn_seed.fst"
+      install -Dm644 data/icons/shadhin.svg "$CRAFT_PART_INSTALL/usr/share/icons/hicolor/scalable/apps/shadhin.svg"

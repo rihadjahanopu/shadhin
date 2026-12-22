@@ -77,6 +77,12 @@ fi
 if command -v gtk-update-icon-cache >/dev/null 2>&1; then
   gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor >/dev/null 2>&1 || true
 fi
+if command -v ibus >/dev/null 2>&1; then
+  ibus write-cache --system >/dev/null 2>&1 || true
+fi
+if command -v fcitx5-remote >/dev/null 2>&1; then
+  fcitx5-remote -r >/dev/null 2>&1 || true
+fi
 if [ -x /usr/bin/shadhin-enable-input ]; then
   /usr/bin/shadhin-enable-input --system-sessions >/dev/null 2>&1 || true
 fi
@@ -96,5 +102,11 @@ if command -v update-desktop-database >/dev/null 2>&1; then
 fi
 if command -v gtk-update-icon-cache >/dev/null 2>&1; then
   gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor >/dev/null 2>&1 || true
+fi
+if command -v ibus >/dev/null 2>&1; then
+  ibus write-cache --system >/dev/null 2>&1 || true
+fi
+if command -v fcitx5-remote >/dev/null 2>&1; then
+  fcitx5-remote -r >/dev/null 2>&1 || true
 fi
 exit 0

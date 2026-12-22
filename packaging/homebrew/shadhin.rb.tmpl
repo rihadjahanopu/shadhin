@@ -1,0 +1,37 @@
+cask "shadhin" do
+  version "@VERSION@"
+  sha256 "@DMG_SHA256@"
+
+  url "https://github.com/@REPO@/releases/download/v#{version}/Shadhin-macOS-Universal.dmg"
+  name "Shadhin"
+  desc "Offline-first Bengali Input Method Engine (IME) and Voice companion"
+  homepage "https://github.com/@REPO@"
+
+  depends_on macos: ">= :ventura"
+
+  app "Shadhin.app", target: "/Applications/Shadhin.app"
+  artifact "InputMethods/Shadhin.app", target: "/Library/Input Methods/Shadhin.app"
+
+  postflight do
+    system_command "/usr/bin/xattr",
+                   args: ["-rd", "com.apple.quarantine", "/Library/Input Methods/Shadhin.app"],
+                   sudo: true
+    system_command "/Library/Input Methods/Shadhin.app/Contents/MacOS/Shadhin",
+                   args: ["--register-only"],
+                   must_succeed: false
+  end
+
+  uninstall quit: [
+              "dev.shadhin.inputmethod.gui",
+              "dev.shadhin.inputmethod.Shadhin",
+            ],
+            delete: [
+              "/Library/Input Methods/Shadhin.app",
+              "/Applications/Shadhin.app",
+            ]
+
+  zap trash: [
+    "~/Library/Application Support/Shadhin",
+    "~/Library/LaunchAgents/dev.shadhin.inputmethod.gui.plist",
+  ]
+end

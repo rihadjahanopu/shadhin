@@ -1,0 +1,156 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <?ifndef AppVersion ?>
+    <?define AppVersion = "0.1.5" ?>
+  <?endif ?>
+  <?ifndef BuildRoot ?>
+    <?define BuildRoot = "..\..\.." ?>
+  <?endif ?>
+
+  <Package Name="Shadhin"
+           Manufacturer="Shadhin Contributors"
+           Version="$(var.AppVersion)"
+           UpgradeCode="A3B7E840-6D4B-4E91-9A2D-5F1B0C8D4E10"
+           Scope="perMachine"
+           InstallerVersion="500"
+           Compressed="yes">
+    <SummaryInformation Description="Shadhin — Offline Bengali IME &amp; Voice (Windows TSF)"
+                        Manufacturer="Shadhin Contributors" />
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Shadhin is already installed."
+                  Schedule="afterInstallInitialize" />
+
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <Icon Id="ShadhinIcon" SourceFile="..\res\shadhin.ico" />
+    <Property Id="ARPPRODUCTICON" Value="ShadhinIcon" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/rihadjahanopu/shadhin" />
+    <Property Id="ARPNOREPAIR" Value="1" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Shadhin" />
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="ShadhinProgramMenuFolder" Name="Shadhin" />
+    </StandardDirectory>
+
+    <ComponentGroup Id="ShadhinFiles" Directory="INSTALLFOLDER">
+      <Component Id="TsfDll" Guid="C1E2B3A4-5D6E-4F70-8A9B-0C1D2E3F4A11">
+        <File Id="BanglaWindowsTsfDll"
+              Source="$(var.BuildRoot)\target\x86_64-pc-windows-msvc\release\bangla_windows_tsf.dll"
+              KeyPath="yes" />
+      </Component>
+
+      <Component Id="GuiExe" Guid="C1E2B3A4-5D6E-4F70-8A9B-0C1D2E3F4A12">
+        <File Id="ShadhinExe"
+              Source="$(var.BuildRoot)\target\x86_64-pc-windows-msvc\release\shadhin.exe"
+              KeyPath="yes" />
+        <Shortcut Id="StartMenuShadhin"
+                  Directory="ShadhinProgramMenuFolder"
+                  Name="Shadhin"
+                  Description="Shadhin Settings &amp; Bengali IME Companion"
+                  Icon="ShadhinIcon"
+                  WorkingDirectory="INSTALLFOLDER"
+                  Advertise="no" />
+        <Shortcut Id="StartMenuShadhinTray"
+                  Directory="ShadhinProgramMenuFolder"
+                  Name="Shadhin (Tray)"
+                  Arguments="--tray"
+                  Description="Launch Shadhin quietly in the system tray"
+                  Icon="ShadhinIcon"
+                  WorkingDirectory="INSTALLFOLDER"
+                  Advertise="no" />
+        <RemoveFolder Id="RemoveShadhinProgramMenuFolder"
+                      Directory="ShadhinProgramMenuFolder"
+                      On="uninstall" />
+      </Component>
+
+      <Component Id="VoiceCli" Guid="C1E2B3A4-5D6E-4F70-8A9B-0C1D2E3F4A13">
+        <File Id="BanglaVoiceCliExe"
+              Source="$(var.BuildRoot)\target\x86_64-pc-windows-msvc\release\bangla_voice_cli.exe"
+              KeyPath="yes" />
+      </Component>
+
+      <Component Id="SeedDict" Guid="C1E2B3A4-5D6E-4F70-8A9B-0C1D2E3F4A14">
+        <File Id="BnSeedFst"
+              Source="$(var.BuildRoot)\target\bn_seed.fst"
+              KeyPath="yes" />
+      </Component>
+
+      <Component Id="AssetsAndScripts" Guid="C1E2B3A4-5D6E-4F70-8A9B-0C1D2E3F4A15">
+        <File Id="ShadhinIco" Source="..\res\shadhin.ico" KeyPath="yes" />
+        <File Id="ShadhinSvg" Source="$(var.BuildRoot)\data\icons\shadhin.svg" />
+        <File Id="InstallTsfPs1" Source="..\scripts\install-tsf.ps1" />
+        <File Id="WindowsActivatePs1" Source="$(var.BuildRoot)\packaging\activation\windows-activate.ps1" />
+      </Component>
+    </ComponentGroup>
+
+    <Feature Id="MainFeature" Title="Shadhin IME &amp; Voice" Level="1">
+      <ComponentGroupRef Id="ShadhinFiles" />
+    </Feature>
+
+    <!-- Stop running tray before overwriting binaries or uninstalling -->
+    <CustomAction Id="StopShadhinTray"
+                  Directory="System64Folder"
+                  ExeCommand="&quot;[System64Folder]taskkill.exe&quot; /F /IM shadhin.exe"
+                  Execute="deferred"
+                  Impersonate="no"
+                  Return="ignore" />
+
+    <!-- Apply AppContainer RX & Low Mandatory Level ACLs on install dir / DLL -->
+    <CustomAction Id="GrantAppContainerAcl"
+                  Directory="System64Folder"
+                  ExeCommand="&quot;[System64Folder]icacls.exe&quot; &quot;[INSTALLFOLDER].&quot; /grant &quot;*S-1-15-2-1:(OI)(CI)(RX)&quot; /T"
+                  Execute="deferred"
+                  Impersonate="no"
+                  Return="ignore" />
+
+    <CustomAction Id="SetTsfLowIntegrity"
+                  Directory="System64Folder"
+                  ExeCommand="&quot;[System64Folder]icacls.exe&quot; &quot;[INSTALLFOLDER]bangla_windows_tsf.dll&quot; /setintegritylevel Low"
+                  Execute="deferred"
+                  Impersonate="no"
+                  Return="ignore" />
+
+    <!-- Register / rollback / unregister TSF COM DLL -->
+    <CustomAction Id="RegisterTsfDll"
+                  Directory="System64Folder"
+                  ExeCommand="&quot;[System64Folder]regsvr32.exe&quot; /s &quot;[INSTALLFOLDER]bangla_windows_tsf.dll&quot;"
+                  Execute="deferred"
+                  Impersonate="no"
+                  Return="check" />
+
+    <CustomAction Id="RollbackTsfDll"
+                  Directory="System64Folder"
+                  ExeCommand="&quot;[System64Folder]regsvr32.exe&quot; /s /u &quot;[INSTALLFOLDER]bangla_windows_tsf.dll&quot;"
+                  Execute="rollback"
+                  Impersonate="no"
+                  Return="ignore" />
+
+    <CustomAction Id="UnregisterTsfDll"
+                  Directory="System64Folder"
+                  ExeCommand="&quot;[System64Folder]regsvr32.exe&quot; /s /u &quot;[INSTALLFOLDER]bangla_windows_tsf.dll&quot;"
+                  Execute="deferred"
+                  Impersonate="no"
+                  Return="ignore" />
+
+    <!-- Per-user AppContainer ACLs + profile activation (interactive installs only; silent /qn skips user token call) -->
+    <CustomAction Id="ActivateShadhinUser"
+                  Directory="System64Folder"
+                  ExeCommand="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]install-tsf.ps1&quot; -UserActivationOnly -SkipGuiLaunch -SkipRunKey"
+                  Execute="immediate"
+                  Impersonate="yes"
+                  Return="ignore" />
+
+    <InstallExecuteSequence>
+      <Custom Action="StopShadhinTray" Before="InstallFiles" />
+      <Custom Action="RollbackTsfDll" Before="RegisterTsfDll" Condition="NOT REMOVE=&quot;ALL&quot;" />
+      <Custom Action="GrantAppContainerAcl" After="InstallFiles" Condition="NOT REMOVE=&quot;ALL&quot;" />
+      <Custom Action="SetTsfLowIntegrity" After="GrantAppContainerAcl" Condition="NOT REMOVE=&quot;ALL&quot;" />
+      <Custom Action="RegisterTsfDll" After="SetTsfLowIntegrity" Condition="NOT REMOVE=&quot;ALL&quot;" />
+      <Custom Action="UnregisterTsfDll" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="ActivateShadhinUser" After="InstallFinalize" Condition="NOT REMOVE=&quot;ALL&quot; AND UILevel&gt;=3" />
+    </InstallExecuteSequence>
+  </Package>
+</Wix>

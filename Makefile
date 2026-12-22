@@ -936,6 +936,7 @@ dist: build dict ffi-header-check ## Stage portable cross-distro release tarball
 	if [ -x "$(TARGET_DIR)/shadhin$(EXE_EXT)" ]; then cp "$(TARGET_DIR)/shadhin$(EXE_EXT)" "$$stage/bin/"; fi; \
 	if [ "$(HOST_OS)" = "Linux" ]; then \
 		$(INSTALL) -m 755 scripts/shadhin-enable-input.sh "$$stage/bin/shadhin-enable-input"; \
+		$(INSTALL) -m 755 packaging/activation/linux-activate.sh "$$stage/bin/shadhin-activate"; \
 		printf '[Desktop Entry]\nType=Application\nName=Shadhin\nComment=Offline Bengali Input Method & Voice\nExec=shadhin\nIcon=shadhin\nTerminal=false\nCategories=Utility;\nStartupWMClass=shadhin\n' \
 			> "$$stage/share/applications/shadhin.desktop"; \
 		chmod 644 "$$stage/share/applications/shadhin.desktop"; \
@@ -1008,11 +1009,13 @@ deb: build dict ffi-header-check ## Build zero-setup Debian/Ubuntu/Mint/Deepin .
 	chmod 644 "$$stage/etc/xdg/autostart/shadhin.desktop"; \
 	printf 'Package: shadhin\nVersion: %s\nSection: utils\nPriority: optional\nArchitecture: %s\nMaintainer: Shadhin Contributors <dev@shadhin.local>\nReplaces: bangla-ime\nBreaks: bangla-ime\nProvides: bangla-ime\nDepends: libxcb1, libxkbcommon0, libxkbcommon-x11-0\nRecommends: fcitx5 | ibus\nDescription: Shadhin offline-first Bengali IME and Voice engine\n Press F12 in any application to toggle English pass-through and বাংলা.\n Supports Phonetic, Probhat, Jatiya, Smart Word-Guess Cache, and Voice.\n' \
 		"$$pkg_ver" "$$deb_arch" > "$$stage/DEBIAN/control"; \
-	printf '#!/bin/sh\nset -e\nif command -v update-desktop-database >/dev/null 2>&1; then\n  update-desktop-database -q /usr/share/applications || true\nfi\nif command -v gtk-update-icon-cache >/dev/null 2>&1; then\n  gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true\nfi\nif [ -x /usr/bin/shadhin-enable-input ]; then\n  /usr/bin/shadhin-enable-input --system-sessions || true\nfi\nexit 0\n' \
+	printf '#!/bin/sh\nset -e\nif command -v update-desktop-database >/dev/null 2>&1; then\n  update-desktop-database -q /usr/share/applications || true\nfi\nif command -v gtk-update-icon-cache >/dev/null 2>&1; then\n  gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true\nfi\nif command -v ibus >/dev/null 2>&1; then\n  ibus write-cache --system >/dev/null 2>&1 || true\nfi\nif command -v fcitx5-remote >/dev/null 2>&1; then\n  fcitx5-remote -r >/dev/null 2>&1 || true\nfi\nif [ -x /usr/bin/shadhin-enable-input ]; then\n  /usr/bin/shadhin-enable-input --system-sessions || true\nfi\nexit 0\n' \
 		> "$$stage/DEBIAN/postinst"; \
 	printf '#!/bin/sh\nset -e\nif [ "$$1" = "remove" ] || [ "$$1" = "deconfigure" ]; then\n  pkill -x shadhin >/dev/null 2>&1 || true\n  pkill -x bangla-wayland >/dev/null 2>&1 || true\n  pkill -x bangla-ibus >/dev/null 2>&1 || true\nfi\nexit 0\n' \
 		> "$$stage/DEBIAN/prerm"; \
-	chmod 755 "$$stage/DEBIAN/postinst" "$$stage/DEBIAN/prerm"; \
+	printf '#!/bin/sh\nset -e\nif command -v update-desktop-database >/dev/null 2>&1; then\n  update-desktop-database -q /usr/share/applications || true\nfi\nif command -v gtk-update-icon-cache >/dev/null 2>&1; then\n  gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true\nfi\nif command -v ibus >/dev/null 2>&1; then\n  ibus write-cache --system >/dev/null 2>&1 || true\nfi\nif command -v fcitx5-remote >/dev/null 2>&1; then\n  fcitx5-remote -r >/dev/null 2>&1 || true\nfi\nexit 0\n' \
+		> "$$stage/DEBIAN/postrm"; \
+	chmod 755 "$$stage/DEBIAN/postinst" "$$stage/DEBIAN/prerm" "$$stage/DEBIAN/postrm"; \
 	dpkg-deb --build --root-owner-group "$$stage" "$$deb_out"; \
 	rm -rf "$$stage"; \
 	if command -v sha256sum >/dev/null 2>&1; then \

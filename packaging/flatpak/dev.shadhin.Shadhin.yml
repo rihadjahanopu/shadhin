@@ -1,0 +1,45 @@
+# Template Flatpak manifest for Shadhin (non-blocking / community submission ready).
+# Note: Shadhin uses native Wayland input-method-v2, IBus D-Bus, and Fcitx5 — it does NOT
+# require `device=input` / raw `/dev/input/event*` access.
+id: dev.shadhin.Shadhin
+runtime: org.freedesktop.Platform
+runtime-version: '24.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: shadhin
+
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --socket=pulseaudio
+  - --device=dri
+  - --talk-name=org.freedesktop.IBus
+  - --talk-name=org.fcitx.Fcitx5
+  - --talk-name=org.kde.StatusNotifierWatcher
+  - --talk-name=com.canonical.AppMenu.Registrar
+  - --filesystem=xdg-config/shadhin:create
+  - --filesystem=xdg-data/shadhin:create
+
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+  env:
+    CARGO_HOME: /run/build/shadhin/cargo
+
+modules:
+  - name: shadhin
+    buildsystem: simple
+    build-commands:
+      - cargo build --release --offline -p bangla-core -p bangla-dict-builder -p bangla-gui -p bangla-voice -p bangla-ibus -p bangla-wayland
+      - target/release/bangla-dict-builder --input data/bn_words.tsv --output target/bn_seed.fst
+      - install -Dm755 target/release/shadhin /app/bin/shadhin
+      - install -Dm755 target/release/bangla-ibus /app/bin/bangla-ibus
+      - install -Dm755 target/release/bangla-wayland /app/bin/bangla-wayland
+      - install -Dm755 target/release/bangla_voice_cli /app/bin/bangla-voice-cli
+      - install -Dm755 packaging/activation/linux-activate.sh /app/bin/shadhin-activate
+      - install -Dm644 target/bn_seed.fst /app/share/shadhin/bn_seed.fst
+      - install -Dm644 data/icons/shadhin.svg /app/share/icons/hicolor/scalable/apps/dev.shadhin.Shadhin.svg
+    sources:
+      - type: dir
+        path: ../..
