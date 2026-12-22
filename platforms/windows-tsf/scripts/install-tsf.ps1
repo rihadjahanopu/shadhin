@@ -327,7 +327,7 @@ if ($GuiExe) {
         try {
             $UninstallKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Shadhin"
             if (-not (Test-Path $UninstallKey)) { New-Item -Path $UninstallKey -Force | Out-Null }
-            Set-ItemProperty -Path $UninstallKey -Name "DisplayName" -Value "Shadhin — Offline Bengali IME & Voice"
+            Set-ItemProperty -Path $UninstallKey -Name "DisplayName" -Value "Shadhin - Offline Bengali IME & Voice"
             Set-ItemProperty -Path $UninstallKey -Name "Publisher" -Value "Shadhin Contributors"
             Set-ItemProperty -Path $UninstallKey -Name "InstallLocation" -Value (Split-Path -Parent $GuiExe)
             Set-ItemProperty -Path $UninstallKey -Name "NoModify" -Value 1 -Type DWord

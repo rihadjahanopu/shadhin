@@ -133,9 +133,9 @@ impl AppState {
     pub fn bootstrap() -> Self {
         let config_dir =
             default_config_dir().unwrap_or_else(|| std::env::temp_dir().join("shadhin-config"));
-        let mut saved = load_config_dir(&config_dir);
-        let mut draft = saved.clone();
-        let mut bangla_mode = saved.start_bangla_mode;
+        let saved = load_config_dir(&config_dir);
+        let draft = saved.clone();
+        let bangla_mode = saved.start_bangla_mode;
         let top_bar_visible = !saved.start_in_tray;
 
         let dict = load_dict_with_overlay(&config_dir);
@@ -144,17 +144,9 @@ impl AppState {
         playground_engine.attach_cache_dir(&config_dir);
         let emoji_prefs = EmojiPrefs::open_in_dir(&config_dir);
 
-        let last_live_mode_seq = if let Some((seq, mode, layout)) = read_live_ime_status() {
-            bangla_mode = mode;
-            if layout != saved.layout {
-                saved.layout = layout;
-                draft.layout = layout;
-                playground_engine.set_layout(layout);
-            }
-            seq
-        } else {
-            publish_live_ime_status(bangla_mode, saved.layout)
-        };
+        // Always start a fresh session from `start_bangla_mode` (default: English) rather than
+        // restoring a stale `ime_mode_state.tsv` persisted before shutdown/reboot.
+        let last_live_mode_seq = publish_live_ime_status(bangla_mode, saved.layout);
         let _ = playground_engine.set_bangla_mode(bangla_mode);
 
         let voice_pipeline = VoicePipeline::new(&saved, dict).ok();
