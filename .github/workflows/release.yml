@@ -391,18 +391,18 @@ jobs:
           foreach ($lic in @("README.md", "LICENSE-MIT", "LICENSE-APACHE", "THIRD_PARTY_NOTICES.md")) {
             if (Test-Path $lic) { Copy-Item $lic $stage }
           }
-          @"
-Shadhin v$env:SHADHIN_VERSION — Windows x64 Portable
-
-Quick start (run PowerShell as Administrator to register TSF COM DLL):
-  powershell -ExecutionPolicy Bypass -File .\windows-activate.ps1 -Install
-
-Health check:
-  powershell -ExecutionPolicy Bypass -File .\windows-activate.ps1 -Doctor
-
-Uninstall COM registration:
-  powershell -ExecutionPolicy Bypass -File .\windows-activate.ps1 -Uninstall
-"@ | Out-File -FilePath (Join-Path $stage "README-PORTABLE.txt") -Encoding UTF8
+          @(
+            "Shadhin v$env:SHADHIN_VERSION - Windows x64 Portable",
+            "",
+            "Quick start (run PowerShell as Administrator to register TSF COM DLL):",
+            "  powershell -ExecutionPolicy Bypass -File .\windows-activate.ps1 -Install",
+            "",
+            "Health check:",
+            "  powershell -ExecutionPolicy Bypass -File .\windows-activate.ps1 -Doctor",
+            "",
+            "Uninstall COM registration:",
+            "  powershell -ExecutionPolicy Bypass -File .\windows-activate.ps1 -Uninstall"
+          ) | Out-File -FilePath (Join-Path $stage "README-PORTABLE.txt") -Encoding UTF8
           $zip = "target\dist\Shadhin-Windows-x64-Portable.zip"
           if (Test-Path $zip) { Remove-Item -Force $zip }
           Compress-Archive -Path "$stage\*" -DestinationPath $zip -CompressionLevel Optimal
