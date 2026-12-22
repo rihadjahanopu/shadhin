@@ -1,7 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <?ifndef AppVersion ?>
-    <?define AppVersion = "0.1.5" ?>
+    <?ifdef env.SHADHIN_VERSION ?>
+      <?define AppVersion = "$(env.SHADHIN_VERSION)" ?>
+    <?else ?>
+      <?error AppVersion is required. Pass -d AppVersion=X.Y.Z or set SHADHIN_VERSION from scripts/project_version.py (Cargo.toml). ?>
+    <?endif ?>
   <?endif ?>
   <?ifndef BuildRoot ?>
     <?define BuildRoot = "..\..\.." ?>
@@ -14,7 +18,7 @@
            Scope="perMachine"
            InstallerVersion="500"
            Compressed="yes">
-    <SummaryInformation Description="Shadhin — Offline Bengali IME &amp; Voice (Windows TSF)"
+    <SummaryInformation Description="Shadhin - Offline Bengali IME &amp; Voice (Windows TSF)"
                         Manufacturer="Shadhin Contributors" />
 
     <MajorUpgrade DowngradeErrorMessage="A newer version of Shadhin is already installed."
@@ -22,7 +26,7 @@
 
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
 
-    <Icon Id="ShadhinIcon" SourceFile="..\res\shadhin.ico" />
+    <Icon Id="ShadhinIcon" SourceFile="$(var.BuildRoot)\platforms\windows-tsf\res\shadhin.ico" />
     <Property Id="ARPPRODUCTICON" Value="ShadhinIcon" />
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/rihadjahanopu/shadhin" />
     <Property Id="ARPNOREPAIR" Value="1" />
@@ -35,6 +39,8 @@
       <Directory Id="ShadhinProgramMenuFolder" Name="Shadhin" />
     </StandardDirectory>
 
+    <StandardDirectory Id="System64Folder" />
+
     <ComponentGroup Id="ShadhinFiles" Directory="INSTALLFOLDER">
       <Component Id="TsfDll" Guid="C1E2B3A4-5D6E-4F70-8A9B-0C1D2E3F4A11">
         <File Id="BanglaWindowsTsfDll"
@@ -46,24 +52,6 @@
         <File Id="ShadhinExe"
               Source="$(var.BuildRoot)\target\x86_64-pc-windows-msvc\release\shadhin.exe"
               KeyPath="yes" />
-        <Shortcut Id="StartMenuShadhin"
-                  Directory="ShadhinProgramMenuFolder"
-                  Name="Shadhin"
-                  Description="Shadhin Settings &amp; Bengali IME Companion"
-                  Icon="ShadhinIcon"
-                  WorkingDirectory="INSTALLFOLDER"
-                  Advertise="no" />
-        <Shortcut Id="StartMenuShadhinTray"
-                  Directory="ShadhinProgramMenuFolder"
-                  Name="Shadhin (Tray)"
-                  Arguments="--tray"
-                  Description="Launch Shadhin quietly in the system tray"
-                  Icon="ShadhinIcon"
-                  WorkingDirectory="INSTALLFOLDER"
-                  Advertise="no" />
-        <RemoveFolder Id="RemoveShadhinProgramMenuFolder"
-                      Directory="ShadhinProgramMenuFolder"
-                      On="uninstall" />
       </Component>
 
       <Component Id="VoiceCli" Guid="C1E2B3A4-5D6E-4F70-8A9B-0C1D2E3F4A13">
@@ -79,15 +67,46 @@
       </Component>
 
       <Component Id="AssetsAndScripts" Guid="C1E2B3A4-5D6E-4F70-8A9B-0C1D2E3F4A15">
-        <File Id="ShadhinIco" Source="..\res\shadhin.ico" KeyPath="yes" />
+        <File Id="ShadhinIco" Source="$(var.BuildRoot)\platforms\windows-tsf\res\shadhin.ico" KeyPath="yes" />
         <File Id="ShadhinSvg" Source="$(var.BuildRoot)\data\icons\shadhin.svg" />
-        <File Id="InstallTsfPs1" Source="..\scripts\install-tsf.ps1" />
+        <File Id="InstallTsfPs1" Source="$(var.BuildRoot)\platforms\windows-tsf\scripts\install-tsf.ps1" />
         <File Id="WindowsActivatePs1" Source="$(var.BuildRoot)\packaging\activation\windows-activate.ps1" />
+      </Component>
+    </ComponentGroup>
+
+    <!-- Dedicated shortcut component with HKCU KeyPath to satisfy ICE38/ICE43/ICE57/ICE64 -->
+    <ComponentGroup Id="ShadhinShortcuts" Directory="ShadhinProgramMenuFolder">
+      <Component Id="StartMenuShortcuts" Guid="C1E2B3A4-5D6E-4F70-8A9B-0C1D2E3F4A16">
+        <Shortcut Id="StartMenuShadhin"
+                  Name="Shadhin"
+                  Description="Shadhin Settings &amp; Bengali IME Companion"
+                  Target="[INSTALLFOLDER]shadhin.exe"
+                  Icon="ShadhinIcon"
+                  WorkingDirectory="INSTALLFOLDER"
+                  Advertise="no" />
+        <Shortcut Id="StartMenuShadhinTray"
+                  Name="Shadhin (Tray)"
+                  Target="[INSTALLFOLDER]shadhin.exe"
+                  Arguments="--tray"
+                  Description="Launch Shadhin quietly in the system tray"
+                  Icon="ShadhinIcon"
+                  WorkingDirectory="INSTALLFOLDER"
+                  Advertise="no" />
+        <RemoveFolder Id="RemoveShadhinProgramMenuFolder"
+                      Directory="ShadhinProgramMenuFolder"
+                      On="uninstall" />
+        <RegistryValue Root="HKCU"
+                       Key="Software\Shadhin"
+                       Name="StartMenuShortcuts"
+                       Type="integer"
+                       Value="1"
+                       KeyPath="yes" />
       </Component>
     </ComponentGroup>
 
     <Feature Id="MainFeature" Title="Shadhin IME &amp; Voice" Level="1">
       <ComponentGroupRef Id="ShadhinFiles" />
+      <ComponentGroupRef Id="ShadhinShortcuts" />
     </Feature>
 
     <!-- Stop running tray before overwriting binaries or uninstalling -->

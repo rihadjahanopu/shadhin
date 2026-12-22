@@ -2,6 +2,15 @@
 
 All notable changes to Shadhin will be documented in this file.
 
+## [0.1.6] - 2026-12-22
+
+### Fixed
+
+- Fix YAML block-scalar indentation (and replace em-dash with ASCII `-`) in the Windows portable archive step of `.github/workflows/release.yml`.
+- Fix `PSScriptAnalyzer` warnings in `platforms/windows-tsf/scripts/install-tsf.ps1` (empty `catch` blocks and plural helper noun `Invoke-CheckedIcacls` -> `Invoke-IcaclsCommand`).
+- Add `options=('!lto')` to `packaging/linux/PKGBUILD` so Arch Linux `makepkg` does not emit GCC `-flto=auto` bytecode inside `ring`'s staticlib when linking with `ld.lld`.
+- Fix WiX v5 MSI packaging in `platforms/windows-tsf/installer/Shadhin.wxs` and `.github/workflows/release.yml`: declare `<StandardDirectory Id="System64Folder" />`, split Start Menu shortcuts into a dedicated `ShadhinShortcuts` component with `Target` and `HKCU` `KeyPath` (`ICE38`/`ICE43`/`ICE57`/`ICE64`), resolve `AppVersion` dynamically from `SHADHIN_VERSION`/`Cargo.toml` (no hardcoded version), use ASCII description and absolute `BuildRoot` paths, pin WiX Toolset to `5.0.2`, and check `$LASTEXITCODE`.
+
 ## [0.1.5] - 2026-12-22
 
 ### Fixed

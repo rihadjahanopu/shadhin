@@ -349,18 +349,24 @@ jobs:
           SHADHIN_VERSION: ${{ needs.prepare-release.outputs.version }}
         run: |
           if (-not (Get-Command wix -ErrorAction SilentlyContinue)) {
-            dotnet tool install --global wix | Out-Host
+            dotnet tool install --global wix --version 5.0.2 | Out-Host
+            if ($LASTEXITCODE -ne 0) {
+              throw "Failed to install WiX Toolset v5.0.2 (exit $LASTEXITCODE)"
+            }
             $env:PATH = "$env:USERPROFILE\.dotnet\tools;$env:PATH"
           }
+          wix --version | Out-Host
+          $repoRoot = (Resolve-Path ".").Path
+          $installerDir = (Resolve-Path "platforms\windows-tsf\installer").Path
           New-Item -ItemType Directory -Force -Path "target\dist" | Out-Null
           wix build platforms\windows-tsf\installer\Shadhin.wxs `
             -arch x64 `
-            -b "platforms\windows-tsf\installer" `
+            -b $installerDir `
             -d "AppVersion=$env:SHADHIN_VERSION" `
-            -d "BuildRoot=..\..\.." `
+            -d "BuildRoot=$repoRoot" `
             -o "target\dist\Shadhin-Setup-Windows-x64.msi"
-          if (-not (Test-Path "target\dist\Shadhin-Setup-Windows-x64.msi")) {
-            throw "WiX MSI output missing"
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path "target\dist\Shadhin-Setup-Windows-x64.msi")) {
+            throw "WiX MSI build failed (exit $LASTEXITCODE)"
           }
 
       - name: Optional Authenticode signing of WiX MSI installer
