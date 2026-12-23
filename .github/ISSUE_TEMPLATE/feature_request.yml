@@ -3,15 +3,45 @@ description: "Suggest an improvement or layout/voice/UI enhancement for Shadhin.
 title: "feat: [short summary]"
 labels: ["enhancement"]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        Search existing issues first. Focus on the user problem and outcome; implementation details can be discussed with maintainers.
   - type: textarea
     id: problem
     attributes:
-      label: "Problem / Use Case"
+      label: "Problem and use case"
+      description: "What are you trying to do, and what currently makes it difficult?"
     validations:
       required: true
   - type: textarea
-    id: proposal
+    id: outcome
     attributes:
-      label: "Proposed Design & Platform Scope"
+      label: "Desired outcome"
+      description: "What would a successful improvement let users do?"
     validations:
       required: true
+  - type: dropdown
+    id: scope
+    attributes:
+      label: "Affected area"
+      multiple: true
+      options:
+        - "Bengali typing / core engine"
+        - "Linux IME integration"
+        - "Windows TSF"
+        - "macOS InputMethodKit"
+        - "Voice dictation"
+        - "Settings GUI / accessibility"
+        - "Packaging / installation"
+        - "Documentation / developer experience"
+        - "Not sure"
+    validations:
+      required: false
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: "Alternatives or extra context (optional)"
+      description: "Mention workarounds, examples, or constraints that may help evaluate the request."
+    validations:
+      required: false

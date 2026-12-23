@@ -11,24 +11,69 @@
 <p align="center">
   <a href="https://github.com/rihadjahanopu/shadhin/actions/workflows/ci.yml"><img src="https://github.com/rihadjahanopu/shadhin/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://github.com/rihadjahanopu/shadhin/releases"><img src="https://img.shields.io/github/v/release/rihadjahanopu/shadhin?color=brightgreen" alt="Release"></a>
+  <a href="Cargo.toml"><img src="https://img.shields.io/badge/Rust-1.95%2B-orange?logo=rust" alt="Rust 1.95 or newer"></a>
   <a href="LICENSE-MIT"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue" alt="License"></a>
 </p>
 
-Shadhin is a native, privacy-focused Bengali Input Method Engine and voice-to-text application built around a pure Rust core. It supports Avro-style phonetic typing, Probhat, Jatiya, conjunct composition, Unicode normalization, and offline speech recognition without OS-wide keyboard hooks or always-on external daemons.
+Shadhin is a native Bengali Input Method Engine (IME) and offline voice-dictation application built around a shared Rust language core. It supports Avro-style phonetic typing, Probhat and Jatiya layouts, Bengali conjunct composition, Unicode normalization, and local speech recognition.
 
-> **Status:** cross-platform development and packaging; suitable for testing and daily-use feedback.
+> **Project status:** actively developed. Packages and behavior vary by operating system, desktop environment, and input framework; see [Supported Platforms](#supported-platforms) and [Troubleshooting](#troubleshooting).
+
+---
+
+## Downloads
+
+Choose the recommended installer for your operating system. Linux users should select the package for their distribution and CPU architecture.
+
+### 🪟 Windows 10/11 · x64
+
+<p align="center">
+  <a href="https://github.com/rihadjahanopu/shadhin/releases/latest/download/Shadhin-Setup-Windows-x64.exe"><img src="https://img.shields.io/badge/Download-Windows%20Installer-1677ff?style=for-the-badge&logo=windows" alt="Download Shadhin for Windows 10/11 x64"></a>
+</p>
+
+Recommended for Windows 10/11 x64. Administrator permission is required to register the Shadhin input method.
+
+**Other formats:** [MSI installer](https://github.com/rihadjahanopu/shadhin/releases/latest) · [Portable ZIP](https://github.com/rihadjahanopu/shadhin/releases/latest) (when published).
+
+### 🍎 macOS 13+ · Apple Silicon and Intel
+
+<p align="center">
+  <a href="https://github.com/rihadjahanopu/shadhin/releases/latest/download/Shadhin-macOS-Universal.pkg"><img src="https://img.shields.io/badge/Download-Universal%20Package-333333?style=for-the-badge&logo=apple" alt="Download Shadhin Universal package for macOS 13+"></a>
+</p>
+
+Recommended for macOS 13+. One package supports both Apple Silicon and Intel.
+
+**Other formats:** [DMG disk image](https://github.com/rihadjahanopu/shadhin/releases/latest) · [Portable ZIP](https://github.com/rihadjahanopu/shadhin/releases/latest) (when published).
+
+### 🐧 Linux
+
+Choose the package that matches your distribution. Check each release asset's filename for its CPU architecture (`x86_64` or `arm64`/`aarch64` where available).
+
+<p align="center">
+  <a href="https://github.com/rihadjahanopu/shadhin/releases/latest"><img src="https://img.shields.io/badge/Browse-Linux%20Packages-e95420?style=for-the-badge&logo=linux" alt="Browse Shadhin Linux packages"></a>
+</p>
+
+- Debian, Ubuntu, Mint, or Deepin: [DEB package](https://github.com/rihadjahanopu/shadhin/releases/latest)
+- Fedora, RHEL, or openSUSE: [RPM package](https://github.com/rihadjahanopu/shadhin/releases/latest)
+- Arch or Manjaro: [Arch package / PKGBUILD](https://github.com/rihadjahanopu/shadhin/releases/latest)
+- Other distributions: [AppImage](https://github.com/rihadjahanopu/shadhin/releases/latest) or [portable tarball](https://github.com/rihadjahanopu/shadhin/releases/latest)
+
+[Browse all latest downloads, checksums, and release notes](https://github.com/rihadjahanopu/shadhin/releases/latest).
 
 ---
 
 ## Contents
 
+- [Downloads](#downloads)
 - [Highlights](#highlights)
 - [Supported Platforms](#supported-platforms)
 - [Quick Start](#quick-start)
+- [Privacy and Data](#privacy-and-data)
 - [Offline Voice Dictation](#offline-voice-dictation)
 - [Architecture](#architecture)
 - [Build and Verification](#build-and-verification)
 - [Troubleshooting](#troubleshooting)
+- [Project Roadmap and Community](#project-roadmap-and-community)
 - [Project Guarantees](#project-guarantees)
 - [Contributing](#contributing)
 - [License](#license)
@@ -37,17 +82,16 @@ Shadhin is a native, privacy-focused Bengali Input Method Engine and voice-to-te
 
 ## Highlights
 
-- **Offline Bengali typing** — no cloud service required for IME processing.
+- **Local Bengali typing** — transliteration, layouts, dictionary lookup, and ranking run on-device.
 - **Multiple input layouts** — Avro-compatible phonetic, Probhat, and Jatiya.
-- **Natural Bengali composition** — conjunct/Hasanta handling and NFC normalization.
-- **Offline voice dictation** — local speech recognition with microphone capture and anti-hallucination checks.
+- **Natural Bengali composition** — bounded conjunct/Hasanta handling and NFC normalization.
+- **Offline voice dictation** — local speech recognition after model setup, with microphone capture and hallucination safeguards.
 - **Native desktop integrations** — IBus, Wayland, Fcitx5, Windows TSF, and macOS Input Method Kit.
-- **Compact and fast** — bounded Rust core, in-process FFI, and no global keyboard interception.
+- **Shared language engine** — one Rust core keeps Bengali behavior consistent across adapters.
+- **Bounded, in-process design** — bounded core workloads and native integration without global keyboard interception.
 - **Cross-platform settings** — Bangla/English mode, layouts, theme, live configuration, and top-bar controls.
-- **Permissive core licensing** — `MIT OR Apache-2.0`, with an isolated LGPL Fcitx5 adapter.
-- **No application-cloud dependency** — typing and dictionary processing execute locally.
-- **Native text-service boundaries** — no universal input-hook libraries or low-level `/dev/input` sniffing.
-- **Bengali-first Unicode handling** — NFC normalization and bounded conjunct composition in the shared Rust core.
+- **Privacy by design** — no OS-wide keyboard hooks, raw `/dev/input` sniffing, or application-cloud dependency for typing.
+- **Permissive core licensing** — `MIT OR Apache-2.0`; the optional LGPL Fcitx5 adapter is isolated.
 
 ### Feature Scope
 
@@ -72,10 +116,15 @@ Shadhin separates the shared language engine from OS integration:
 | macOS 13+ | Universal Binary Input Method Kit application | `.pkg` |
 
 Platform support also depends on the installed desktop environment and input-framework services.
+For example, GNOME Wayland uses IBus; external `zwp_input_method_v2` clients are not supported by GNOME Mutter. See the [IBus adapter notes](platforms/linux-ibus/README.md) and [Wayland adapter notes](platforms/linux-wayland/README.md).
 
 ---
 
 ## Quick Start
+
+### Download a release
+
+Use the recommended download for your operating system above. Windows and macOS buttons download their installers directly. Linux packages are listed on the [latest release page](https://github.com/rihadjahanopu/shadhin/releases/latest); choose the package matching your distribution and CPU architecture. Optional MSI, DMG, portable archives, checksums, and release notes are also available there when published.
 
 ### Prerequisites
 
@@ -99,6 +148,8 @@ After installing Shadhin and enabling it as an OS input method:
 | `Ctrl+Shift+L` | Cycle Phonetic, Probhat, and Jatiya layouts |
 | `F7` | Toggle offline voice listening |
 | `Ctrl+Alt+V` | Toggle offline voice listening |
+
+On a fresh/default configuration, Shadhin starts in English pass-through mode. Press `F12` to switch to Bangla; the Shadhin input method must be selected for the focused application.
 
 ### Linux Packages
 
@@ -129,6 +180,7 @@ make dist
 ```
 
 After installation, enable **Shadhin** in the desktop input settings or Fcitx5/IBus configuration and select the preferred layout.
+On Linux, `./packaging/activation/linux-activate.sh --doctor` checks activation prerequisites; `./scripts/shadhin-enable-input.sh --force` reapplies the input-method setup when needed.
 
 ### Windows
 
@@ -193,9 +245,20 @@ For a system-prefix install or staged package layout, use `make install` or `mak
 
 ---
 
+## Privacy and Data
+
+- IME key processing, Bengali composition, and dictionary lookup run locally; Shadhin does not send typed text to an application cloud service.
+- Voice recognition runs locally after the voice models have been installed. Model setup downloads files, verifies their checksums, and stores them locally; model downloads require network access unless the files are provisioned separately.
+- Optional learned-word, cache, and preference data may be stored in the user's local configuration area, depending on enabled features.
+- Shadhin receives keystrokes through the focused native input-method framework. It does not install OS-wide keyboard hooks or read raw keyboard device events.
+
+See [SECURITY.md](SECURITY.md) for security guarantees and private vulnerability reporting, and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for dependency, dataset, and model notices.
+
+---
+
 ## Offline Voice Dictation
 
-Shadhin's voice engine uses bundled, pure-Rust components and locally stored permissive model weights. It does not require a cloud API.
+Shadhin's voice engine uses a pure-Rust runtime and locally stored model weights. Speech recognition does not require a cloud API; downloading models requires a network connection unless they are provisioned separately.
 
 ```bash
 # Download the voice runtime models
@@ -224,25 +287,18 @@ Model files and runtime data are documented in [THIRD_PARTY_NOTICES.md](THIRD_PA
 ## Architecture
 
 ```text
-User application
-       │
-       ├── Linux IBus / Wayland / Fcitx5
-       ├── Windows TSF
-       └── macOS Input Method Kit
-                         │
-                         ▼
-              bangla-ffi C ABI
-                         │
-                         ▼
-       ┌─────────────────┬─────────────────┐
-       │ bangla-core     │ bangla-voice    │
-       │ parsing/layout  │ offline ASR     │
-       │ dictionary      │ microphone I/O  │
-       └─────────────────┴─────────────────┘
-                         │
-                         ▼
-              Immutable offline data
+Focused application
+  └── Native IME adapter
+      ├── Rust: IBus / Wayland / Windows TSF ──direct──> bangla-core
+      └── C++ Fcitx5 / Swift macOS IMK ──> bangla-ffi ──> bangla-core
+
+Shadhin GUI ──> bangla-core + bangla-voice
+bangla-voice ──ASR text rescoring──> bangla-core
+
+bangla-core + bangla-voice ──> local dictionaries, configuration, and models
 ```
+
+Adapters translate native events and apply engine results; Bengali language rules stay in `bangla-core`. Rust adapters call the core directly, while C++ and Swift integrations use the panic-guarded C ABI.
 
 ### Workspace Map
 
@@ -365,6 +421,15 @@ For security-sensitive crashes or unexpected text behavior, review [SECURITY.md]
 
 ---
 
+## Project Roadmap and Community
+
+- [ROADMAP.md](ROADMAP.md) — current project priorities and future directions; no fixed delivery dates.
+- [SUPPORT.md](SUPPORT.md) — where to ask for help, report bugs, or suggest improvements.
+- [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) — expectations for respectful participation.
+- [architecture/adr/](architecture/adr/) — accepted architecture decisions.
+
+---
+
 ## Project Guarantees
 
 - No OS-wide global keyboard hooks.
@@ -383,7 +448,7 @@ See [SECURITY.md](SECURITY.md) for vulnerability reporting.
 
 Contributions are welcome. Before opening a pull request:
 
-1. Read [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md).
+1. Read [CONTRIBUTING.md](CONTRIBUTING.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), and [AGENTS.md](AGENTS.md).
 2. Keep engine logic in `core/bangla-core`.
 3. Keep native adapters thin.
 4. Add focused tests for behavior changes.

@@ -3,17 +3,30 @@ description: "Report an IME, Voice, GUI, or packaging issue in Shadhin."
 title: "fix: [short summary]"
 labels: ["bug", "triage"]
 body:
-  - type: textarea
-    id: doctor
+  - type: markdown
     attributes:
-      label: "Diagnostics Output (`bangla_voice_cli doctor --json` / `shadhin --doctor`)"
-      description: "Paste the diagnostics summary (never include private passwords or personal files)."
+      value: |
+        Before submitting, search for an existing report. Do not include private text, credentials, or unredacted personal data.
+  - type: input
+    id: version
+    attributes:
+      label: "Shadhin version and installation source"
+      description: "For example, 0.1.6 installed from a release package or built from source."
+      placeholder: "0.1.6 — Linux .deb / Windows installer / source build"
     validations:
-      required: false
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: "Environment"
+      description: "Include OS version, desktop environment, input framework/backend, and the affected application."
+      placeholder: "Windows 11 24H2; TSF; VS Code"
+    validations:
+      required: true
   - type: dropdown
     id: platform
     attributes:
-      label: "Operating System & Display / IME Server"
+      label: "Platform and input backend"
       options:
         - "Linux — GNOME Wayland (IBus / input-method)"
         - "Linux — GNOME X11 (IBus / Fcitx5)"
@@ -21,18 +34,43 @@ body:
         - "Linux — Hyprland / Sway / wlroots (input-method-v2 / Fcitx5)"
         - "Windows 11 / 10 (TSF Win32 / UWP AppContainer)"
         - "macOS Apple Silicon / Intel (InputMethodKit)"
+        - "Other / unsure"
     validations:
       required: true
   - type: textarea
     id: repro
     attributes:
-      label: "Steps to Reproduce & Target Application"
-      description: "Include the active layout (Avro Phonetic / Probhat / National Jatiya), keystrokes typed, and target app (e.g. Chrome, Firefox, LibreOffice, VS Code, Notepad)."
+      label: "Steps to reproduce"
+      description: "List the exact steps, affected application, and active layout. For typing bugs, include the key sequence using non-private sample text."
+      placeholder: |
+        1. Select the Avro Phonetic layout.
+        2. Focus the target application.
+        3. Type the example key sequence...
     validations:
       required: true
   - type: textarea
     id: expected
     attributes:
-      label: "Expected vs Actual Bengali Output"
+      label: "Expected behavior"
     validations:
       required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: "Actual behavior"
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: "Sanitized diagnostics (optional)"
+      description: "Paste relevant output from `shadhin --doctor --json` or `make doctor`. Remove usernames, private paths, document text, and other personal data."
+    validations:
+      required: false
+  - type: textarea
+    id: extra
+    attributes:
+      label: "Additional context"
+      description: "Frequency, screenshots with private data removed, or anything else that helps reproduce the issue."
+    validations:
+      required: false
