@@ -34,6 +34,8 @@ def classify_asset(name: str) -> tuple[str, str]:
         return ("linux", "rpm")
     if low.endswith(".appimage"):
         return ("linux", "appimage")
+    if low.endswith("-debug.pkg.tar.zst"):
+        return ("linux", "arch-pkg-debug")
     if low.endswith(".pkg.tar.zst"):
         return ("linux", "arch-pkg")
     if low.startswith("pkgbuild") or low == "shadhin.install" or low.endswith(".srcinfo"):
@@ -44,17 +46,17 @@ def classify_asset(name: str) -> tuple[str, str]:
         return ("linux", "snap")
     if low.endswith(".tar.gz"):
         return ("linux", "tarball")
-    if low == "shadhin-setup-windows-x64.exe":
+    if low == "shadhin-windows-x64-setup.exe":
         return ("windows", "inno-exe")
-    if low == "shadhin-setup-windows-x64.msi":
+    if low == "shadhin-windows-x64-setup.msi":
         return ("windows", "wix-msi")
-    if "windows" in low and low.endswith(".zip"):
+    if low == "shadhin-windows-x64-portable.zip" or ("windows" in low and low.endswith(".zip")):
         return ("windows", "portable-zip")
     if low == "shadhin-macos-universal.pkg":
         return ("macos", "pkg")
     if low == "shadhin-macos-universal.dmg":
         return ("macos", "dmg")
-    if "macos" in low and low.endswith(".zip"):
+    if low == "shadhin-macos-universal-portable.zip" or ("macos" in low and low.endswith(".zip")):
         return ("macos", "portable-zip")
     if low.endswith(".cdx.json") or low.endswith(".spdx.json"):
         return ("security", "sbom")
@@ -101,10 +103,12 @@ def main() -> int:
         }
 
     # Render package-manager manifests flat into release-assets/ when backing artifacts exist.
-    dmg_name = "Shadhin-macOS-Universal.dmg"
-    exe_name = "Shadhin-Setup-Windows-x64.exe"
-    msi_name = "Shadhin-Setup-Windows-x64.msi"
-    win_zip = "Shadhin-Windows-x64-Portable.zip"
+    dmg_name = "shadhin-macos-universal.dmg"
+    pkg_name = "shadhin-macos-universal.pkg"
+    mac_zip = "shadhin-macos-universal-portable.zip"
+    exe_name = "shadhin-windows-x64-setup.exe"
+    msi_name = "shadhin-windows-x64-setup.msi"
+    win_zip = "shadhin-windows-x64-portable.zip"
 
     common = {"@VERSION@": args.version, "@REPO@": args.repo}
     rendered: list[Path] = []
@@ -176,32 +180,41 @@ def main() -> int:
 
     # Build Download & Install Matrix markdown appended to existing release notes.
     rows: list[tuple[str, str, str]] = []
-    deb_x64 = find_asset(assets, lambda n: n.endswith("_amd64.deb"))
-    deb_arm = find_asset(assets, lambda n: n.endswith("_arm64.deb"))
-    rpm_x64 = find_asset(assets, lambda n: n.endswith(".x86_64.rpm"))
-    rpm_arm = find_asset(assets, lambda n: n.endswith(".aarch64.rpm"))
-    app_x64 = find_asset(assets, lambda n: n.endswith("-x86_64.AppImage"))
-    arch_zst = find_asset(assets, lambda n: n.endswith(".pkg.tar.zst"))
-    tar_x64 = find_asset(assets, lambda n: n.endswith("-x86_64.tar.gz"))
+    deb_x64 = find_asset(assets, lambda n: n == "shadhin-linux-x86_64.deb")
+    deb_arm = find_asset(assets, lambda n: n == "shadhin-linux-aarch64.deb")
+    rpm_x64 = find_asset(assets, lambda n: n == "shadhin-linux-x86_64.rpm")
+    rpm_arm = find_asset(assets, lambda n: n == "shadhin-linux-aarch64.rpm")
+    app_x64 = find_asset(assets, lambda n: n == "shadhin-linux-x86_64.AppImage")
+    app_arm = find_asset(assets, lambda n: n == "shadhin-linux-aarch64.AppImage")
+    arch_zst = find_asset(assets, lambda n: n.endswith(".pkg.tar.zst") and not n.endswith("-debug.pkg.tar.zst"))
+    arch_dbg = find_asset(assets, lambda n: n.endswith("-debug.pkg.tar.zst"))
+    tar_x64 = find_asset(assets, lambda n: n == "shadhin-linux-x86_64.tar.gz")
+    tar_arm = find_asset(assets, lambda n: n == "shadhin-linux-aarch64.tar.gz")
     flatpak_f = find_asset(assets, lambda n: n.endswith(".flatpak"))
     snap_f = find_asset(assets, lambda n: n.endswith(".snap"))
 
     if deb_x64:
         rows.append(("Ubuntu / Debian / Mint (`x86_64`)", f"`{deb_x64}`", f"`sudo apt install ./{deb_x64} && shadhin-enable-input --force`"))
     if deb_arm:
-        rows.append(("Ubuntu / Debian (`arm64`)", f"`{deb_arm}`", f"`sudo apt install ./{deb_arm} && shadhin-enable-input --force`"))
+        rows.append(("Ubuntu / Debian (`aarch64`)", f"`{deb_arm}`", f"`sudo apt install ./{deb_arm} && shadhin-enable-input --force`"))
     if rpm_x64:
         rows.append(("Fedora / RHEL / openSUSE (`x86_64`)", f"`{rpm_x64}`", f"`sudo dnf install ./{rpm_x64} && shadhin-enable-input --force`"))
     if rpm_arm:
         rows.append(("Fedora / RHEL / openSUSE (`aarch64`)", f"`{rpm_arm}`", f"`sudo dnf install ./{rpm_arm} && shadhin-enable-input --force`"))
     if arch_zst:
         rows.append(("Arch / Manjaro (`x86_64`)", f"`{arch_zst}`", f"`sudo pacman -U ./{arch_zst}`"))
+    if arch_dbg:
+        rows.append(("Arch Debug Symbols (optional)", f"`{arch_dbg}`", f"`sudo pacman -U ./{arch_dbg}`"))
     if "PKGBUILD-x86_64" in assets:
         rows.append(("Arch / AUR (`PKGBUILD`)", "`PKGBUILD-x86_64`", "`makepkg -si`"))
     if app_x64:
-        rows.append(("Linux Universal (`AppImage`)", f"`{app_x64}`", f"`chmod +x {app_x64} && ./{app_x64}`"))
+        rows.append(("Linux Universal (`AppImage`, `x86_64`)", f"`{app_x64}`", f"`chmod +x {app_x64} && ./{app_x64}`"))
+    if app_arm:
+        rows.append(("Linux Universal (`AppImage`, `aarch64`)", f"`{app_arm}`", f"`chmod +x {app_arm} && ./{app_arm}`"))
     if tar_x64:
-        rows.append(("Linux Portable (`tar.gz`)", f"`{tar_x64}`", f"`tar -xzf {tar_x64} && ./shadhin-*/install.sh`"))
+        rows.append(("Linux Portable (`tar.gz`, `x86_64`)", f"`{tar_x64}`", f"`tar -xzf {tar_x64} && ./shadhin-linux-x86_64/install.sh`"))
+    if tar_arm:
+        rows.append(("Linux Portable (`tar.gz`, `aarch64`)", f"`{tar_arm}`", f"`tar -xzf {tar_arm} && ./shadhin-linux-aarch64/install.sh`"))
     if flatpak_f:
         rows.append(("Linux Flatpak (optional)", f"`{flatpak_f}`", f"`flatpak install --user ./{flatpak_f}`"))
     if snap_f:
@@ -212,12 +225,12 @@ def main() -> int:
         rows.append(("Windows 10/11 (`x64` MSI)", f"`{msi_name}`", f"`msiexec /i {msi_name} /qn`"))
     if win_zip in assets:
         rows.append(("Windows Portable (`x64` ZIP)", f"`{win_zip}`", "`powershell -ExecutionPolicy Bypass -File .\\windows-activate.ps1 -Install`"))
-    if "Shadhin-macOS-Universal.pkg" in assets:
-        rows.append(("macOS 13+ Universal (`.pkg`)", "`Shadhin-macOS-Universal.pkg`", "`sudo installer -pkg Shadhin-macOS-Universal.pkg -target /`"))
+    if pkg_name in assets:
+        rows.append(("macOS 13+ Universal (`.pkg`)", f"`{pkg_name}`", f"`sudo installer -pkg {pkg_name} -target /`"))
     if dmg_name in assets:
         rows.append(("macOS 13+ Universal (`.dmg`)", f"`{dmg_name}`", f"Mount `{dmg_name}` -> drag bundles -> `bash macos-activate.sh`"))
-    if "Shadhin-macOS-Universal.zip" in assets:
-        rows.append(("macOS Portable (`.zip`)", "`Shadhin-macOS-Universal.zip`", "`unzip Shadhin-macOS-Universal.zip && bash macos-activate.sh`"))
+    if mac_zip in assets:
+        rows.append(("macOS Portable (`.zip`)", f"`{mac_zip}`", f"`unzip {mac_zip} && bash macos-activate.sh`"))
 
     base_notes = ""
     if args.notes_in and Path(args.notes_in).is_file():

@@ -114,7 +114,7 @@ APPIMAGE_RUNTIME ?=
 ISCC ?=
 WIN_TARGET ?= x86_64-pc-windows-msvc
 WIN_ISS := platforms/windows-tsf/installer/Shadhin.iss
-WIN_SETUP_EXE := $(DIST_DIR)/Shadhin-Setup-Windows-x64.exe
+WIN_SETUP_EXE := $(DIST_DIR)/shadhin-windows-x64-setup.exe
 
 # Packaging / Installation Paths
 DESTDIR ?=
@@ -923,7 +923,8 @@ dist: build dict ffi-header-check ## Stage portable cross-distro release tarball
 	$(Q)if [ "$(HOST_OS)" = "Linux" ] && $(probe_fcitx5); then \
 		$(MAKE) build-fcitx5 V=$(V) || true; \
 	fi
-	$(Q)pkg_name="shadhin-$(PROJECT_VERSION)-$(HOST_OS)-$(HOST_ARCH)"; \
+	$(Q)os_slug="$$(printf '%s' "$(HOST_OS)" | tr '[:upper:]' '[:lower:]')"; \
+	pkg_name="shadhin-$${os_slug}-$(HOST_ARCH)"; \
 	stage="$(DIST_DIR)/$$pkg_name"; \
 	tarball="$(DIST_DIR)/$$pkg_name.tar.gz"; \
 	$(call log_step,Staging distribution archive -> $$tarball...); \
@@ -983,9 +984,10 @@ deb: build dict ffi-header-check ## Build zero-setup Debian/Ubuntu/Mint/Deepin .
 		$(MAKE) build-fcitx5 V=$(V); \
 	fi
 	$(Q)deb_arch=$$(dpkg --print-architecture 2>/dev/null || case "$(HOST_ARCH)" in x86_64) echo amd64 ;; aarch64|arm64) echo arm64 ;; *) echo amd64 ;; esac); \
+	file_arch=$$(case "$$deb_arch" in amd64) echo x86_64 ;; arm64) echo aarch64 ;; *) echo "$$deb_arch" ;; esac); \
 	pkg_ver="$(PROJECT_VERSION)"; \
 	stage="$(DIST_DIR)/deb-stage-$$deb_arch"; \
-	deb_out="$(DIST_DIR)/shadhin_$${pkg_ver}_$${deb_arch}.deb"; \
+	deb_out="$(DIST_DIR)/shadhin-linux-$${file_arch}.deb"; \
 	$(call log_step,Building Debian package -> $$deb_out...); \
 	rm -rf "$$stage"; \
 	mkdir -p "$$stage/DEBIAN" "$$stage/etc/xdg/autostart" "$(DIST_DIR)"; \
@@ -1019,7 +1021,7 @@ deb: build dict ffi-header-check ## Build zero-setup Debian/Ubuntu/Mint/Deepin .
 	dpkg-deb --build --root-owner-group "$$stage" "$$deb_out"; \
 	rm -rf "$$stage"; \
 	if command -v sha256sum >/dev/null 2>&1; then \
-		(cd "$(DIST_DIR)" && sha256sum "shadhin_$${pkg_ver}_$${deb_arch}.deb" > "shadhin_$${pkg_ver}_$${deb_arch}.deb.sha256"); \
+		(cd "$(DIST_DIR)" && sha256sum "shadhin-linux-$${file_arch}.deb" > "shadhin-linux-$${file_arch}.deb.sha256"); \
 	fi; \
 	$(call log_ok,Created $$deb_out)
 
@@ -1068,9 +1070,11 @@ rpm: build dict ffi-header-check ## Build Fedora/RHEL/openSUSE/Mageia .rpm packa
 		--define "_rpmfilename %%{NAME}-%%{VERSION}-1.%%{ARCH}.rpm" \
 		packaging/linux/shadhin.spec; \
 	rm -rf "$$stage" "$$rpm_top"; \
-	rpm_out="$(DIST_DIR)/shadhin-$${pkg_ver}-1.$${rpm_arch}.rpm"; \
+	rpm_built="$(DIST_DIR)/shadhin-$${pkg_ver}-1.$${rpm_arch}.rpm"; \
+	rpm_out="$(DIST_DIR)/shadhin-linux-$${rpm_arch}.rpm"; \
+	if [ -f "$$rpm_built" ]; then mv -f "$$rpm_built" "$$rpm_out"; fi; \
 	if [ -f "$$rpm_out" ] && command -v sha256sum >/dev/null 2>&1; then \
-		(cd "$(DIST_DIR)" && sha256sum "shadhin-$${pkg_ver}-1.$${rpm_arch}.rpm" > "shadhin-$${pkg_ver}-1.$${rpm_arch}.rpm.sha256"); \
+		(cd "$(DIST_DIR)" && sha256sum "shadhin-linux-$${rpm_arch}.rpm" > "shadhin-linux-$${rpm_arch}.rpm.sha256"); \
 	fi; \
 	$(call log_ok,Created $$rpm_out)
 
@@ -1082,7 +1086,7 @@ appdir: build dict ffi-header-check ## Stage portable cross-distro AppDir under 
 	fi
 	$(Q)pkg_ver="$(PROJECT_VERSION)"; \
 	app_arch="$$(uname -m 2>/dev/null || echo $(HOST_ARCH))"; \
-	appdir="$(DIST_DIR)/Shadhin-$${pkg_ver}-$${app_arch}.AppDir"; \
+	appdir="$(DIST_DIR)/shadhin-linux-$${app_arch}.AppDir"; \
 	$(call log_step,Staging portable AppDir -> $$appdir...); \
 	rm -rf "$$appdir"; \
 	mkdir -p "$$appdir/usr/bin" "$$appdir/usr/share/icons/hicolor/128x128/apps" "$(DIST_DIR)"; \
@@ -1112,16 +1116,15 @@ appdir: build dict ffi-header-check ## Stage portable cross-distro AppDir under 
 
 .PHONY: appimage
 appimage: appdir ## Build universal single-file .AppImage (uses appimagetool or APPIMAGE_RUNTIME + mksquashfs)
-	$(Q)pkg_ver="$(PROJECT_VERSION)"; \
-	app_arch="$$(uname -m 2>/dev/null || echo $(HOST_ARCH))"; \
-	appdir="$(DIST_DIR)/Shadhin-$${pkg_ver}-$${app_arch}.AppDir"; \
-	out_appimage="$(DIST_DIR)/Shadhin-$${pkg_ver}-$${app_arch}.AppImage"; \
+	$(Q)app_arch="$$(uname -m 2>/dev/null || echo $(HOST_ARCH))"; \
+	appdir="$(DIST_DIR)/shadhin-linux-$${app_arch}.AppDir"; \
+	out_appimage="$(DIST_DIR)/shadhin-linux-$${app_arch}.AppImage"; \
 	if command -v $(APPIMAGETOOL) >/dev/null 2>&1; then \
 		$(call log_step,Packaging AppImage via $(APPIMAGETOOL) -> $$out_appimage...); \
 		ARCH="$$app_arch" $(APPIMAGETOOL) --no-appstream "$$appdir" "$$out_appimage"; \
 	elif [ -n "$(APPIMAGE_RUNTIME)" ] && [ -f "$(APPIMAGE_RUNTIME)" ] && command -v mksquashfs >/dev/null 2>&1; then \
 		$(call log_step,Packaging AppImage via APPIMAGE_RUNTIME + mksquashfs -> $$out_appimage...); \
-		sqfs="$(DIST_DIR)/Shadhin-$${pkg_ver}-$${app_arch}.AppDir.squashfs"; \
+		sqfs="$(DIST_DIR)/shadhin-linux-$${app_arch}.AppDir.squashfs"; \
 		rm -f "$$sqfs" "$$out_appimage"; \
 		mksquashfs "$$appdir" "$$sqfs" -root-owned -noappend -comp zstd >/dev/null 2>&1 || mksquashfs "$$appdir" "$$sqfs" -root-owned -noappend >/dev/null; \
 		cat "$(APPIMAGE_RUNTIME)" "$$sqfs" > "$$out_appimage"; \
@@ -1129,7 +1132,7 @@ appimage: appdir ## Build universal single-file .AppImage (uses appimagetool or 
 		rm -f "$$sqfs"; \
 	else \
 		if command -v mksquashfs >/dev/null 2>&1; then \
-			sqfs="$(DIST_DIR)/Shadhin-$${pkg_ver}-$${app_arch}.AppDir.squashfs"; \
+			sqfs="$(DIST_DIR)/shadhin-linux-$${app_arch}.AppDir.squashfs"; \
 			mksquashfs "$$appdir" "$$sqfs" -root-owned -noappend >/dev/null; \
 			$(call log_warn,Built $$appdir + $$sqfs; install appimagetool or pass APPIMAGE_RUNTIME=/path/to/runtime-x86_64 to finalize .AppImage); \
 		else \
@@ -1138,7 +1141,7 @@ appimage: appdir ## Build universal single-file .AppImage (uses appimagetool or 
 		exit 1; \
 	fi; \
 	if command -v sha256sum >/dev/null 2>&1; then \
-		(cd "$(DIST_DIR)" && sha256sum "Shadhin-$${pkg_ver}-$${app_arch}.AppImage" > "Shadhin-$${pkg_ver}-$${app_arch}.AppImage.sha256"); \
+		(cd "$(DIST_DIR)" && sha256sum "shadhin-linux-$${app_arch}.AppImage" > "shadhin-linux-$${app_arch}.AppImage.sha256"); \
 	fi; \
 	$(call log_ok,Created $$out_appimage)
 
@@ -1238,7 +1241,7 @@ exe: ## Build Windows release binaries, FST dict & Inno Setup installer ($(WIN_S
 	$(call log_step,Packaging Inno Setup installer -> $(WIN_SETUP_EXE)...); \
 	SHADHIN_VERSION="$$win_ver" "$$iscc_bin" "$(WIN_ISS)"; \
 	if command -v sha256sum >/dev/null 2>&1; then \
-		(cd "$(DIST_DIR)" && sha256sum "Shadhin-Setup-Windows-x64.exe" > "Shadhin-Setup-Windows-x64.exe.sha256"); \
+		(cd "$(DIST_DIR)" && sha256sum "shadhin-windows-x64-setup.exe" > "shadhin-windows-x64-setup.exe.sha256"); \
 	fi; \
 	$(call log_ok,Created $(WIN_SETUP_EXE))
 

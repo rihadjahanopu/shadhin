@@ -162,9 +162,9 @@ jobs:
         with:
           name: shadhin-linux-packages
           path: |
-            target/dist/shadhin_*.deb*
-            target/dist/shadhin-*.rpm*
-            target/dist/shadhin-*.tar.gz*
+            target/dist/shadhin-linux-*.deb*
+            target/dist/shadhin-linux-*.rpm*
+            target/dist/shadhin-linux-*.tar.gz*
             target/dist/arch-pkg/PKGBUILD
 
   windows-tsf:
@@ -226,18 +226,18 @@ jobs:
             choco install innosetup -y --no-progress | Out-Host
           }
           & $iscc platforms\windows-tsf\installer\Shadhin.iss
-          $exe = "target\dist\Shadhin-Setup-Windows-x64.exe"
+          $exe = "target\dist\shadhin-windows-x64-setup.exe"
           if (-not (Test-Path $exe)) { throw "Missing $exe" }
           $hash = (Get-FileHash -Algorithm SHA256 $exe).Hash.ToLower()
-          "$hash  Shadhin-Setup-Windows-x64.exe" | Out-File -FilePath "$exe.sha256" -Encoding ascii -NoNewline
+          "$hash  shadhin-windows-x64-setup.exe" | Out-File -FilePath "$exe.sha256" -Encoding ascii -NoNewline
 
       - name: Upload Windows Installer Artifact
         uses: actions/upload-artifact@v7
         with:
           name: shadhin-windows-x64-installer
           path: |
-            target/dist/Shadhin-Setup-Windows-x64.exe
-            target/dist/Shadhin-Setup-Windows-x64.exe.sha256
+            target/dist/shadhin-windows-x64-setup.exe
+            target/dist/shadhin-windows-x64-setup.exe.sha256
 
   macos-imk:
     needs: [lint-and-security]
@@ -272,13 +272,13 @@ jobs:
           ./platforms/macos-imk/scripts/package-macos-pkg.sh
           plutil -lint target/macos-pkg-stage/Applications/Shadhin.app/Contents/Info.plist
           codesign --verify --deep --strict target/macos-pkg-stage/Applications/Shadhin.app
-          pkgutil --check-signature target/dist/Shadhin-macOS-Universal.pkg || test -f target/dist/Shadhin-macOS-Universal.pkg
-          shasum -a 256 target/dist/Shadhin-macOS-Universal.pkg > target/dist/Shadhin-macOS-Universal.pkg.sha256
+          pkgutil --check-signature target/dist/shadhin-macos-universal.pkg || test -f target/dist/shadhin-macos-universal.pkg
+          shasum -a 256 target/dist/shadhin-macos-universal.pkg > target/dist/shadhin-macos-universal.pkg.sha256
 
       - name: Upload macOS Installer Artifact
         uses: actions/upload-artifact@v7
         with:
           name: shadhin-macos-universal-pkg
           path: |
-            target/dist/Shadhin-macOS-Universal.pkg
-            target/dist/Shadhin-macOS-Universal.pkg.sha256
+            target/dist/shadhin-macos-universal.pkg
+            target/dist/shadhin-macos-universal.pkg.sha256

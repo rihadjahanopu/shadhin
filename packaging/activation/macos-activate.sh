@@ -25,7 +25,7 @@ if [[ -d "$IMK_APP" ]]; then
   echo "[OK]   IMK bundle present: $IMK_APP"
 else
   echo "[MISS] IMK bundle not found at $IMK_APP"
-  echo "       Install via Shadhin-macOS-Universal.pkg or copy Shadhin.app to '/Library/Input Methods/'."
+  echo "       Install via shadhin-macos-universal.pkg or copy Shadhin.app to '/Library/Input Methods/'."
 fi
 
 if [[ -d "$GUI_APP" ]]; then

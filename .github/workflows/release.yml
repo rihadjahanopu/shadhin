@@ -233,10 +233,18 @@ jobs:
           su - builder -c "cd '$PWD' && make arch-pkg"
           mkdir -p target/arch-stage
           if compgen -G 'target/dist/arch-pkg/*.pkg.tar.zst' >/dev/null; then
-            cp target/dist/arch-pkg/*.pkg.tar.zst target/arch-stage/
-            for z in target/arch-stage/*.pkg.tar.zst; do
-              test -s "$z"
-              bsdtar -tf "$z" >/dev/null || tar -tf "$z" >/dev/null
+            arch="$(uname -m)"
+            for z in target/dist/arch-pkg/*.pkg.tar.zst; do
+              [[ -f "$z" ]] || continue
+              base="$(basename "$z")"
+              if [[ "$base" == shadhin-debug-*.pkg.tar.zst ]]; then
+                dst="target/arch-stage/shadhin-linux-${arch}-debug.pkg.tar.zst"
+              else
+                dst="target/arch-stage/shadhin-linux-${arch}.pkg.tar.zst"
+              fi
+              cp "$z" "$dst"
+              test -s "$dst"
+              bsdtar -tf "$dst" >/dev/null || tar -tf "$dst" >/dev/null
             done
           fi
           su - builder -c "cd '$PWD/target/dist/arch-pkg' && makepkg --printsrcinfo" > target/arch-stage/shadhin.SRCINFO || true
@@ -263,7 +271,7 @@ jobs:
           if command -v flatpak-builder >/dev/null 2>&1; then
             mkdir -p target/flatpak-stage
             flatpak-builder --force-clean --repo=target/flatpak-repo target/flatpak-build "$manifest"
-            flatpak build-bundle target/flatpak-repo target/flatpak-stage/Shadhin-x86_64.flatpak dev.shadhin.Shadhin
+            flatpak build-bundle target/flatpak-repo target/flatpak-stage/shadhin-linux-x86_64.flatpak dev.shadhin.Shadhin
           else
             echo "::warning::flatpak-builder not installed on runner; skipping optional .flatpak build (template validated)."
           fi
@@ -288,7 +296,7 @@ jobs:
           python3 -c 'import importlib.util, sys; (importlib.util.find_spec("yaml") is not None) and __import__("yaml").safe_load(open(sys.argv[1], encoding="utf-8"))' "$manifest"
           if command -v snapcraft >/dev/null 2>&1; then
             mkdir -p target/snap-stage
-            (cd packaging/snap && snapcraft pack --destructive-mode --output "$GITHUB_WORKSPACE/target/snap-stage/shadhin_amd64.snap")
+            (cd packaging/snap && snapcraft pack --destructive-mode --output "$GITHUB_WORKSPACE/target/snap-stage/shadhin-linux-x86_64.snap")
           else
             echo "::warning::snapcraft not installed on runner; skipping optional .snap build (template validated)."
           fi
@@ -340,7 +348,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: release-windows-x64
-          path: target/dist/Shadhin-Setup-Windows-x64.exe
+          path: target/dist/shadhin-windows-x64-setup.exe
 
       - name: Build WiX Toolset MSI installer (additive, non-blocking)
         continue-on-error: true
@@ -364,19 +372,19 @@ jobs:
             -b $installerDir `
             -d "AppVersion=$env:SHADHIN_VERSION" `
             -d "BuildRoot=$repoRoot" `
-            -o "target\dist\Shadhin-Setup-Windows-x64.msi"
-          if ($LASTEXITCODE -ne 0 -or -not (Test-Path "target\dist\Shadhin-Setup-Windows-x64.msi")) {
+            -o "target\dist\shadhin-windows-x64-setup.msi"
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path "target\dist\shadhin-windows-x64-setup.msi")) {
             throw "WiX MSI build failed (exit $LASTEXITCODE)"
           }
 
       - name: Optional Authenticode signing of WiX MSI installer
         continue-on-error: true
-        if: env.WINDOWS_CERT_THUMBPRINT != '' && hashFiles('target/dist/Shadhin-Setup-Windows-x64.msi') != ''
+        if: env.WINDOWS_CERT_THUMBPRINT != '' && hashFiles('target/dist/shadhin-windows-x64-setup.msi') != ''
         env:
           WINDOWS_CERT_THUMBPRINT: ${{ secrets.WINDOWS_CERT_THUMBPRINT }}
         shell: pwsh
         run: |
-          .\platforms\windows-tsf\scripts\sign-tsf.ps1 -DllPath "target\dist\Shadhin-Setup-Windows-x64.msi" -CertThumbprint $env:WINDOWS_CERT_THUMBPRINT
+          .\platforms\windows-tsf\scripts\sign-tsf.ps1 -DllPath "target\dist\shadhin-windows-x64-setup.msi" -CertThumbprint $env:WINDOWS_CERT_THUMBPRINT
 
       - name: Build Windows portable archive (additive)
         shell: pwsh
@@ -409,7 +417,7 @@ jobs:
             "Uninstall COM registration:",
             "  powershell -ExecutionPolicy Bypass -File .\windows-activate.ps1 -Uninstall"
           ) | Out-File -FilePath (Join-Path $stage "README-PORTABLE.txt") -Encoding UTF8
-          $zip = "target\dist\Shadhin-Windows-x64-Portable.zip"
+          $zip = "target\dist\shadhin-windows-x64-portable.zip"
           if (Test-Path $zip) { Remove-Item -Force $zip }
           Compress-Archive -Path "$stage\*" -DestinationPath $zip -CompressionLevel Optimal
           Remove-Item -Recurse -Force $stage
@@ -418,12 +426,12 @@ jobs:
         shell: pwsh
         run: |
           Add-Type -AssemblyName System.IO.Compression.FileSystem
-          foreach ($f in @("target\dist\Shadhin-Setup-Windows-x64.exe", "target\dist\Shadhin-Windows-x64-Portable.zip")) {
+          foreach ($f in @("target\dist\shadhin-windows-x64-setup.exe", "target\dist\shadhin-windows-x64-portable.zip")) {
             if (-not (Test-Path $f) -or (Get-Item $f).Length -le 0) {
               throw "Missing or empty Windows artifact: $f"
             }
           }
-          $z = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path "target\dist\Shadhin-Windows-x64-Portable.zip").Path)
+          $z = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path "target\dist\shadhin-windows-x64-portable.zip").Path)
           if ($z.Entries.Count -lt 5) { throw "Portable ZIP looks incomplete" }
           $z.Dispose()
 
@@ -431,8 +439,8 @@ jobs:
         with:
           name: release-windows-extras
           path: |
-            target/dist/Shadhin-Setup-Windows-x64.msi
-            target/dist/Shadhin-Windows-x64-Portable.zip
+            target/dist/shadhin-windows-x64-setup.msi
+            target/dist/shadhin-windows-x64-portable.zip
           if-no-files-found: warn
 
   build-macos:
@@ -465,7 +473,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: release-macos-universal
-          path: target/dist/Shadhin-macOS-Universal.pkg
+          path: target/dist/shadhin-macos-universal.pkg
 
       - name: Build Universal macOS DMG & portable ZIP (additive)
         continue-on-error: true
@@ -483,7 +491,7 @@ jobs:
           MACOS_NOTARY_PASSWORD: ${{ secrets.MACOS_NOTARY_PASSWORD }}
           MACOS_NOTARY_TEAM_ID: ${{ secrets.MACOS_NOTARY_TEAM_ID }}
         run: |
-          for art in target/dist/Shadhin-macOS-Universal.pkg target/dist/Shadhin-macOS-Universal.dmg; do
+          for art in target/dist/shadhin-macos-universal.pkg target/dist/shadhin-macos-universal.dmg; do
             [[ -f "$art" ]] || continue
             xcrun notarytool submit "$art" \
               --apple-id "$MACOS_NOTARY_APPLE_ID" \
@@ -495,22 +503,22 @@ jobs:
 
       - name: Pre-upload macOS smoke checks
         run: |
-          test -s target/dist/Shadhin-macOS-Universal.pkg
-          if [[ -f target/dist/Shadhin-macOS-Universal.dmg ]]; then
-            test -s target/dist/Shadhin-macOS-Universal.dmg
-            hdiutil verify target/dist/Shadhin-macOS-Universal.dmg
+          test -s target/dist/shadhin-macos-universal.pkg
+          if [[ -f target/dist/shadhin-macos-universal.dmg ]]; then
+            test -s target/dist/shadhin-macos-universal.dmg
+            hdiutil verify target/dist/shadhin-macos-universal.dmg
           fi
-          if [[ -f target/dist/Shadhin-macOS-Universal.zip ]]; then
-            test -s target/dist/Shadhin-macOS-Universal.zip
-            unzip -t target/dist/Shadhin-macOS-Universal.zip >/dev/null
+          if [[ -f target/dist/shadhin-macos-universal-portable.zip ]]; then
+            test -s target/dist/shadhin-macos-universal-portable.zip
+            unzip -t target/dist/shadhin-macos-universal-portable.zip >/dev/null
           fi
 
       - uses: actions/upload-artifact@v7
         with:
           name: release-macos-extras
           path: |
-            target/dist/Shadhin-macOS-Universal.dmg
-            target/dist/Shadhin-macOS-Universal.zip
+            target/dist/shadhin-macos-universal.dmg
+            target/dist/shadhin-macos-universal-portable.zip
           if-no-files-found: warn
 
   finalize-release:
@@ -592,5 +600,7 @@ jobs:
           name: Shadhin ${{ needs.prepare-release.outputs.tag }}
           body_path: release-body.md
           draft: ${{ needs.prepare-release.outputs.draft == 'true' }}
+          prerelease: false
+          make_latest: ${{ needs.prepare-release.outputs.draft == 'true' && 'false' || 'true' }}
           generate_release_notes: true
           files: release-assets/*

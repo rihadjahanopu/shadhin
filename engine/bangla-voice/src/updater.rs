@@ -1,5 +1,5 @@
 use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
@@ -63,20 +63,48 @@ pub fn parse_tag_from_redirect_location(location: &str) -> Option<String> {
     Some(tag.to_owned())
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
+/// Builds the permanent GitHub URL resolving to the latest non-draft, non-prerelease asset.
+pub fn latest_download_url(repo: &str, asset_name: &str) -> String {
+    format!("https://github.com/{repo}/releases/latest/download/{asset_name}")
+}
+
+/// Builds the permanent GitHub URL for the matching `.sha256` checksum manifest.
+pub fn latest_checksum_url(repo: &str, asset_name: &str) -> String {
+    format!("{}.sha256", latest_download_url(repo, asset_name))
+}
+
+fn format_digest_hex(bytes: &[u8]) -> String {
     use std::fmt::Write as _;
 
-    let digest = Sha256::digest(bytes);
-    let mut out = String::with_capacity(digest.len() * 2);
-    for &byte in digest.as_slice() {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &byte in bytes {
         let _ = write!(out, "{byte:02x}");
     }
     out
 }
 
-/// Strictly verifies `bytes` against a `.sha256` manifest line (fail-closed on missing,
-/// malformed, non-64-hex, or mismatched digests).
-pub fn verify_sha256_strict(bytes: &[u8], sha256_manifest: &str) -> Result<(), VoiceError> {
+fn sha256_hex(bytes: &[u8]) -> String {
+    format_digest_hex(Sha256::digest(bytes).as_slice())
+}
+
+/// Streams a local file in 64 KiB chunks and returns its lowercase hex SHA-256 digest.
+pub fn sha256_file_hex(path: &Path) -> Result<String, VoiceError> {
+    let mut file = fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(format_digest_hex(hasher.finalize().as_slice()))
+}
+
+/// Extracts and validates the 64-char lowercase hex SHA-256 digest from a manifest line
+/// (fail-closed on missing, malformed, or non-64-hex digests).
+pub fn parse_sha256_hex(sha256_manifest: &str) -> Result<String, VoiceError> {
     let expected = sha256_manifest
         .split_whitespace()
         .next()
@@ -88,6 +116,27 @@ pub fn verify_sha256_strict(bytes: &[u8], sha256_manifest: &str) -> Result<(), V
             "Invalid or missing 64-char SHA-256 checksum manifest (fail-closed)".to_owned(),
         ));
     }
+    Ok(expected)
+}
+
+/// Compares a remote `.sha256` manifest against a local binary *before* downloading or
+/// replacing the full artifact. Returns `Ok(true)` when the local file already matches,
+/// `Ok(false)` when missing or outdated, and `Err(...)` if the manifest is invalid.
+pub fn is_local_file_up_to_date(
+    local_path: &Path,
+    sha256_manifest: &str,
+) -> Result<bool, VoiceError> {
+    let expected = parse_sha256_hex(sha256_manifest)?;
+    if !local_path.is_file() {
+        return Ok(false);
+    }
+    Ok(sha256_file_hex(local_path)? == expected)
+}
+
+/// Strictly verifies `bytes` against a `.sha256` manifest line (fail-closed on missing,
+/// malformed, non-64-hex, or mismatched digests).
+pub fn verify_sha256_strict(bytes: &[u8], sha256_manifest: &str) -> Result<(), VoiceError> {
+    let expected = parse_sha256_hex(sha256_manifest)?;
     let actual = sha256_hex(bytes);
     if actual != expected {
         return Err(VoiceError::IntegrityMismatch { expected, actual });
@@ -184,8 +233,30 @@ mod tests {
         assert!(verify_sha256_strict(&payload, &"0".repeat(64)).is_err());
 
         let good_hex = sha256_hex(&payload);
-        let manifest = format!("{good_hex}  shadhin-linux-x86_64\n");
+        let manifest = format!("{good_hex}  shadhin-linux-x86_64.tar.gz\n");
         assert!(verify_sha256_strict(&payload, &manifest).is_ok());
+
+        assert_eq!(
+            latest_download_url("rihadjahanopu/shadhin", "shadhin-linux-x86_64.AppImage"),
+            "https://github.com/rihadjahanopu/shadhin/releases/latest/download/shadhin-linux-x86_64.AppImage"
+        );
+        assert_eq!(
+            latest_checksum_url("rihadjahanopu/shadhin", "shadhin-linux-x86_64.AppImage"),
+            "https://github.com/rihadjahanopu/shadhin/releases/latest/download/shadhin-linux-x86_64.AppImage.sha256"
+        );
+
+        let check_dir =
+            std::env::temp_dir().join(format!("shadhin_updater_chk_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&check_dir);
+        fs::create_dir_all(&check_dir).unwrap();
+        let bin_path = check_dir.join("shadhin");
+        assert!(!is_local_file_up_to_date(&bin_path, &manifest).unwrap());
+        fs::write(&bin_path, &payload).unwrap();
+        assert!(is_local_file_up_to_date(&bin_path, &manifest).unwrap());
+        let stale = format!("{}  shadhin-linux-x86_64.tar.gz\n", "0".repeat(64));
+        assert!(!is_local_file_up_to_date(&bin_path, &stale).unwrap());
+        assert!(is_local_file_up_to_date(&bin_path, "invalid").is_err());
+        let _ = fs::remove_dir_all(&check_dir);
 
         assert_eq!(
             parse_tag_from_redirect_location("https://github.com/org/repo/releases/tag/v0.2.0/"),

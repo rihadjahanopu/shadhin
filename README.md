@@ -28,35 +28,35 @@ Choose the recommended installer for your operating system. Linux users should s
 ### 🪟 Windows 10/11 · x64
 
 <p align="center">
-  <a href="https://github.com/rihadjahanopu/shadhin/releases/latest/download/Shadhin-Setup-Windows-x64.exe"><img src="https://img.shields.io/badge/Download-Windows%20Installer-1677ff?style=for-the-badge&logo=windows" alt="Download Shadhin for Windows 10/11 x64"></a>
+  <a href="https://github.com/rihadjahanopu/shadhin/releases/latest/download/shadhin-windows-x64-setup.exe"><img src="https://img.shields.io/badge/Download-Windows%20Installer-1677ff?style=for-the-badge&logo=windows" alt="Download Shadhin for Windows 10/11 x64"></a>
 </p>
 
 Recommended for Windows 10/11 x64. Administrator permission is required to register the Shadhin input method.
 
-**Other formats:** [MSI installer](https://github.com/rihadjahanopu/shadhin/releases/latest) · [Portable ZIP](https://github.com/rihadjahanopu/shadhin/releases/latest) (when published).
+**Other formats:** [MSI installer](https://github.com/rihadjahanopu/shadhin/releases/latest/download/shadhin-windows-x64-setup.msi) · [Portable ZIP](https://github.com/rihadjahanopu/shadhin/releases/latest/download/shadhin-windows-x64-portable.zip) (when published).
 
 ### 🍎 macOS 13+ · Apple Silicon and Intel
 
 <p align="center">
-  <a href="https://github.com/rihadjahanopu/shadhin/releases/latest/download/Shadhin-macOS-Universal.pkg"><img src="https://img.shields.io/badge/Download-Universal%20Package-333333?style=for-the-badge&logo=apple" alt="Download Shadhin Universal package for macOS 13+"></a>
+  <a href="https://github.com/rihadjahanopu/shadhin/releases/latest/download/shadhin-macos-universal.pkg"><img src="https://img.shields.io/badge/Download-Universal%20Package-333333?style=for-the-badge&logo=apple" alt="Download Shadhin Universal package for macOS 13+"></a>
 </p>
 
 Recommended for macOS 13+. One package supports both Apple Silicon and Intel.
 
-**Other formats:** [DMG disk image](https://github.com/rihadjahanopu/shadhin/releases/latest) · [Portable ZIP](https://github.com/rihadjahanopu/shadhin/releases/latest) (when published).
+**Other formats:** [DMG disk image](https://github.com/rihadjahanopu/shadhin/releases/latest/download/shadhin-macos-universal.dmg) · [Portable ZIP](https://github.com/rihadjahanopu/shadhin/releases/latest/download/shadhin-macos-universal-portable.zip) (when published).
 
 ### 🐧 Linux
 
-Choose the package that matches your distribution. Check each release asset's filename for its CPU architecture (`x86_64` or `arm64`/`aarch64` where available).
+Choose the package that matches your distribution and CPU architecture (`x86_64` or `aarch64`).
 
 <p align="center">
   <a href="https://github.com/rihadjahanopu/shadhin/releases/latest"><img src="https://img.shields.io/badge/Browse-Linux%20Packages-e95420?style=for-the-badge&logo=linux" alt="Browse Shadhin Linux packages"></a>
 </p>
 
-- Debian, Ubuntu, Mint, or Deepin: [DEB package](https://github.com/rihadjahanopu/shadhin/releases/latest)
-- Fedora, RHEL, or openSUSE: [RPM package](https://github.com/rihadjahanopu/shadhin/releases/latest)
-- Arch or Manjaro: [Arch package / PKGBUILD](https://github.com/rihadjahanopu/shadhin/releases/latest)
-- Other distributions: [AppImage](https://github.com/rihadjahanopu/shadhin/releases/latest) or [portable tarball](https://github.com/rihadjahanopu/shadhin/releases/latest)
+- Debian, Ubuntu, Mint, or Deepin: [DEB (`x86_64`)](https://github.com/rihadjahanopu/shadhin/releases/latest/download/shadhin-linux-x86_64.deb) · [DEB (`aarch64`)](https://github.com/rihadjahanopu/shadhin/releases/latest/download/shadhin-linux-aarch64.deb)
+- Fedora, RHEL, or openSUSE: [RPM (`x86_64`)](https://github.com/rihadjahanopu/shadhin/releases/latest/download/shadhin-linux-x86_64.rpm) · [RPM (`aarch64`)](https://github.com/rihadjahanopu/shadhin/releases/latest/download/shadhin-linux-aarch64.rpm)
+- Arch or Manjaro: [Arch package (`x86_64`)](https://github.com/rihadjahanopu/shadhin/releases/latest/download/shadhin-linux-x86_64.pkg.tar.zst) · [PKGBUILD](https://github.com/rihadjahanopu/shadhin/releases/latest/download/PKGBUILD-x86_64)
+- Other distributions: [AppImage (`x86_64`)](https://github.com/rihadjahanopu/shadhin/releases/latest/download/shadhin-linux-x86_64.AppImage) · [AppImage (`aarch64`)](https://github.com/rihadjahanopu/shadhin/releases/latest/download/shadhin-linux-aarch64.AppImage) · [Portable tarball (`x86_64`)](https://github.com/rihadjahanopu/shadhin/releases/latest/download/shadhin-linux-x86_64.tar.gz) · [Portable tarball (`aarch64`)](https://github.com/rihadjahanopu/shadhin/releases/latest/download/shadhin-linux-aarch64.tar.gz)
 
 [Browse all latest downloads, checksums, and release notes](https://github.com/rihadjahanopu/shadhin/releases/latest).
 
@@ -156,11 +156,11 @@ On a fresh/default configuration, Shadhin starts in English pass-through mode. P
 ```bash
 # Debian / Ubuntu
 make deb
-sudo apt install ./target/dist/shadhin_*.deb
+sudo apt install ./target/dist/shadhin-linux-x86_64.deb
 
 # Fedora / RHEL
 make rpm
-sudo dnf install ./target/dist/shadhin-*.rpm
+sudo dnf install ./target/dist/shadhin-linux-x86_64.rpm
 
 # Arch Linux
 make arch-pkg
@@ -184,7 +184,7 @@ On Linux, `./packaging/activation/linux-activate.sh --doctor` checks activation 
 
 ### Windows
 
-Use the generated `Shadhin-Setup-Windows-x64.exe` installer, or run:
+Use the generated `shadhin-windows-x64-setup.exe` installer, or run:
 
 ```powershell
 .\platforms\windows-tsf\scripts\install-tsf.ps1

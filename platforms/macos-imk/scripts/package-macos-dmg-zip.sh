@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Builds additive macOS distribution artifacts alongside Shadhin-macOS-Universal.pkg:
-# - target/dist/Shadhin-macOS-Universal.dmg (drag-install image with symlinks, icon, activation helper)
-# - target/dist/Shadhin-macOS-Universal.zip (portable universal archive)
+# Builds additive macOS distribution artifacts alongside shadhin-macos-universal.pkg:
+# - target/dist/shadhin-macos-universal.dmg (drag-install image with symlinks, icon, activation helper)
+# - target/dist/shadhin-macos-universal-portable.zip (portable universal archive)
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 PROJECT_VERSION="$(python3 "$ROOT_DIR/scripts/project_version.py")"
@@ -13,8 +13,8 @@ GUI_STAGE="$ROOT_DIR/target/macos-pkg-stage/Applications/Shadhin.app"
 OUT_DIR="${OUT_DIR:-$ROOT_DIR/target/dist}"
 DMG_STAGE="$ROOT_DIR/target/macos-dmg-stage"
 ZIP_STAGE="$ROOT_DIR/target/macos-zip-stage"
-OUT_DMG="$OUT_DIR/Shadhin-macOS-Universal.dmg"
-OUT_ZIP="$OUT_DIR/Shadhin-macOS-Universal.zip"
+OUT_DMG="$OUT_DIR/shadhin-macos-universal.dmg"
+OUT_ZIP="$OUT_DIR/shadhin-macos-universal-portable.zip"
 
 if [[ ! -d "$APP_PATH" ]]; then
   "$ROOT_DIR/platforms/macos-imk/scripts/build-macos-universal.sh"
@@ -39,7 +39,7 @@ install -m 755 "$ROOT_DIR/packaging/activation/macos-activate.sh" "$ZIP_STAGE/ma
 cat > "$DMG_STAGE/README-INSTALL.txt" <<EOF
 Shadhin v${PKG_VERSION} — macOS Universal (Apple Silicon + Intel)
 
-Recommended: Use Shadhin-macOS-Universal.pkg for zero-setup installation.
+Recommended: Use shadhin-macos-universal.pkg for zero-setup installation.
 
 Manual DMG installation:
 1. Drag InputMethods/Shadhin.app into the "Input Methods" symlink (/Library/Input Methods/).
