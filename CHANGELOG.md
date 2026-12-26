@@ -2,6 +2,50 @@
 
 All notable changes to Shadhin will be documented in this file.
 
+## [0.1.7] - 2026-12-26
+
+### Added
+
+- **Bengali Intelligence Engine (`core/bangla-core`)**:
+  - Added FST-guided phonetic beam candidate generation (`phonetic/beam.rs`) and bounded Roman-space typo recovery (`phonetic/typo.rs`) for transpositions, key-bounce deduplication, and dropped vowels.
+  - Added zero-regex Banglish/English code-mix detection (`phonetic/codemix.rs`): URLs, emails, `snake_case`/`camelCase` identifiers, and all-caps acronyms take slot `#1`, while curated tech/everyday English words appear safely in slot `#2` without hijacking Bengali typing.
+  - Added offline Bengali bigram/trigram contextual prediction (`dict/bigram.rs`, `predict.rs`) and enhanced persistent local adaptive caching (`smart_cache.rs`) across typing and voice dictation.
+  - Added offline Bengali South Asian Crore/Lakh number-to-words conversion (`numwords.rs`: `কোটি`, `লক্ষ`, `হাজার`, `শত`).
+  - Added dynamic AutoCorrect snippet placeholders (`snippets.rs`: `{date}`, `{date_bn}`, `{time}`, `{time_bn}`, `{year}`).
+  - Added emoji skin-tone/recency preferences (`emoji/prefs.rs`) and expanded one-shot emoji picker insertion support via `voice_ipc.rs`.
+  - Added spoken editing commands (`DeletePrevWord`, `DeleteLine`, `StopListening`) and optional numeral normalization support in `engine/bangla-voice`.
+  - Added intelligence regression evaluation suite (`core/bangla-core/tests/intelligence_eval.rs`).
+- **Unified Desktop Smart Tools Tab (`platforms/bangla-gui/src/tabs/tools.rs`)**:
+  - Offline Bengali Spell Checker reusing `bangla-core` `Dict` and `rescore_asr_sentence`.
+  - Interactive Conjunct (`যুক্তাক্ষর`) Finder across the expanded catalog.
+  - Crore/Lakh Bengali Number-to-Words converter.
+  - Local RAM-only Clipboard History Manager with pinning (`clipboard_mgr.rs`) and Unicode NFC <-> legacy Bijoy ANSI conversion (`ansi_converter.rs`).
+- **Quick Numeral Toggle, Custom Themes & Native Candidate UI**:
+  - Added one-click `১২৩` / `123` numeral mode toggle directly in the desktop Floating Top Bar and synchronized across tray/engine/IBus/Windows TSF.
+  - Added Custom hex color theme builder alongside all built-in palettes and candidate scaling controls.
+  - Upgraded the Windows TSF Per-Monitor DPI v2 candidate popup (`platforms/windows-tsf/src/candidate_ui.rs`) with all 5 theme palettes (including Custom hex), horizontal chip bar vs vertical stack layout, dynamic Bengali text measurement, rounded corners, subtle raw Roman buffer header, and mouse hover highlighting.
+  - Propagated horizontal/vertical lookup table style and page size to Linux IBus (`platforms/linux-ibus/src/engine.rs`).
+- **VS Code-Style In-App Self-Update & Restart (`platforms/bangla-gui/src/self_update.rs`)**:
+  - Added opt-in startup and manual update checks in the GUI, in-app update banner, Settings controls, and tray integration.
+  - Performs TLS-validated checks and downloads via `bangla-voice::{pure_fetch, updater}` (`rustls` + OS CA roots, zero external `curl`/`wget`), verifies SHA-256 checksums and binary magic headers, stages updates safely, and supports one-click update & restart for Windows Inno Setup, Windows Portable ZIP, Linux AppImage, system packages (`.deb`/`.rpm`/Arch), user tarballs, and macOS `.pkg`.
+
+### Changed
+
+- Standardized release asset filenames across `.github/workflows/release.yml`, `.github/workflows/ci.yml`, `Makefile`, `README.md`, packaging templates (Inno Setup, Homebrew, Winget, Scoop, macOS scripts), `scripts/generate-release-metadata.py`, and `engine/bangla-voice/src/updater.rs` to permanent versionless names for reliable `/releases/latest/download/<asset>` URLs while keeping semantic versions on Git tags.
+- Updated `bangla-voice` updater logic to check `.sha256` checksums against local binaries before downloading or replacing artifacts.
+
+### Fixed
+
+- Completed Avro Phonetic conjunct formation rules (`AfterExplicitHasanta`, `r-phala + y/Z`, `raZ` ZWJ, collision-free pairs, and beam fallback rules) and expanded the conjunct catalog (`core/bangla-core/src/conjuncts.rs`) to 238 unique entries covering the full Avro reference set.
+- Fixed silent microphone death on Windows Intel SST/WASAPI capture: recoverable `cpal::ErrorKind` events (`Xrun`, `DeviceChanged`, `RealtimeDenied`) no longer terminate live recording, fatal errors stop cleanly with a visible Bengali hint, `I16`/`U16` microphone sample formats are supported alongside `F32`, capture queue capacity increased (`64` -> `256`), and live microphone sample rate syncs into `VoicePipeline` (bypassing RNNoise cleanly on non-48 kHz devices).
+- Offloaded `VoicePipeline::push_capture_audio()` onto a dedicated background `shadhin-voice-worker` thread inside `platforms/bangla-gui` so neural decoding never freezes the GUI or exacerbates audio buffer overruns.
+- Fixed Windows TSF voice commit drops during transient focus gaps by resolving `ITfContext` before advancing `voice_sub.last_seq`.
+- Fixed `bangla-ibus` compilation error (`E0424`) by passing lookup table style explicitly into `emit_commands`.
+
+### Documentation
+
+- Improved project onboarding and download links (`README.md`, `ROADMAP.md`, `SUPPORT.md`, `CODE_OF_CONDUCT.md`), refreshed GitHub issue templates, and added `.github/FUNDING.yml` for GitHub Sponsors.
+
 ## [0.1.6] - 2026-12-22
 
 ### Fixed
