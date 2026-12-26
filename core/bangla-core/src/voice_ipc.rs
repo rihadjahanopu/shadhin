@@ -588,18 +588,44 @@ pub fn publish_live_ime_status(bangla_mode: bool, layout: LayoutKind) -> u64 {
     let Some(dir) = default_voice_ipc_dir() else {
         return 0;
     };
-    publish_live_ime_status_to_dir(&dir, bangla_mode, layout)
+    let numeral = read_live_ime_status_full_from_dir(&dir)
+        .map_or(crate::config::NumeralMode::Bengali, |(_, _, _, n)| n);
+    publish_live_ime_status_full_to_dir(&dir, bangla_mode, layout, numeral)
 }
 
 pub fn publish_live_ime_status_to_dir(dir: &Path, bangla_mode: bool, layout: LayoutKind) -> u64 {
+    let numeral = read_live_ime_status_full_from_dir(dir)
+        .map_or(crate::config::NumeralMode::Bengali, |(_, _, _, n)| n);
+    publish_live_ime_status_full_to_dir(dir, bangla_mode, layout, numeral)
+}
+
+/// Publishes `(bangla_mode, layout, numeral_mode)` atomically to `<voice_ipc_dir>/ime_mode_state.tsv`.
+pub fn publish_live_ime_status_full(
+    bangla_mode: bool,
+    layout: LayoutKind,
+    numeral_mode: crate::config::NumeralMode,
+) -> u64 {
+    let Some(dir) = default_voice_ipc_dir() else {
+        return 0;
+    };
+    publish_live_ime_status_full_to_dir(&dir, bangla_mode, layout, numeral_mode)
+}
+
+pub fn publish_live_ime_status_full_to_dir(
+    dir: &Path,
+    bangla_mode: bool,
+    layout: LayoutKind,
+    numeral_mode: crate::config::NumeralMode,
+) -> u64 {
     let _ = ensure_private_dir(dir);
     let path = dir.join("ime_mode_state.tsv");
-    let prev_seq = read_live_ime_status_from_dir(dir).map_or(0, |(s, _, _)| s);
+    let prev_seq = read_live_ime_status_full_from_dir(dir).map_or(0, |(s, _, _, _)| s);
     let seq = prev_seq.saturating_add(1);
     let line = format!(
-        "{seq}\t{}\t{}\n",
+        "{seq}\t{}\t{}\t{}\n",
         u8::from(bangla_mode),
-        layout_to_str(layout)
+        layout_to_str(layout),
+        numeral_mode.as_str()
     );
     let _ = write_bytes_atomic(&path, line.as_bytes());
     seq
@@ -607,11 +633,24 @@ pub fn publish_live_ime_status_to_dir(dir: &Path, bangla_mode: bool, layout: Lay
 
 /// Reads `(seq, bangla_mode, layout)` from `<voice_ipc_dir>/ime_mode_state.tsv`.
 pub fn read_live_ime_status() -> Option<(u64, bool, LayoutKind)> {
-    let dir = default_voice_ipc_dir()?;
-    read_live_ime_status_from_dir(&dir)
+    let (seq, mode, layout, _) = read_live_ime_status_full()?;
+    Some((seq, mode, layout))
 }
 
 pub fn read_live_ime_status_from_dir(dir: &Path) -> Option<(u64, bool, LayoutKind)> {
+    let (seq, mode, layout, _) = read_live_ime_status_full_from_dir(dir)?;
+    Some((seq, mode, layout))
+}
+
+/// Reads `(seq, bangla_mode, layout, numeral_mode)` (defaults to `Bengali` on legacy 3-column files).
+pub fn read_live_ime_status_full() -> Option<(u64, bool, LayoutKind, crate::config::NumeralMode)> {
+    let dir = default_voice_ipc_dir()?;
+    read_live_ime_status_full_from_dir(&dir)
+}
+
+pub fn read_live_ime_status_full_from_dir(
+    dir: &Path,
+) -> Option<(u64, bool, LayoutKind, crate::config::NumeralMode)> {
     let path = dir.join("ime_mode_state.tsv");
     let raw = crate::fs_util::read_bounded_regular_string(&path, 4096).ok()?;
     let line = raw.lines().next()?;
@@ -619,7 +658,11 @@ pub fn read_live_ime_status_from_dir(dir: &Path) -> Option<(u64, bool, LayoutKin
     let seq = parts.next()?.trim().parse::<u64>().ok()?;
     let mode = parts.next()?.trim() == "1";
     let layout = str_to_layout(parts.next()?);
-    Some((seq, mode, layout))
+    let numeral = parts
+        .next()
+        .map(crate::config::NumeralMode::from_config_str)
+        .unwrap_or(crate::config::NumeralMode::Bengali);
+    Some((seq, mode, layout, numeral))
 }
 
 fn now_unix_ms() -> u64 {

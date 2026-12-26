@@ -6,8 +6,8 @@ use std::sync::{Arc, mpsc};
 use bangla_core::{
     AppConfig, Dict, EmojiPrefs, Engine, LayoutKind, SkinTone, USER_OVERLAY_FST_FILENAME,
     VoiceInboundCommand, VoiceIpcOp, VoiceIpcPublisher, compile_clean_wordlists_to_fst,
-    current_unix_secs, default_config_dir, load_config_dir, publish_live_ime_status,
-    read_live_ime_status, save_config_dir,
+    current_unix_secs, default_config_dir, load_config_dir, publish_live_ime_status_full,
+    read_live_ime_status_full, save_config_dir,
 };
 use bangla_voice::audio::{AudioCaptureHandle, list_input_devices};
 use bangla_voice::commands::VoiceCommand;
@@ -20,6 +20,7 @@ use gpui::{
     WindowHandle, WindowKind, WindowOptions, px, size,
 };
 
+use crate::clipboard_mgr::ClipboardHistory;
 use crate::emoji_picker::EmojiPickerWindow;
 use crate::layout_viewer::LayoutViewerWindow;
 use crate::settings_window::SettingsWindow;
@@ -44,6 +45,7 @@ pub enum SettingsTab {
     Emoji,
     FixedLayouts,
     AutoCorrect,
+    Tools,
     Voice,
     GlobalOutput,
 }
@@ -57,23 +59,10 @@ impl SettingsTab {
         Self::Emoji,
         Self::FixedLayouts,
         Self::AutoCorrect,
+        Self::Tools,
         Self::Voice,
         Self::GlobalOutput,
     ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::General => "General",
-            Self::Interface => "Interface & Skins",
-            Self::Hotkeys => "Global Hotkeys",
-            Self::Phonetic => "Phonetic",
-            Self::Emoji => "Emoji & Suggest",
-            Self::FixedLayouts => "Fixed Layouts",
-            Self::AutoCorrect => "Auto Correct & Dict",
-            Self::Voice => "Voice Typing (99%)",
-            Self::GlobalOutput => "Global Output & About",
-        }
-    }
 
     pub fn short_badge(self) -> &'static str {
         match self {
@@ -84,6 +73,7 @@ impl SettingsTab {
             Self::Emoji => "EMJ",
             Self::FixedLayouts => "FIX",
             Self::AutoCorrect => "ACR",
+            Self::Tools => "TLS",
             Self::Voice => "MIC",
             Self::GlobalOutput => "OUT",
         }
@@ -115,6 +105,7 @@ pub struct AppState {
     pub layout_viewer_window: Option<WindowHandle<LayoutViewerWindow>>,
     pub emoji_picker_window: Option<WindowHandle<EmojiPickerWindow>>,
     pub emoji_prefs: EmojiPrefs,
+    pub clipboard_history: ClipboardHistory,
     pub voice_pipeline: Option<VoicePipeline>,
     pub voice_capture: Option<AudioCaptureHandle>,
     pub voice_ipc: Option<VoiceIpcPublisher>,
@@ -146,7 +137,8 @@ impl AppState {
 
         // Always start a fresh session from `start_bangla_mode` (default: English) rather than
         // restoring a stale `ime_mode_state.tsv` persisted before shutdown/reboot.
-        let last_live_mode_seq = publish_live_ime_status(bangla_mode, saved.layout);
+        let last_live_mode_seq =
+            publish_live_ime_status_full(bangla_mode, saved.layout, saved.numeral_mode);
         let _ = playground_engine.set_bangla_mode(bangla_mode);
 
         let voice_pipeline = VoicePipeline::new(&saved, dict).ok();
@@ -182,6 +174,7 @@ impl AppState {
             layout_viewer_window: None,
             emoji_picker_window: None,
             emoji_prefs,
+            clipboard_history: ClipboardHistory::new(),
             voice_pipeline,
             voice_capture: None,
             voice_ipc,
@@ -198,7 +191,7 @@ impl AppState {
     }
 
     pub fn palette(&self) -> ThemePalette {
-        ThemePalette::from_kind(self.draft.theme)
+        ThemePalette::from_config(&self.draft)
     }
 
     pub fn is_dirty(&self) -> bool {
@@ -213,6 +206,7 @@ impl AppState {
                 self.draft.phonetic.auto_correct,
                 self.top_bar_visible,
             );
+            tray.sync_numeral_mode(self.draft.numeral_mode == bangla_core::NumeralMode::Ascii);
             tray.sync_voice_listening(self.voice_listening);
         }
     }
@@ -265,7 +259,8 @@ impl AppState {
         self.draft.layout = layout;
         self.saved.layout = layout;
         self.playground_engine.set_layout(layout);
-        self.last_live_mode_seq = publish_live_ime_status(self.bangla_mode, layout);
+        self.last_live_mode_seq =
+            publish_live_ime_status_full(self.bangla_mode, layout, self.draft.numeral_mode);
         let _ = save_config_dir(&self.config_dir, &self.saved);
         sync_platform_preferences(self.bangla_mode, self.last_live_mode_seq, &self.saved);
         if self.bangla_mode {
@@ -278,12 +273,64 @@ impl AppState {
     pub fn toggle_mode(&mut self, cx: &mut Context<Self>) {
         self.bangla_mode = !self.bangla_mode;
         let _ = self.playground_engine.set_bangla_mode(self.bangla_mode);
-        self.last_live_mode_seq = publish_live_ime_status(self.bangla_mode, self.draft.layout);
+        self.last_live_mode_seq = publish_live_ime_status_full(
+            self.bangla_mode,
+            self.draft.layout,
+            self.draft.numeral_mode,
+        );
         sync_platform_preferences(self.bangla_mode, self.last_live_mode_seq, &self.saved);
         if self.bangla_mode {
             sync_linux_im_bangla_active(self.draft.layout);
         }
         self.sync_tray();
+        cx.notify();
+    }
+
+    pub fn toggle_numeral_mode(&mut self, cx: &mut Context<Self>) {
+        let next = self.draft.numeral_mode.toggled();
+        self.draft.numeral_mode = next;
+        self.saved.numeral_mode = next;
+        self.playground_engine.set_numeral_mode(next);
+        self.last_live_mode_seq =
+            publish_live_ime_status_full(self.bangla_mode, self.draft.layout, next);
+        let _ = save_config_dir(&self.config_dir, &self.saved);
+        sync_platform_preferences(self.bangla_mode, self.last_live_mode_seq, &self.saved);
+        self.status_message = Some(match next {
+            bangla_core::NumeralMode::Bengali => "Numeral Mode: ০-৯ (Bengali digits)".to_owned(),
+            bangla_core::NumeralMode::Ascii => "Numeral Mode: 0-9 (English digits)".to_owned(),
+        });
+        self.sync_tray();
+        cx.notify();
+    }
+
+    pub fn apply_starter_preset(&mut self, preset: &'static str, cx: &mut Context<Self>) {
+        match preset {
+            "avro" => {
+                self.draft.phonetic.smart_emoji_enabled = false;
+                self.draft.phonetic.smart_english_passthrough = false;
+                self.draft.phonetic.context_agreement_ranking = false;
+                self.draft.phonetic.next_word_prediction = false;
+            }
+            "writer" => {
+                self.draft.phonetic.smart_emoji_enabled = false;
+                self.draft.phonetic.smart_english_passthrough = true;
+                self.draft.phonetic.context_agreement_ranking = true;
+                self.draft.phonetic.next_word_prediction = true;
+                self.draft.fade_when_inactive = true;
+            }
+            _ => {
+                self.draft.phonetic.smart_emoji_enabled = true;
+                self.draft.phonetic.smart_english_passthrough = true;
+                self.draft.phonetic.context_agreement_ranking = true;
+                self.draft.phonetic.next_word_prediction = true;
+                self.draft.phonetic.learn_roman_picks = true;
+                self.draft.phonetic.learn_corrections = true;
+            }
+        }
+        self.playground_engine.apply_config(&self.draft);
+        self.status_message = Some(format!(
+            "Applied `{preset}` starter preset — click Apply to save."
+        ));
         cx.notify();
     }
 
@@ -437,7 +484,7 @@ impl AppState {
         let mut changed = false;
         let mut ui_cmds = Vec::new();
 
-        if let Some((seq, mode, layout)) = read_live_ime_status()
+        if let Some((seq, mode, layout, numeral)) = read_live_ime_status_full()
             && seq > self.last_live_mode_seq
         {
             self.last_live_mode_seq = seq;
@@ -450,6 +497,12 @@ impl AppState {
                 self.draft.layout = layout;
                 self.saved.layout = layout;
                 self.playground_engine.set_layout(layout);
+                changed = true;
+            }
+            if self.draft.numeral_mode != numeral {
+                self.draft.numeral_mode = numeral;
+                self.saved.numeral_mode = numeral;
+                self.playground_engine.set_numeral_mode(numeral);
                 changed = true;
             }
             if changed {
@@ -716,6 +769,20 @@ impl AppState {
                             ipc.publish(VoiceIpcOp::UndoLast, 0, "", 10_000);
                         }
                     }
+                    VoiceCommand::DeletePrevWord => {
+                        if let Some(ipc) = self.voice_ipc.as_mut() {
+                            ipc.publish(VoiceIpcOp::UndoLast, 0, "", 10_000);
+                        }
+                        self.status_message =
+                            Some("Spoken command: আগের শব্দ মুছুন (last chunk undone).".to_owned());
+                    }
+                    VoiceCommand::DeleteLine => {
+                        if let Some(ipc) = self.voice_ipc.as_mut() {
+                            ipc.publish(VoiceIpcOp::UndoLast, 0, "", 10_000);
+                        }
+                        self.status_message =
+                            Some("Spoken command: লাইন মুছুন (last utterance undone).".to_owned());
+                    }
                     VoiceCommand::StopListening => {
                         stop_after = true;
                     }
@@ -953,6 +1020,7 @@ fn sync_linux_im_bangla_active(layout: LayoutKind) {
             LayoutKind::Phonetic => "shadhin-phonetic",
             LayoutKind::Probhat => "shadhin-probhat",
             LayoutKind::Jatiya => "shadhin-jatiya",
+            _ => "shadhin-phonetic",
         };
         let ibus_active = Command::new("pgrep")
             .args(["-x", "ibus-daemon"])
@@ -1062,10 +1130,10 @@ pub fn toggle_top_bar_window(state: &Entity<AppState>, show_only: bool, cx: &mut
     let bounds = if x >= 0 && y >= 0 {
         Bounds::new(
             gpui::point(px(x as f32), px(y as f32)),
-            size(px(422.), px(56.)),
+            size(px(472.), px(56.)),
         )
     } else {
-        Bounds::new(gpui::point(px(280.), px(14.)), size(px(422.), px(56.)))
+        Bounds::new(gpui::point(px(280.), px(14.)), size(px(472.), px(56.)))
     };
 
     let state_clone = state.clone();
@@ -1193,6 +1261,7 @@ pub fn handle_tray_actions(state: &Entity<AppState>, actions: Vec<TrayAction>, c
     for action in actions {
         match action {
             TrayAction::ToggleBanglaMode => state.update(cx, |st, cx| st.toggle_mode(cx)),
+            TrayAction::ToggleNumeralMode => state.update(cx, |st, cx| st.toggle_numeral_mode(cx)),
             TrayAction::ToggleVoiceDictation => {
                 state.update(cx, |st, cx| st.toggle_voice_listening(cx));
             }

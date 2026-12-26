@@ -13,7 +13,7 @@ pub const MAX_CONFIG_BYTES: usize = 256 * 1024;
 /// Maximum bounded user AutoCorrect entries.
 pub const MAX_AUTOCORRECT_RULES: usize = 2048;
 
-/// Built-in default visual theme presets.
+/// Built-in default visual theme presets (plus user-customizable `Custom` palette).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ThemeKind {
     AvroClassicBlue,
@@ -21,6 +21,7 @@ pub enum ThemeKind {
     GraphiteDark,
     EmeraldBangla,
     DaylightPaper,
+    Custom,
 }
 
 impl ThemeKind {
@@ -30,6 +31,7 @@ impl ThemeKind {
             Self::GraphiteDark => "graphite_dark",
             Self::EmeraldBangla => "emerald_bangla",
             Self::DaylightPaper => "daylight_paper",
+            Self::Custom => "custom",
         }
     }
 
@@ -39,6 +41,7 @@ impl ThemeKind {
             Self::GraphiteDark => "Modern Graphite Dark",
             Self::EmeraldBangla => "Emerald Bangla",
             Self::DaylightPaper => "Daylight Paper",
+            Self::Custom => "Custom Theme",
         }
     }
 
@@ -47,6 +50,7 @@ impl ThemeKind {
             "avro_classic_blue" => Self::AvroClassicBlue,
             "emerald_bangla" => Self::EmeraldBangla,
             "daylight_paper" => Self::DaylightPaper,
+            "custom" => Self::Custom,
             _ => Self::GraphiteDark,
         }
     }
@@ -56,7 +60,72 @@ impl ThemeKind {
         Self::GraphiteDark,
         Self::EmeraldBangla,
         Self::DaylightPaper,
+        Self::Custom,
     ];
+}
+
+/// Active digit output mode (`Bengali` `০-৯` vs `Ascii` `0-9`), toggleable live from Top Bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[repr(u8)]
+pub enum NumeralMode {
+    #[default]
+    Bengali = 0,
+    Ascii = 1,
+}
+
+impl NumeralMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Bengali => "bengali",
+            Self::Ascii => "ascii",
+        }
+    }
+
+    pub fn from_config_str(val: &str) -> Self {
+        match val.trim() {
+            "ascii" | "english" | "en" | "0" => Self::Ascii,
+            _ => Self::Bengali,
+        }
+    }
+
+    pub fn from_u8(val: u8) -> Self {
+        if val == 1 {
+            Self::Ascii
+        } else {
+            Self::Bengali
+        }
+    }
+
+    pub fn toggled(self) -> Self {
+        match self {
+            Self::Bengali => Self::Ascii,
+            Self::Ascii => Self::Bengali,
+        }
+    }
+}
+
+/// Companion UI language selector (`English` or `বাংলা`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum UiLanguage {
+    #[default]
+    English,
+    Bengali,
+}
+
+impl UiLanguage {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::English => "en",
+            Self::Bengali => "bn",
+        }
+    }
+
+    pub fn from_config_str(val: &str) -> Self {
+        match val.trim() {
+            "bn" | "bengali" => Self::Bengali,
+            _ => Self::English,
+        }
+    }
 }
 
 /// Top bar close button action parity with Avro Keyboard.
@@ -413,6 +482,7 @@ pub struct VoiceOptions {
     pub spoken_commands: bool,
     pub second_pass_verifier: bool,
     pub noise_suppression: bool,
+    pub numeral_normalize: bool,
     pub voice_hotkey: HotkeyBinding,
     pub active_model_pack: String,
     pub mic_device: String,
@@ -428,6 +498,7 @@ impl Default for VoiceOptions {
             spoken_commands: true,
             second_pass_verifier: true,
             noise_suppression: true,
+            numeral_normalize: false,
             voice_hotkey: HotkeyBinding::F7,
             active_model_pack: "zipformer-bn-int8".to_owned(),
             mic_device: String::new(),
@@ -454,6 +525,10 @@ pub struct PhoneticOptions {
     pub case_sensitive_shortcuts: bool,
     pub character_mode_default: bool,
     pub jo_nukta_shift_j: bool,
+    pub smart_english_passthrough: bool,
+    pub context_agreement_ranking: bool,
+    pub learn_corrections: bool,
+    pub learn_roman_picks: bool,
     pub smart_emoji_enabled: bool,
     pub smart_emoji_shortcode: bool,
     pub smart_emoji_standby: bool,
@@ -479,6 +554,10 @@ impl Default for PhoneticOptions {
             case_sensitive_shortcuts: false,
             character_mode_default: false,
             jo_nukta_shift_j: true,
+            smart_english_passthrough: true,
+            context_agreement_ranking: true,
+            learn_corrections: true,
+            learn_roman_picks: true,
             smart_emoji_enabled: true,
             smart_emoji_shortcode: true,
             smart_emoji_standby: true,
@@ -527,6 +606,11 @@ pub struct AppConfig {
 
     // Interface
     pub theme: ThemeKind,
+    pub custom_accent_hex: String,
+    pub custom_bg_hex: String,
+    pub ui_language: UiLanguage,
+    pub onboarding_completed: bool,
+    pub numeral_mode: NumeralMode,
     pub top_bar_opacity_pct: u8,
     pub fade_when_inactive: bool,
     pub always_on_top: bool,
@@ -576,6 +660,11 @@ impl Default for AppConfig {
             enabled_probhat: true,
             enabled_jatiya: true,
             theme: ThemeKind::GraphiteDark,
+            custom_accent_hex: "#14B8A6".to_owned(),
+            custom_bg_hex: "#181A20".to_owned(),
+            ui_language: UiLanguage::English,
+            onboarding_completed: false,
+            numeral_mode: NumeralMode::Bengali,
             top_bar_opacity_pct: 92,
             fade_when_inactive: true,
             always_on_top: true,
@@ -628,6 +717,20 @@ impl AppConfig {
         out.push_str(&format!("enabled_jatiya={}\n", self.enabled_jatiya));
 
         out.push_str(&format!("theme={}\n", self.theme.as_str()));
+        out.push_str(&format!(
+            "custom_accent_hex={}\n",
+            sanitize_hex_color(&self.custom_accent_hex, "#14B8A6")
+        ));
+        out.push_str(&format!(
+            "custom_bg_hex={}\n",
+            sanitize_hex_color(&self.custom_bg_hex, "#181A20")
+        ));
+        out.push_str(&format!("ui_language={}\n", self.ui_language.as_str()));
+        out.push_str(&format!(
+            "onboarding_completed={}\n",
+            self.onboarding_completed
+        ));
+        out.push_str(&format!("numeral_mode={}\n", self.numeral_mode.as_str()));
         out.push_str(&format!(
             "top_bar_opacity_pct={}\n",
             self.top_bar_opacity_pct.clamp(25, 100)
@@ -739,6 +842,22 @@ impl AppConfig {
             self.phonetic.jo_nukta_shift_j
         ));
         out.push_str(&format!(
+            "phonetic.smart_english_passthrough={}\n",
+            self.phonetic.smart_english_passthrough
+        ));
+        out.push_str(&format!(
+            "phonetic.context_agreement_ranking={}\n",
+            self.phonetic.context_agreement_ranking
+        ));
+        out.push_str(&format!(
+            "phonetic.learn_corrections={}\n",
+            self.phonetic.learn_corrections
+        ));
+        out.push_str(&format!(
+            "phonetic.learn_roman_picks={}\n",
+            self.phonetic.learn_roman_picks
+        ));
+        out.push_str(&format!(
             "phonetic.smart_emoji_enabled={}\n",
             self.phonetic.smart_emoji_enabled
         ));
@@ -806,6 +925,10 @@ impl AppConfig {
         out.push_str(&format!(
             "voice.noise_suppression={}\n",
             self.voice.noise_suppression
+        ));
+        out.push_str(&format!(
+            "voice.numeral_normalize={}\n",
+            self.voice.numeral_normalize
         ));
         out.push_str(&format!(
             "voice.voice_hotkey={}\n",
@@ -970,6 +1093,29 @@ impl AppConfig {
                 "phonetic.jo_nukta_shift_j" => {
                     cfg.phonetic.jo_nukta_shift_j = parse_bool(val, cfg.phonetic.jo_nukta_shift_j)
                 }
+                "phonetic.smart_english_passthrough" => {
+                    cfg.phonetic.smart_english_passthrough =
+                        parse_bool(val, cfg.phonetic.smart_english_passthrough)
+                }
+                "phonetic.context_agreement_ranking" => {
+                    cfg.phonetic.context_agreement_ranking =
+                        parse_bool(val, cfg.phonetic.context_agreement_ranking)
+                }
+                "phonetic.learn_corrections" => {
+                    cfg.phonetic.learn_corrections = parse_bool(val, cfg.phonetic.learn_corrections)
+                }
+                "phonetic.learn_roman_picks" => {
+                    cfg.phonetic.learn_roman_picks = parse_bool(val, cfg.phonetic.learn_roman_picks)
+                }
+                "custom_accent_hex" => {
+                    cfg.custom_accent_hex = sanitize_hex_color(val, &cfg.custom_accent_hex)
+                }
+                "custom_bg_hex" => cfg.custom_bg_hex = sanitize_hex_color(val, &cfg.custom_bg_hex),
+                "ui_language" => cfg.ui_language = UiLanguage::from_config_str(val),
+                "onboarding_completed" => {
+                    cfg.onboarding_completed = parse_bool(val, cfg.onboarding_completed)
+                }
+                "numeral_mode" => cfg.numeral_mode = NumeralMode::from_config_str(val),
                 "phonetic.smart_emoji_enabled" => {
                     cfg.phonetic.smart_emoji_enabled =
                         parse_bool(val, cfg.phonetic.smart_emoji_enabled)
@@ -1022,6 +1168,9 @@ impl AppConfig {
                 "voice.noise_suppression" => {
                     cfg.voice.noise_suppression = parse_bool(val, cfg.voice.noise_suppression)
                 }
+                "voice.numeral_normalize" => {
+                    cfg.voice.numeral_normalize = parse_bool(val, cfg.voice.numeral_normalize)
+                }
                 "voice.voice_hotkey" => {
                     cfg.voice.voice_hotkey = HotkeyBinding::from_config_str(val)
                 }
@@ -1039,11 +1188,24 @@ impl AppConfig {
     }
 }
 
+pub fn sanitize_hex_color(raw: &str, fallback: &str) -> String {
+    let s = raw.trim().trim_start_matches('#');
+    if s.len() == 6 && s.bytes().all(|b| b.is_ascii_hexdigit()) {
+        format!("#{}", s.to_ascii_uppercase())
+    } else {
+        fallback.to_owned()
+    }
+}
+
 pub fn layout_to_str(layout: LayoutKind) -> &'static str {
     match layout {
         LayoutKind::Phonetic => "phonetic",
         LayoutKind::Probhat => "probhat",
         LayoutKind::Jatiya => "jatiya",
+        LayoutKind::UniJoy => "unijoy",
+        LayoutKind::InScript => "inscript",
+        LayoutKind::MunirOptima => "munir_optima",
+        LayoutKind::Bornona => "bornona",
     }
 }
 
@@ -1051,6 +1213,10 @@ pub fn str_to_layout(val: &str) -> LayoutKind {
     match val.trim() {
         "probhat" => LayoutKind::Probhat,
         "jatiya" => LayoutKind::Jatiya,
+        "unijoy" => LayoutKind::UniJoy,
+        "inscript" => LayoutKind::InScript,
+        "munir_optima" => LayoutKind::MunirOptima,
+        "bornona" => LayoutKind::Bornona,
         _ => LayoutKind::Phonetic,
     }
 }

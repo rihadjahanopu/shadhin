@@ -173,6 +173,10 @@ mod tests {
         let parsed = apply_spoken_commands("সে আসবে কমা আমিও যাব দাঁড়ি মুছে ফেলো", true);
         assert_eq!(parsed.text, "সে আসবে, আমিও যাব।");
         assert_eq!(parsed.commands, vec![VoiceCommand::UndoLastUtterance]);
+        assert_eq!(
+            crate::commands::normalize_spoken_bengali_numerals("পাঁচশো টাকা আর দশ মিনিট"),
+            "৫০০ টাকা আর ১০ মিনিট"
+        );
 
         // CTC token ID collapse test.
         let tmp = std::env::temp_dir().join("bangla_voice_tok_test.txt");

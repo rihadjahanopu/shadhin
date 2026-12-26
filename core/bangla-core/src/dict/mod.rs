@@ -1,4 +1,10 @@
+mod bigram;
 mod mmap;
+
+pub use bigram::{
+    compile_bigrams_tsv_to_bin, BigramEdge, BigramModel, BIGRAM_FILENAME, BIGRAM_MAGIC,
+    MAX_BIGRAM_FILE_BYTES,
+};
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -181,6 +187,26 @@ impl Dict {
         self.overlay.as_ref().map_or(0, |m| m.len())
     }
 
+    /// Returns true if any entry in the primary or overlay FST starts with `prefix`.
+    ///
+    /// Performs a zero-allocation, pure-safe-Rust byte walk on the FST root node.
+    pub fn has_prefix(&self, prefix: &str) -> bool {
+        if prefix.is_empty() {
+            return false;
+        }
+        let folded = fold_bengali_key(prefix);
+        let bytes = folded.as_bytes();
+        for layer in [self.map.as_ref(), self.overlay.as_ref()]
+            .into_iter()
+            .flatten()
+        {
+            if fst_has_prefix(layer, bytes) {
+                return true;
+            }
+        }
+        false
+    }
+
     /// Returns exact-match frequency weight if `word` exists in the primary or overlay dictionary.
     pub fn exact_freq(&self, word: &str) -> Option<u64> {
         let key = fold_bengali_key(word);
@@ -300,6 +326,20 @@ fn open_mmap_fst(path: &Path) -> Result<Map<DictBacking>, BanglaError> {
         offset: FST_MAGIC.len(),
     };
     Ok(Map::new(backing)?)
+}
+
+fn fst_has_prefix(map: &Map<DictBacking>, prefix: &[u8]) -> bool {
+    let raw = map.as_fst();
+    let mut node = raw.root();
+    for &b in prefix {
+        match node.find_input(b) {
+            Some(idx) => {
+                node = raw.node(node.transition_addr(idx));
+            }
+            None => return false,
+        }
+    }
+    true
 }
 
 fn collect_prefix_into(

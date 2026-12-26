@@ -140,6 +140,35 @@ pub fn search_emojis(
         });
     }
 
+    // Lightweight edit-distance-1 ASCII/Banglish typo fallback (`brishtii`, `valobasa`, `hasii`).
+    if matches.is_empty() && q_ascii.len() >= 4 && q_ascii.len() <= 20 && q_ascii.is_ascii() {
+        for entry in EMOJI_CATALOG {
+            if let Some(cat) = filter_cat {
+                if entry.category != cat {
+                    continue;
+                }
+            }
+            let close = edit_dist_le_1(&q_ascii, entry.shortcode)
+                || entry
+                    .keywords_banglish
+                    .iter()
+                    .chain(entry.keywords_en.iter())
+                    .any(|kw| edit_dist_le_1(&q_ascii, kw));
+            if close {
+                let frecency = prefs.frecency_boost(entry.glyph, entry.supports_skin_tone, now);
+                matches.push(EmojiMatch {
+                    entry,
+                    rendered: apply_skin_tone(
+                        entry.glyph,
+                        entry.supports_skin_tone,
+                        prefs.skin_tone,
+                    ),
+                    score: 360.0 + frecency + f32::from(entry.base_priority) * 0.05,
+                });
+            }
+        }
+    }
+
     matches.sort_by(|a, b| {
         b.score
             .total_cmp(&a.score)
@@ -262,6 +291,16 @@ pub fn suggest_context_emojis(
     let mut out = Vec::with_capacity(limit);
     let mut seen = HashSet::new();
 
+    // Personally learned `(word -> emoji)` associations rank first!
+    for glyph in prefs.associated_emojis(&f1, limit, current_unix_secs()) {
+        if seen.insert(glyph.clone()) {
+            out.push(glyph);
+            if out.len() >= limit {
+                return out;
+            }
+        }
+    }
+
     for sc in shortcodes {
         if let Some(entry) = lookup_entry_by_shortcode(sc) {
             let rendered = apply_skin_tone(entry.glyph, entry.supports_skin_tone, prefs.skin_tone);
@@ -291,6 +330,42 @@ pub fn suggest_context_emojis(
     }
 
     out
+}
+
+fn edit_dist_le_1(a: &str, b: &str) -> bool {
+    let ab = a.as_bytes();
+    let bb = b.as_bytes();
+    let la = ab.len();
+    let lb = bb.len();
+    if la.abs_diff(lb) > 1 || la == 0 || lb == 0 {
+        return false;
+    }
+    let mut i = 0;
+    let mut j = 0;
+    let mut edits = 0;
+    while i < la && j < lb {
+        if ab[i] == bb[j] {
+            i += 1;
+            j += 1;
+        } else {
+            edits += 1;
+            if edits > 1 {
+                return false;
+            }
+            if la > lb {
+                i += 1;
+            } else if lb > la {
+                j += 1;
+            } else {
+                i += 1;
+                j += 1;
+            }
+        }
+    }
+    if i < la || j < lb {
+        edits += 1;
+    }
+    edits <= 1
 }
 
 #[cfg(test)]

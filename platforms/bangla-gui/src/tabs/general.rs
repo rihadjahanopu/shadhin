@@ -267,6 +267,75 @@ pub fn render_general_tab(
             )),
     );
 
+    let st = state.clone();
+    let presets_card = section_card(
+        "Starter Presets & Interface Language (EN / বাংলা)",
+        Some("One-click profiles for new or experienced Bengali typists, plus bilingual Settings UI."),
+        palette,
+    )
+    .child(
+        div()
+            .flex()
+            .flex_wrap()
+            .gap_2()
+            .child(action_button("preset-smart", "Smart Assistant (Recommended)", true, palette, {
+                let st = st.clone();
+                move |_, _, cx| st.update(cx, |s, cx| s.apply_starter_preset("smart", cx))
+            }))
+            .child(action_button("preset-avro", "Avro Classic", false, palette, {
+                let st = st.clone();
+                move |_, _, cx| st.update(cx, |s, cx| s.apply_starter_preset("avro", cx))
+            }))
+            .child(action_button("preset-writer", "Writer / Focus", false, palette, {
+                let st = st.clone();
+                move |_, _, cx| st.update(cx, |s, cx| s.apply_starter_preset("writer", cx))
+            })),
+    )
+    .child(
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .pt_1()
+            .child(div().text_xs().text_color(palette.text_secondary).child("Settings UI Language:"))
+            .child(pill_chip(
+                "lang-en",
+                "English",
+                draft.ui_language == bangla_core::UiLanguage::English,
+                palette,
+                {
+                    let st = st.clone();
+                    move |_, _, cx| st.update(cx, |s, cx| { s.draft.ui_language = bangla_core::UiLanguage::English; cx.notify(); })
+                },
+            ))
+            .child(pill_chip(
+                "lang-bn",
+                "বাংলা",
+                draft.ui_language == bangla_core::UiLanguage::Bengali,
+                palette,
+                {
+                    let st = st.clone();
+                    move |_, _, cx| st.update(cx, |s, cx| { s.draft.ui_language = bangla_core::UiLanguage::Bengali; cx.notify(); })
+                },
+            ))
+            .child(div().text_xs().text_color(palette.text_secondary).child("Numerals:"))
+            .child(action_button(
+                "gen-num-toggle",
+                if draft.numeral_mode == bangla_core::NumeralMode::Ascii {
+                    "0-9 (English)"
+                } else {
+                    "০-৯ (বাংলা)"
+                },
+                draft.numeral_mode == bangla_core::NumeralMode::Ascii,
+                palette,
+                {
+                    let st = st.clone();
+                    move |_, _, cx| st.update(cx, |s, cx| s.toggle_numeral_mode(cx))
+                },
+            )),
+    );
+
     div()
         .w_full()
         .min_w_0()
@@ -278,6 +347,7 @@ pub fn render_general_tab(
             false,
             palette,
         ))
+        .child(presets_card)
         .child(startup_card)
         .child(emoji_quick_card)
         .child(mode_card)

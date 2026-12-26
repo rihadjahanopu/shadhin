@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use bangla_core::{Dict, rescore_asr_sentence};
 
-use crate::commands::{VoiceCommand, apply_spoken_commands};
+use crate::commands::{VoiceCommand, apply_spoken_commands, normalize_spoken_bengali_numerals};
 
 /// Post-processed Bengali utterance output ready to preedit/commit into an OS application.
 #[derive(Debug, Clone, PartialEq)]
@@ -25,10 +25,20 @@ pub struct PostprocessContext<'a> {
     pub is_final: bool,
 }
 
-/// Runs `bangla-core` FST confusion repair, spoken command execution, and smart Bengali punctuation.
+/// Runs `bangla-core` FST confusion repair, spoken command execution, optional numeral
+/// normalization, and smart Bengali punctuation.
 pub fn finalize_bengali_utterance(
     raw_text: &str,
     ctx: &PostprocessContext<'_>,
+) -> PostprocessedUtterance {
+    finalize_bengali_utterance_with_options(raw_text, ctx, false)
+}
+
+/// Extended utterance finalizer supporting opt-in Bengali numeral normalization.
+pub fn finalize_bengali_utterance_with_options(
+    raw_text: &str,
+    ctx: &PostprocessContext<'_>,
+    numeral_normalize: bool,
 ) -> PostprocessedUtterance {
     let cmd_res = apply_spoken_commands(raw_text, ctx.spoken_commands);
     if cmd_res.text.is_empty() {
@@ -49,7 +59,11 @@ pub fn finalize_bengali_utterance(
         ctx.bigrams,
     );
 
-    let mut out = rescored.text;
+    let mut out = if numeral_normalize {
+        normalize_spoken_bengali_numerals(&rescored.text)
+    } else {
+        rescored.text
+    };
     if ctx.is_final && ctx.auto_punctuate && !cmd_res.has_explicit_punctuation && !out.is_empty() {
         let trimmed = out.trim_end();
         if !trimmed.ends_with(['।', '?', '!', '.', ',', ':', ';', '\n']) {

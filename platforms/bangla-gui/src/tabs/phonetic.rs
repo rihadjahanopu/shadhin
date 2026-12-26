@@ -21,10 +21,16 @@ pub fn render_phonetic_tab(
     let ui_font: SharedString = draft.ui_font.clone().into();
 
     let cache_stats = st_read.playground_engine.cache_stats();
+    let lm_badge = if st_read.playground_engine.has_bigram_model() {
+        "Bigram LM: ON"
+    } else {
+        "Bigram LM: Starter Priors"
+    };
     let cache_summary = format!(
-        "Local Cache: {} words · {} pairs · {:.1} KB",
+        "Local Cache: {} words · {} pairs · {} habits · {lm_badge} · {:.1} KB",
         cache_stats.unigrams,
         cache_stats.bigrams + cache_stats.trigrams,
+        cache_stats.roman_picks,
         (cache_stats.file_bytes as f64) / 1024.0
     );
 
@@ -338,6 +344,50 @@ pub fn render_phonetic_tab(
         {
             let st = state.clone();
             move |_, _, cx| st.update(cx, |s, cx| { s.draft.phonetic.next_word_prediction = !s.draft.phonetic.next_word_prediction; cx.notify(); })
+        },
+    ))
+    .child(toggle_row(
+        "ph-codemix",
+        "Smart English / Tech Pass-through (URLs, API, PDF, git, wifi)",
+        "URLs, emails, identifiers, and all-caps acronyms stay English at #1; lowercase tech terms appear at #2.",
+        ph.smart_english_passthrough,
+        palette,
+        {
+            let st = state.clone();
+            move |_, _, cx| st.update(cx, |s, cx| { s.draft.phonetic.smart_english_passthrough = !s.draft.phonetic.smart_english_passthrough; cx.notify(); })
+        },
+    ))
+    .child(toggle_row(
+        "ph-ctx-agree",
+        "Pronominal Verb Agreement & Homophone Disambiguation",
+        "Boosts matching forms (`আমি ভালো আছি`, `আপনি কেমন আছেন`, `তুমি বই পড়ো`, `একটু পরে`).",
+        ph.context_agreement_ranking,
+        palette,
+        {
+            let st = state.clone();
+            move |_, _, cx| st.update(cx, |s, cx| { s.draft.phonetic.context_agreement_ranking = !s.draft.phonetic.context_agreement_ranking; cx.notify(); })
+        },
+    ))
+    .child(toggle_row(
+        "ph-roman-picks",
+        "Remember personal `(Banglish -> বাংলা)` word habits across restarts",
+        "Saves chosen spellings locally in privacy-filtered `BNWC0003` cache (never digits/URLs/passwords).",
+        ph.learn_roman_picks,
+        palette,
+        {
+            let st = state.clone();
+            move |_, _, cx| st.update(cx, |s, cx| { s.draft.phonetic.learn_roman_picks = !s.draft.phonetic.learn_roman_picks; cx.notify(); })
+        },
+    ))
+    .child(toggle_row(
+        "ph-learn-corr",
+        "Learn softly from Backspace corrections",
+        "Down-weights rejected auto-replacements and promotes the word you retype.",
+        ph.learn_corrections,
+        palette,
+        {
+            let st = state.clone();
+            move |_, _, cx| st.update(cx, |s, cx| { s.draft.phonetic.learn_corrections = !s.draft.phonetic.learn_corrections; cx.notify(); })
         },
     ))
     .child(

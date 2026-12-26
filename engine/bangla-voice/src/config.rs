@@ -12,6 +12,7 @@ pub struct VoiceEngineConfig {
     pub spoken_commands: bool,
     pub second_pass_verifier: bool,
     pub noise_suppression: bool,
+    pub numeral_normalize: bool,
     pub capture_sample_rate: usize,
     pub target_sample_rate: usize,
     pub vad_onset_prob: f32,
@@ -53,6 +54,7 @@ impl VoiceEngineConfig {
             second_pass_verifier: opts.second_pass_verifier
                 && opts.strictness != VoiceStrictness::FastStreaming,
             noise_suppression: opts.noise_suppression,
+            numeral_normalize: opts.numeral_normalize,
             capture_sample_rate: 48_000,
             target_sample_rate: 16_000,
             vad_onset_prob: 0.62,

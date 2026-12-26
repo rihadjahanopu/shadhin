@@ -19,6 +19,9 @@ pub struct SettingsWindow {
     uw_word: Entity<TextField>,
     uw_freq: Entity<TextField>,
     overlay_paths: Entity<TextField>,
+    spell_input: Entity<TextField>,
+    conjunct_query: Entity<TextField>,
+    num_input: Entity<TextField>,
     ansi_source: Entity<TextField>,
     voice_test_input: Entity<TextField>,
     ansi_to_bijoy: bool,
@@ -48,6 +51,17 @@ impl SettingsWindow {
         });
         let ansi_source =
             cx.new(|cx| TextField::new("আমার সোনার বাংলা।", "Paste Unicode or Bijoy ANSI text...", cx));
+        let spell_input = cx.new(|cx| {
+            TextField::new(
+                "আমার শবদ এবং মানুশ",
+                "Paste Bengali sentence to spell-check offline...",
+                cx,
+            )
+        });
+        let conjunct_query =
+            cx.new(|cx| TextField::new("", "Search conjuncts (e.g. kkh, gg, rZ, ক্ষ)...", cx));
+        let num_input =
+            cx.new(|cx| TextField::new("1250", "Enter number (e.g. 1250 or ১,২৫,০০০)...", cx));
         let voice_test_input = cx.new(|cx| {
             TextField::new(
                 "আমার সোনার বাংলা দাঁড়ি",
@@ -71,6 +85,9 @@ impl SettingsWindow {
             &phonetic_test_input,
             &fixed_test_input,
             &ac_filter,
+            &spell_input,
+            &conjunct_query,
+            &num_input,
             &ansi_source,
             &voice_test_input,
         ] {
@@ -92,6 +109,9 @@ impl SettingsWindow {
             uw_word,
             uw_freq,
             overlay_paths,
+            spell_input,
+            conjunct_query,
+            num_input,
             ansi_source,
             voice_test_input,
             ansi_to_bijoy: true,
@@ -138,6 +158,17 @@ impl SettingsWindow {
                     word: &self.uw_word,
                     freq: &self.uw_freq,
                     overlay_paths: &self.overlay_paths,
+                },
+                &palette,
+                window,
+                cx,
+            ),
+            SettingsTab::Tools => tabs::tools::render_tools_tab(
+                &self.state,
+                tabs::tools::ToolsFields {
+                    spell_input: &self.spell_input,
+                    conjunct_query: &self.conjunct_query,
+                    num_input: &self.num_input,
                 },
                 &palette,
                 window,
@@ -201,6 +232,7 @@ impl gpui::Render for SettingsWindow {
         };
 
         let ui_phase = self.state.read(cx).ui_phase;
+        let ui_lang = self.state.read(cx).draft.ui_language;
         let vp_w = window.viewport_size().width / px(1.0);
         let sidebar_w = if vp_w < 840.0 { 196.0 } else { 232.0 };
         let header_border = shader.as_ref().and_then(|s| {
@@ -279,7 +311,7 @@ impl gpui::Render for SettingsWindow {
                             } else {
                                 palette.text_secondary
                             })
-                            .child(tab.label()),
+                            .child(crate::i18n::tab_label(tab, ui_lang)),
                     ),
             );
         }
@@ -409,7 +441,7 @@ impl gpui::Render for SettingsWindow {
                             .text_lg()
                             .font_weight(gpui::FontWeight::BOLD)
                             .text_color(palette.text_primary)
-                            .child(active_tab.label()),
+                            .child(crate::i18n::tab_label(active_tab, ui_lang)),
                     )
                     .child(
                         div()

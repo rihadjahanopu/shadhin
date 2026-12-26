@@ -6,4 +6,5 @@ pub mod hotkeys;
 pub mod interface;
 pub mod output;
 pub mod phonetic;
+pub mod tools;
 pub mod voice;

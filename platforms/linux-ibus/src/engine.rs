@@ -324,6 +324,16 @@ pub fn encode_ibus_text(text: &str, underline: bool) -> zbus::Result<OwnedValue>
 
 /// Encodes an `IBusLookupTable` D-Bus Variant: `(sa{sv}uubbiav)`.
 pub fn encode_ibus_lookup_table(candidates: &[String], cursor: u32) -> zbus::Result<OwnedValue> {
+    encode_ibus_lookup_table_styled(candidates, cursor, false, 9)
+}
+
+/// Encodes an `IBusLookupTable` honoring `horizontal_candidates` orientation and `page_size`.
+pub fn encode_ibus_lookup_table_styled(
+    candidates: &[String],
+    cursor: u32,
+    horizontal: bool,
+    page_size: u32,
+) -> zbus::Result<OwnedValue> {
     let attachments = Dict::new(&Signature::Str, &Signature::Variant);
     let mut cand_values = Array::new(&Signature::Variant);
     for cand in candidates {
@@ -331,14 +341,15 @@ pub fn encode_ibus_lookup_table(candidates: &[String], cursor: u32) -> zbus::Res
         cand_values.append(Value::Value(Box::new(Value::from(encoded))))?;
     }
     let empty_labels = Array::new(&Signature::Variant);
+    let orientation = if horizontal { 0i32 } else { 1i32 };
     let table = StructureBuilder::new()
         .add_field("IBusLookupTable")
         .append_field(Value::Dict(attachments))
-        .add_field(9u32) // page_size
+        .add_field(page_size.clamp(1, 9)) // page_size
         .add_field(cursor) // cursor_pos
         .add_field(true) // cursor_visible
         .add_field(true) // round
-        .add_field(1i32) // orientation: vertical
+        .add_field(orientation) // 0 = horizontal, 1 = vertical
         .append_field(Value::Array(cand_values))
         .append_field(Value::Array(empty_labels))
         .build()?;
@@ -403,8 +414,19 @@ impl BanglaIbusEngine {
                     Self::delete_surrounding_text(emitter, offset, n_chars).await?;
                 }
                 IbusCommand::UpdateLookupTable { candidates, cursor } => {
-                    let table = encode_ibus_lookup_table(&candidates, cursor)
-                        .map_err(|e| zbus::fdo::Error::Failed(e.to_string()))?;
+                    let (horizontal, page_size) = self
+                        .state
+                        .lock()
+                        .map(|st| {
+                            (
+                                st.engine.config().phonetic.horizontal_candidates,
+                                st.engine.config().max_candidates as u32,
+                            )
+                        })
+                        .unwrap_or((true, 9));
+                    let table =
+                        encode_ibus_lookup_table_styled(&candidates, cursor, horizontal, page_size)
+                            .map_err(|e| zbus::fdo::Error::Failed(e.to_string()))?;
                     Self::update_lookup_table(emitter, table, true).await?;
                 }
             }

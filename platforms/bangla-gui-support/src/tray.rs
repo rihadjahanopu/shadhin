@@ -8,6 +8,7 @@ use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayAction {
     ToggleBanglaMode,
+    ToggleNumeralMode,
     ToggleVoiceDictation,
     SelectLayout(LayoutKind),
     OpenLayoutViewer,
@@ -28,6 +29,7 @@ pub enum TrayAction {
 pub struct TrayController {
     _tray: Option<TrayIcon>,
     toggle_mode_item: CheckMenuItem,
+    numeral_item: CheckMenuItem,
     voice_item: CheckMenuItem,
     phonetic_item: CheckMenuItem,
     probhat_item: CheckMenuItem,
@@ -35,6 +37,7 @@ pub struct TrayController {
     autocorrect_item: CheckMenuItem,
     topbar_toggle_item: MenuItem,
     id_toggle_mode: MenuId,
+    id_toggle_numeral: MenuId,
     id_toggle_voice: MenuId,
     id_phonetic: MenuId,
     id_probhat: MenuId,
@@ -66,6 +69,7 @@ impl TrayController {
 
         let toggle_mode_item =
             CheckMenuItem::new(format_mode_label(bangla_mode), true, bangla_mode, None);
+        let numeral_item = CheckMenuItem::new("Numeral Mode: 0-9 (ASCII)", true, false, None);
         let voice_item = CheckMenuItem::new("Bengali Voice Typing (Dictate)", true, false, None);
         let phonetic_item = CheckMenuItem::new(
             "Shadhin Phonetic (English -> Bangla)",
@@ -114,6 +118,7 @@ impl TrayController {
         let exit_item = MenuItem::new("Exit", true, None);
 
         let _ = menu.append(&toggle_mode_item);
+        let _ = menu.append(&numeral_item);
         let _ = menu.append(&voice_item);
         if let Some(sub) = &layout_sub {
             let _ = menu.append(sub);
@@ -135,6 +140,7 @@ impl TrayController {
         let _ = menu.append(&exit_item);
 
         let id_toggle_mode = toggle_mode_item.id().clone();
+        let id_toggle_numeral = numeral_item.id().clone();
         let id_toggle_voice = voice_item.id().clone();
         let id_phonetic = phonetic_item.id().clone();
         let id_probhat = probhat_item.id().clone();
@@ -164,6 +170,7 @@ impl TrayController {
         Self {
             _tray: tray,
             toggle_mode_item,
+            numeral_item,
             voice_item,
             phonetic_item,
             probhat_item,
@@ -171,6 +178,7 @@ impl TrayController {
             autocorrect_item,
             topbar_toggle_item,
             id_toggle_mode,
+            id_toggle_numeral,
             id_toggle_voice,
             id_phonetic,
             id_probhat,
@@ -196,6 +204,15 @@ impl TrayController {
             "Stop Bengali Voice Typing"
         } else {
             "Bengali Voice Typing (Dictate)"
+        });
+    }
+
+    pub fn sync_numeral_mode(&self, ascii_digits: bool) {
+        self.numeral_item.set_checked(ascii_digits);
+        self.numeral_item.set_text(if ascii_digits {
+            "Numerals: 0-9 (English) — switch to ০-৯"
+        } else {
+            "Numerals: ০-৯ (Bengali) — switch to 0-9"
         });
     }
 
@@ -244,6 +261,8 @@ impl TrayController {
             let id = &ev.id;
             if id == &self.id_toggle_mode {
                 out.push(TrayAction::ToggleBanglaMode);
+            } else if id == &self.id_toggle_numeral {
+                out.push(TrayAction::ToggleNumeralMode);
             } else if id == &self.id_toggle_voice {
                 out.push(TrayAction::ToggleVoiceDictation);
             } else if id == &self.id_phonetic {

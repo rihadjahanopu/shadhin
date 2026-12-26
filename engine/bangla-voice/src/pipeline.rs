@@ -13,7 +13,9 @@ use crate::denoise::SpeechDenoiser;
 use crate::error::VoiceError;
 use crate::hallucination_guard::{AbstainReason, GuardVerdict, HallucinationGuard, RawHypothesis};
 use crate::models::{ModelPackStatus, find_file_in_pack_dir, inspect_all_packs};
-use crate::postprocess::{PostprocessContext, finalize_bengali_utterance};
+use crate::postprocess::{
+    PostprocessContext, finalize_bengali_utterance, finalize_bengali_utterance_with_options,
+};
 use crate::vad::{SileroVadOnnx, SpeechSegment, VadEvent, VoiceActivityDetector};
 
 /// Incremental events emitted by `VoicePipeline` to GPUI host & OS IME IPC adapters.
@@ -383,7 +385,7 @@ impl VoicePipeline {
             GuardVerdict::Accepted {
                 text, confidence, ..
             } => {
-                let post = finalize_bengali_utterance(
+                let post = finalize_bengali_utterance_with_options(
                     &text,
                     &PostprocessContext {
                         dict: &self.dict,
@@ -394,6 +396,7 @@ impl VoicePipeline {
                         auto_punctuate: self.cfg.auto_punctuate,
                         is_final,
                     },
+                    is_final && self.cfg.numeral_normalize,
                 );
 
                 if !is_final {

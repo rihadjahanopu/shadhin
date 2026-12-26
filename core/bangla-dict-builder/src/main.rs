@@ -31,11 +31,16 @@ enum CliMode {
         min_consensus: usize,
         default_freq: u64,
     },
+    BuildBigram {
+        input: PathBuf,
+        output: PathBuf,
+    },
 }
 
 fn parse_args() -> Result<CliMode, BuildError> {
     let mut args = env::args().skip(1);
     let mut input: Option<PathBuf> = None;
+    let mut build_bigram = false;
     let mut sanitize_inputs: Vec<PathBuf> = Vec::new();
     let mut output: Option<PathBuf> = None;
     let mut min_consensus: usize = 1;
@@ -43,6 +48,9 @@ fn parse_args() -> Result<CliMode, BuildError> {
 
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--build-bigram" => {
+                build_bigram = true;
+            }
             "--input" | "-i" => {
                 let val = args
                     .next()
@@ -85,16 +93,20 @@ fn parse_args() -> Result<CliMode, BuildError> {
         }
     }
 
-    match (input, sanitize_inputs.is_empty(), output) {
-        (Some(i), true, Some(o)) => Ok(CliMode::RawTsv { input: i, output: o }),
-        (None, false, Some(o)) => Ok(CliMode::SanitizeOverlay {
+    match (build_bigram, input, sanitize_inputs.is_empty(), output) {
+        (true, Some(i), true, Some(o)) => Ok(CliMode::BuildBigram {
+            input: i,
+            output: o,
+        }),
+        (false, Some(i), true, Some(o)) => Ok(CliMode::RawTsv { input: i, output: o }),
+        (false, None, false, Some(o)) => Ok(CliMode::SanitizeOverlay {
             inputs: sanitize_inputs,
             output: o,
             min_consensus,
             default_freq,
         }),
         _ => Err(BuildError::Args(
-            "usage: bangla-dict-builder (--input <words.tsv> | --sanitize-list <words.txt>...) --output <out.fst> [--min-consensus <n>] [--default-freq <f>]".into(),
+            "usage: bangla-dict-builder (--input <words.tsv> | --build-bigram --input <bigrams.tsv> | --sanitize-list <words.txt>...) --output <out> [--min-consensus <n>] [--default-freq <f>]".into(),
         )),
     }
 }
@@ -154,6 +166,13 @@ fn run() -> Result<String, BuildError> {
         CliMode::RawTsv { input, output } => {
             let count = compile_tsv_to_fst(&input, &output)?;
             Ok(format!("Compiled {count} entries into FST dictionary."))
+        }
+        CliMode::BuildBigram { input, output } => {
+            let count = bangla_core::compile_bigrams_tsv_to_bin(&input, &output)
+                .map_err(|e| BuildError::Args(e.to_string()))?;
+            Ok(format!(
+                "Compiled {count} bigram edges into BNBG0001 model."
+            ))
         }
         CliMode::SanitizeOverlay {
             inputs,

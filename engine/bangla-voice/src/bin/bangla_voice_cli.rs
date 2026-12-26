@@ -407,7 +407,11 @@ fn run_live_listen(app_cfg: &bangla_core::AppConfig, flags: Vec<String>) -> Exit
                                     p.publish(VoiceIpcOp::ClearPreedit, 0, "", 0);
                                 }
                             }
-                            VoicePipelineEvent::Command(VoiceCommand::UndoLastUtterance) => {
+                            VoicePipelineEvent::Command(
+                                VoiceCommand::UndoLastUtterance
+                                | VoiceCommand::DeletePrevWord
+                                | VoiceCommand::DeleteLine,
+                            ) => {
                                 println!("\n[CMD] Undo last utterance");
                                 if let Some(p) = ipc.as_mut() {
                                     p.publish(VoiceIpcOp::UndoLast, 0, "", 10_000);

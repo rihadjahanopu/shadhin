@@ -361,6 +361,7 @@ fn build_guard_policy_card(
     let st_sec = state.clone();
     let st_punc = state.clone();
     let st_cmd = state.clone();
+    let st_num = state.clone();
 
     section_card(
         "99% Anti-Hallucination & Pipeline Policy",
@@ -428,12 +429,25 @@ fn build_guard_policy_card(
     .child(toggle_row(
         "voice-spoken-cmds",
         "Spoken Bengali Commands & Punctuation Words",
-        "Converts 'দাঁড়ি', 'কমা', 'নতুন লাইন', 'মুছে ফেলো', 'মাইক বন্ধ করো'.",
+        "Converts 'দাঁড়ি', 'কমা', 'নতুন লাইন', 'মুছে ফেলো', 'আগের শব্দ মুছো', 'পুরো লাইন মুছো', 'মাইক বন্ধ করো'.",
         voice.spoken_commands,
         palette,
         move |_, _, cx| {
             st_cmd.update(cx, |s, cx| {
                 s.draft.voice.spoken_commands = !s.draft.voice.spoken_commands;
+                cx.notify();
+            });
+        },
+    ))
+    .child(toggle_row(
+        "voice-numeral-norm",
+        "Normalize spoken Bengali numerals (Opt-in)",
+        "Converts spoken amounts like 'পাঁচশো টাকা' -> '৫০০ টাকা' during final commit.",
+        voice.numeral_normalize,
+        palette,
+        move |_, _, cx| {
+            st_num.update(cx, |s, cx| {
+                s.draft.voice.numeral_normalize = !s.draft.voice.numeral_normalize;
                 cx.notify();
             });
         },

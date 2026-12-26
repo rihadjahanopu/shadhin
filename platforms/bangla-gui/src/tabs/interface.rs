@@ -34,8 +34,8 @@ pub fn render_interface_tab(
     }
 
     let theme_card = section_card(
-        "Modern Interface Skin & Floating Top Bar Transparency",
-        Some("GPU-accelerated frosted themes and Top Bar opacity controls matching Avro Interface options."),
+        "Modern Interface Skin, Custom Color Builder & Transparency",
+        Some("GPU-accelerated frosted themes, custom accent/background colors, and Top Bar opacity controls."),
         palette,
     )
     .child(
@@ -46,6 +46,80 @@ pub fn render_interface_tab(
             .child(div().text_xs().text_color(palette.text_secondary).child("Active Skin / Palette Preset"))
             .child(skin_chips),
     )
+    .child({
+        let accent_swatches = [
+            ("#14B8A6", "Teal"),
+            ("#3B82F6", "Blue"),
+            ("#10B981", "Emerald"),
+            ("#F43F5E", "Crimson"),
+            ("#F59E0B", "Amber"),
+            ("#8B5CF6", "Violet"),
+        ];
+        let bg_swatches = [
+            ("#181A20", "Graphite"),
+            ("#0B1220", "Midnight"),
+            ("#071713", "Forest"),
+            ("#1A1216", "Plum"),
+            ("#F4F6F9", "Paper Light"),
+        ];
+        let mut a_row = div().flex().flex_wrap().items_center().gap_1p5();
+        for (hex, name) in accent_swatches {
+            let active = draft.theme == ThemeKind::Custom && draft.custom_accent_hex.eq_ignore_ascii_case(hex);
+            let st = state.clone();
+            a_row = a_row.child(pill_chip(
+                format!("cust-acc-{name}"),
+                format!("● {name}"),
+                active,
+                palette,
+                move |_, _, cx| {
+                    st.update(cx, |s, cx| {
+                        s.draft.theme = ThemeKind::Custom;
+                        s.draft.custom_accent_hex = hex.to_owned();
+                        cx.notify();
+                    });
+                },
+            ));
+        }
+        let mut b_row = div().flex().flex_wrap().items_center().gap_1p5();
+        for (hex, name) in bg_swatches {
+            let active = draft.theme == ThemeKind::Custom && draft.custom_bg_hex.eq_ignore_ascii_case(hex);
+            let st = state.clone();
+            b_row = b_row.child(pill_chip(
+                format!("cust-bg-{name}"),
+                name,
+                active,
+                palette,
+                move |_, _, cx| {
+                    st.update(cx, |s, cx| {
+                        s.draft.theme = ThemeKind::Custom;
+                        s.draft.custom_bg_hex = hex.to_owned();
+                        cx.notify();
+                    });
+                },
+            ));
+        }
+        div()
+            .w_full()
+            .p_2p5()
+            .rounded_md()
+            .bg(palette.bg_input)
+            .border_1()
+            .border_color(palette.border)
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(palette.text_secondary)
+                    .child(format!(
+                        "Custom Theme Builder (Accent: {} · Surface: {} · auto WCAG >= 4.5:1 text contrast)",
+                        draft.custom_accent_hex, draft.custom_bg_hex
+                    )),
+            )
+            .child(a_row)
+            .child(b_row)
+    })
     .child(numeric_stepper(
         "ui-opacity",
         "Top Bar Opacity (when inactive)",

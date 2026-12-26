@@ -1,28 +1,34 @@
 #![deny(unsafe_code)]
 
 pub mod config;
+pub mod conjuncts;
 pub mod dict;
 pub mod emoji;
 pub mod engine;
 pub mod error;
 pub(crate) mod fs_util;
 pub mod layout;
+pub mod numwords;
 pub mod phonetic;
 pub mod predict;
 pub mod smart_cache;
+pub mod snippets;
 pub mod voice_ipc;
 
 pub use config::{
     autocorrect_from_tsv, autocorrect_to_tsv, config_dir_mtime, default_config_dir, layout_to_str,
-    legacy_config_dir, load_config_dir, migrate_legacy_config_if_needed, save_config_dir,
-    str_to_layout, user_words_from_tsv, user_words_to_tsv, AppConfig, CandidateScale, CloseAction,
-    FixedLayoutOptions, HotkeyBinding, LocaleVariant, OutputEncoding, PhoneticOptions, ThemeKind,
-    VoiceOptions, VoiceStrictness, MAX_AUTOCORRECT_RULES, MAX_CONFIG_BYTES,
+    legacy_config_dir, load_config_dir, migrate_legacy_config_if_needed, sanitize_hex_color,
+    save_config_dir, str_to_layout, user_words_from_tsv, user_words_to_tsv, AppConfig,
+    CandidateScale, CloseAction, FixedLayoutOptions, HotkeyBinding, LocaleVariant, NumeralMode,
+    OutputEncoding, PhoneticOptions, ThemeKind, UiLanguage, VoiceOptions, VoiceStrictness,
+    MAX_AUTOCORRECT_RULES, MAX_CONFIG_BYTES,
 };
+pub use conjuncts::{search_conjuncts, ConjunctEntry, CONJUNCT_CATALOG};
 pub use dict::{
-    compile_clean_wordlists_to_fst, fold_bengali_key, sanitize_lexicon_token, Dict, DictCandidate,
-    LexiconBuildStats, FST_MAGIC, MAX_LEVENSHTEIN_DISTANCE, MAX_LEVENSHTEIN_QUERY_BYTES,
-    MAX_LEVENSHTEIN_STATES, USER_OVERLAY_FST_FILENAME,
+    compile_bigrams_tsv_to_bin, compile_clean_wordlists_to_fst, fold_bengali_key,
+    sanitize_lexicon_token, BigramEdge, BigramModel, Dict, DictCandidate, LexiconBuildStats,
+    BIGRAM_FILENAME, BIGRAM_MAGIC, FST_MAGIC, MAX_BIGRAM_FILE_BYTES, MAX_LEVENSHTEIN_DISTANCE,
+    MAX_LEVENSHTEIN_QUERY_BYTES, MAX_LEVENSHTEIN_STATES, USER_OVERLAY_FST_FILENAME,
 };
 pub use emoji::{
     apply_skin_tone, lookup_entry_by_glyph, lookup_entry_by_shortcode, search_emojis,
@@ -35,18 +41,24 @@ pub use engine::{
 };
 pub use error::BanglaError;
 pub use layout::{
-    layout_keycaps, map_fixed_ascii, map_fixed_ascii_with_options, KeycapSpec, LayoutKind,
+    layout_keycaps, map_fixed_ascii, map_fixed_ascii_with_options, CustomLayout, KeycapSpec,
+    LayoutKind, CUSTOM_LAYOUT_FILENAME,
 };
+pub use numwords::{number_to_bengali_words, parse_and_spell_bengali_number};
 pub use phonetic::{
-    builtin_shortcuts, normalize_voice_orthography, rescore_asr_sentence, rescore_asr_word,
-    AsrSentenceRescore, AsrWordCorrection, PhoneticTransliterator,
+    builtin_shortcuts, classify_codemix, normalize_voice_orthography, rescore_asr_sentence,
+    rescore_asr_word, AsrSentenceRescore, AsrWordCorrection, CodeMixKind, PhoneticTransliterator,
 };
 pub use smart_cache::{
-    current_unix_secs, decayed_score_at, is_learnable_token, LearnedEntry, SmartCache,
-    SmartCacheStats, DECAY_HALF_LIFE_SECS, MAX_CACHE_FILE_BYTES, MAX_LEARNED_BIGRAMS,
-    MAX_LEARNED_TRIGRAMS, MAX_LEARNED_UNIGRAMS, SMART_CACHE_FILENAME, SMART_CACHE_MAGIC,
+    current_unix_secs, decayed_score_at, is_learnable_roman_key, is_learnable_token, LearnedEntry,
+    SmartCache, SmartCacheStats, DECAY_HALF_LIFE_SECS, MAX_CACHE_FILE_BYTES, MAX_LEARNED_BIGRAMS,
+    MAX_LEARNED_ROMAN_PICKS, MAX_LEARNED_TRIGRAMS, MAX_LEARNED_UNIGRAMS, SMART_CACHE_FILENAME,
+    SMART_CACHE_LEGACY_MAGIC, SMART_CACHE_MAGIC,
 };
+pub use snippets::{expand_snippet_placeholders, to_ascii_digits, to_bengali_digits};
 pub use voice_ipc::{
-    default_voice_ipc_dir, publish_live_ime_status, read_live_ime_status, VoiceInboundCommand,
-    VoiceIpcFrame, VoiceIpcOp, VoiceIpcPublisher, VoiceIpcSubscriber,
+    default_voice_ipc_dir, publish_live_ime_status, publish_live_ime_status_full,
+    publish_live_ime_status_full_to_dir, read_live_ime_status, read_live_ime_status_full,
+    read_live_ime_status_full_from_dir, VoiceInboundCommand, VoiceIpcFrame, VoiceIpcOp,
+    VoiceIpcPublisher, VoiceIpcSubscriber,
 };

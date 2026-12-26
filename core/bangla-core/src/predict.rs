@@ -1,33 +1,79 @@
 //! Multi-signal Bengali word-guessing & next-word prediction engine combining
-//! persistent frecency (`SmartCache`), bigram/trigram context, prefix matching,
-//! corpus FST weights (`Dict`), and session recency/overlay priorities.
+//! persistent frecency (`SmartCache` `BNWC0003`), persisted `(raw, chosen)` habits,
+//! bigram/trigram context, optional corpus `BigramModel` (`BNBG0001`), pronominal
+//! verb-agreement & homophone cues, prefix matching, FST weights (`Dict`), and code-mix.
 
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::config::PhoneticOptions;
-use crate::dict::{fold_bengali_key, Dict};
+use crate::dict::{fold_bengali_key, BigramModel, Dict};
+use crate::phonetic::{CandidateSource, ScoredCandidate};
 use crate::smart_cache::{is_learnable_token, SmartCache};
 
-/// High-frequency fallback Bengali next-word priors used only before personal history warms up.
+/// High-frequency clean-room Bengali next-word starter priors used before personal history warms up.
 const SEED_NEXT_WORD_PRIORS: &[(&str, &[&str])] = &[
-    ("আমি", &["ভালো", "জানি", "আজ", "কাজ", "এখন"]),
-    ("আমার", &["নাম", "বাংলাদেশ", "দেশ", "মনে", "কাজ"]),
-    ("আমরা", &["সবাই", "বাংলা", "কাজ", "একসাথে"]),
-    ("আপনি", &["কেমন", "কোথায়", "কবে", "কি"]),
-    ("আপনার", &["নাম", "কাজ", "সাথে", "সাহায্য"]),
-    ("তুমি", &["কেমন", "কোথায়", "কি", "আমার"]),
-    ("তোমার", &["নাম", "কাজ", "সাথে", "জন্য"]),
-    ("কেমন", &["আছেন", "আছো", "লাগছে", "হয়েছে"]),
-    ("বাংলাদেশ", &["একটি", "আমাদের", "সরকার", "ক্রিকেট"]),
-    ("বাংলা", &["ভাষা", "লিখতে", "সফটওয়্যার", "টাইপিং"]),
-    ("ধন্যবাদ", &["সবাইকে", "আপনাকে", "ভাই", "বন্ধু"]),
-    ("ভালো", &["আছি", "আছেন", "লাগছে", "হবে"]),
-    ("এখন", &["আমি", "সময়", "কাজ", "থেকে"]),
-    ("আজ", &["আমি", "সকালে", "রাতে", "বাংলা"]),
-    ("কী", &["খবর", "করছো", "করছেন", "হয়েছে"]),
-    ("কি", &["খবর", "করতে", "জানেন", "হবে"]),
+    ("আমি", &["ভালো", "জানি", "আজ", "কাজ", "এখন", "তোমাকে"]),
+    ("আমার", &["নাম", "বাংলাদেশ", "দেশ", "মনে", "কাজ", "কাছে"]),
+    ("আমরা", &["সবাই", "বাংলা", "কাজ", "একসাথে", "আজ"]),
+    ("আমাদের", &["দেশ", "বাংলাদেশ", "কাজ", "সবার", "জীবন"]),
+    ("আপনি", &["কেমন", "কোথায়", "কবে", "কি", "ভালো"]),
+    ("আপনার", &["নাম", "কাজ", "সাথে", "সাহায্য", "মতামত"]),
+    ("আপনারা", &["সবাই", "কেমন", "ভালো", "জানেন"]),
+    ("তুমি", &["কেমন", "কোথায়", "কি", "আমার", "ভালো"]),
+    ("তোমার", &["নাম", "কাজ", "সাথে", "জন্য", "কথা"]),
+    ("তোমরা", &["সবাই", "কেমন", "কোথায়", "ভালো"]),
+    ("তুই", &["কেমন", "কোথায়", "কি", "আমার"]),
+    ("সে", &["আজ", "এখন", "ভালো", "কাজ", "বলেছে"]),
+    ("তার", &["নাম", "সাথে", "জন্য", "কথা", "কাজ"]),
+    ("তারা", &["সবাই", "আজ", "কাজ", "এখানে"]),
+    ("কেমন", &["আছেন", "আছো", "লাগছে", "হয়েছে", "আছিস"]),
+    ("বাংলাদেশ", &["একটি", "আমাদের", "সরকার", "ক্রিকেট", "স্বাধীন"]),
+    ("বাংলা", &["ভাষা", "লিখতে", "সফটওয়্যার", "টাইপিং", "কিবোর্ড"]),
+    ("ধন্যবাদ", &["সবাইকে", "আপনাকে", "ভাই", "বন্ধু", "তোমাকে"]),
+    ("অনেক", &["ধন্যবাদ", "ভালো", "সুন্দর", "কাজ", "সমস্যা"]),
+    ("শুভ", &["সকাল", "জন্মদিন", "রাত্রি", "কামনা", "সন্ধ্যা"]),
+    ("ঈদ", &["মোবারক", "আসছে", "আনন্দ", "উৎসব"]),
+    ("ভালো", &["আছি", "আছেন", "আছো", "লাগছে", "হবে", "বাসি"]),
+    ("এখন", &["আমি", "সময়", "কাজ", "থেকে", "যাই"]),
+    ("আজ", &["আমি", "সকালে", "রাতে", "বাংলা", "খুব"]),
+    ("কাল", &["আমি", "সকালে", "রাতে", "দেখা", "হবে"]),
+    ("কী", &["খবর", "করছো", "করছেন", "হয়েছে", "করছিস"]),
+    ("কি", &["খবর", "করতে", "জানেন", "হবে", "আছেন"]),
+    ("একটু", &["পরে", "সময়", "অপেক্ষা", "ভালো", "কাজ"]),
+    ("খুব", &["ভালো", "সুন্দর", "কষ্ট", "দ্রুত", "সহজ"]),
+    ("সবাই", &["ভালো", "কেমন", "একসাথে", "মিলে"]),
+    ("কাজ", &["করি", "করছি", "করতে", "শেষ", "করো", "করেন"]),
+    ("কথা", &["বলি", "বলছি", "বলা", "হবে", "মনে"]),
+    ("মনে", &["হয়", "আছে", "পড়ে", "করি", "রাখবেন"]),
+    ("কোথায়", &["যাচ্ছো", "যাচ্ছেন", "আছো", "আছেন", "থাকো"]),
+    ("কখন", &["আসবে", "আসবেন", "যাবে", "শুরু", "হবে"]),
+    ("কেন", &["এমন", "হয়েছে", "যাবে", "বলছো", "বলছেন"]),
+    ("একটি", &["ভালো", "নতুন", "সুন্দর", "বড়", "ছোট"]),
+    ("একটা", &["কাজ", "কথা", "ভালো", "নতুন", "জিনিস"]),
+    ("নতুন", &["বছর", "কাজ", "দিন", "শুরু", "ভার্সন"]),
+    ("সময়", &["হলে", "মতো", "লাগবে", "দিয়ে", "পাইনি"]),
+    ("সব", &["ঠিক", "ভালো", "কাজ", "সমস্যা", "সময়"]),
+    ("ঠিক", &["আছে", "হবে", "কথা", "বলেছেন", "মতো"]),
+    ("সাথে", &["কথা", "দেখা", "কাজ", "আছি", "থাকবো"]),
+    ("জন্য", &["ধন্যবাদ", "অনেক", "অপেক্ষা", "কাজ", "প্রস্তুত"]),
+    ("দেখা", &["হবে", "যাক", "করবো", "হয়েছে"]),
+    ("শুরু", &["করি", "করুন", "হয়েছে", "হবে", "করা"]),
+    ("শেষ", &["হয়েছে", "হবে", "করে", "পর্যন্ত"]),
+    ("ইনশাআল্লাহ", &["ভালো", "হবে", "দেখা", "সব"]),
+    ("আলহামদুলিল্লাহ", &["ভালো", "সব", "ঠিক", "আমি"]),
+    ("আসসালামু", &["আলাইকুম"]),
 ];
+
+/// Subject person/register inferred from the recent 2-word context window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SubjectRegister {
+    FirstPerson,
+    SecondFamiliar,
+    SecondHonorific,
+    SecondIntimate,
+    ThirdPerson,
+}
 
 /// Input context bundle passed to [`rank_phonetic_candidates`].
 pub struct PhoneticGuessInput<'a> {
@@ -47,10 +93,30 @@ pub struct PhoneticGuessInput<'a> {
     pub now_secs: u64,
 }
 
+/// Richer input bundle accepting `ScoredCandidate` origins and an optional `BigramModel`.
+pub(crate) struct ScoredGuessInput<'a> {
+    pub raw_buffer: &'a str,
+    pub scored_candidates: Vec<ScoredCandidate>,
+    pub dict: &'a Dict,
+    pub bigram_model: Option<&'a BigramModel>,
+    pub cache: &'a mut SmartCache,
+    pub user_dict: &'a HashMap<String, u64>,
+    pub session_bigrams: &'a HashMap<(String, String), u64>,
+    pub recent_picks: &'a VecDeque<String>,
+    pub prev2: Option<&'a str>,
+    pub prev1: Option<&'a str>,
+    pub autocorrect_hit: Option<&'a str>,
+    pub opts: PhoneticOptions,
+    pub max_candidates: usize,
+    pub now_secs: u64,
+}
+
 #[derive(Default)]
 struct CandidateFeatures {
     word: String,
     is_base: bool,
+    source: Option<CandidateSource>,
+    edit_cost: f32,
     is_phonetic_exact: bool,
     base_rank: usize,
     is_exact_corpus: bool,
@@ -72,27 +138,80 @@ impl CandidateFeatures {
     }
 }
 
-/// Ranks phonetic variants alongside prefix completions, personal frecency,
-/// session overrides, and 2-word context bigrams/trigrams.
+/// Public wrapper keeping existing signature compatible while delegating to the blended scorer.
 pub fn rank_phonetic_candidates(mut input: PhoneticGuessInput<'_>) -> Vec<String> {
+    let scored_candidates = input
+        .base_candidates
+        .drain(..)
+        .enumerate()
+        .map(|(idx, word)| {
+            let dict_freq = if input.opts.dictionary_prediction {
+                input.dict.exact_freq(&word).unwrap_or(0)
+            } else {
+                0
+            };
+            let is_exact = input.variants.iter().any(|v| v == &word);
+            ScoredCandidate {
+                word,
+                source: if is_exact && idx == 0 {
+                    CandidateSource::ExactPrimary
+                } else if is_exact {
+                    CandidateSource::BeamVariant
+                } else {
+                    CandidateSource::Prefix
+                },
+                edit_cost: (idx as f32) * 0.05,
+                dict_freq,
+            }
+        })
+        .collect();
+
+    rank_scored_phonetic_candidates(ScoredGuessInput {
+        raw_buffer: input.raw_buffer,
+        scored_candidates,
+        dict: input.dict,
+        bigram_model: None,
+        cache: input.cache,
+        user_dict: input.user_dict,
+        session_bigrams: input.session_bigrams,
+        recent_picks: input.recent_picks,
+        prev2: input.prev2,
+        prev1: input.prev1,
+        autocorrect_hit: input.autocorrect_hit,
+        opts: input.opts,
+        max_candidates: input.max_candidates,
+        now_secs: input.now_secs,
+    })
+}
+
+/// Ranks phonetic beam/typo/inflection/code-mix candidates using personal frecency,
+/// persisted `(raw, chosen)` habits, n-gram context, corpus bigram LM, and verb agreement.
+pub(crate) fn rank_scored_phonetic_candidates(mut input: ScoredGuessInput<'_>) -> Vec<String> {
     let limit = input.max_candidates.max(1);
     let mut pool: HashMap<String, CandidateFeatures> = HashMap::new();
 
-    for (idx, word) in input.base_candidates.drain(..).enumerate() {
-        let dict_freq = if input.opts.dictionary_prediction {
-            input.dict.exact_freq(&word).unwrap_or(0)
-        } else {
-            0
-        };
-        let is_phonetic_exact = input.variants.iter().any(|v| v == &word);
+    for (idx, sc) in input.scored_candidates.drain(..).enumerate() {
+        let is_exact_corpus = sc.dict_freq > 0;
+        let is_phonetic_exact = matches!(
+            sc.source,
+            CandidateSource::ExactPrimary
+                | CandidateSource::BeamVariant
+                | CandidateSource::Shortcut
+        );
         let entry = pool
-            .entry(word.clone())
-            .or_insert_with(|| CandidateFeatures::new(word.clone()));
+            .entry(sc.word.clone())
+            .or_insert_with(|| CandidateFeatures::new(sc.word));
         entry.is_base = true;
+        entry.source = entry.source.or(Some(sc.source));
+        entry.edit_cost = if entry.base_rank == usize::MAX {
+            sc.edit_cost
+        } else {
+            entry.edit_cost.min(sc.edit_cost)
+        };
         entry.is_phonetic_exact |= is_phonetic_exact;
         entry.base_rank = entry.base_rank.min(idx);
-        entry.dict_freq = entry.dict_freq.max(dict_freq);
-        if dict_freq > 0 {
+        entry.dict_freq = entry.dict_freq.max(sc.dict_freq);
+        if is_exact_corpus {
             entry.is_exact_corpus = true;
         }
     }
@@ -105,37 +224,42 @@ pub fn rank_phonetic_candidates(mut input: PhoneticGuessInput<'_>) -> Vec<String
     }
 
     if input.opts.dictionary_prediction && !input.user_dict.is_empty() {
-        for variant in input.variants {
-            if let Some(&freq) = input.user_dict.get(variant) {
-                let entry = pool
-                    .entry(variant.clone())
-                    .or_insert_with(|| CandidateFeatures::new(variant.clone()));
-                entry.user_dict_freq = entry.user_dict_freq.max(freq);
-                entry.is_exact_corpus = true;
+        for cand_word in pool.keys().cloned().collect::<Vec<_>>() {
+            if let Some(&freq) = input.user_dict.get(&cand_word) {
+                if let Some(entry) = pool.get_mut(&cand_word) {
+                    entry.user_dict_freq = entry.user_dict_freq.max(freq);
+                    entry.is_exact_corpus = true;
+                }
             }
         }
     }
 
     // Prefix completions across personal learned cache and FST dictionary.
-    if input.opts.dictionary_prediction && input.raw_buffer.chars().count() >= 2 {
-        let mut fallback_stem: Option<String> = None;
-        let variant_stems: [&str; 2] = {
-            let mut it = input
-                .variants
-                .iter()
-                .filter(|v| v.chars().count() >= 2)
-                .map(String::as_str);
-            [it.next().unwrap_or(""), it.next().unwrap_or("")]
-        };
-        if variant_stems[0].is_empty() {
-            fallback_stem = pool.keys().find(|k| k.chars().count() >= 2).cloned();
+    if input.opts.dictionary_prediction
+        && input.raw_buffer.chars().count() >= 2
+        && !pool
+            .values()
+            .any(|f| f.source == Some(CandidateSource::CodeMixPrimary))
+    {
+        let mut stems: Vec<String> = Vec::with_capacity(2);
+        if let Some(primary) = pool
+            .values()
+            .find(|f| {
+                f.source == Some(CandidateSource::ExactPrimary) && f.word.chars().count() >= 2
+            })
+            .map(|f| f.word.clone())
+        {
+            stems.push(primary);
+        }
+        if input.raw_buffer.contains('o') {
+            let alt_o = crate::phonetic::PhoneticTransliterator
+                .transliterate(&input.raw_buffer.replacen('o', "O", 1));
+            if alt_o.chars().count() >= 2 && !stems.contains(&alt_o) {
+                stems.push(alt_o);
+            }
         }
 
-        for stem in variant_stems
-            .into_iter()
-            .filter(|s| !s.is_empty())
-            .chain(fallback_stem.as_deref())
-        {
+        for stem in stems.iter().map(String::as_str) {
             if input.opts.smart_cache_enabled {
                 for (word, _) in input.cache.prefix_matches(stem, limit * 2, input.now_secs) {
                     if word == stem {
@@ -144,11 +268,10 @@ pub fn rank_phonetic_candidates(mut input: PhoneticGuessInput<'_>) -> Vec<String
                     let df = input.dict.exact_freq(&word).unwrap_or(0);
                     let entry = pool
                         .entry(word.clone())
-                        .or_insert_with(|| CandidateFeatures::new(word.clone()));
+                        .or_insert_with(|| CandidateFeatures::new(word));
                     entry.dict_freq = entry.dict_freq.max(df);
                 }
             }
-
             for dc in input.dict.prefix_matches(stem, limit) {
                 if dc.word == stem {
                     continue;
@@ -171,11 +294,16 @@ pub fn rank_phonetic_candidates(mut input: PhoneticGuessInput<'_>) -> Vec<String
     let top_base_is_exact = pool
         .values()
         .any(|f| f.is_base && f.base_rank == 0 && (f.is_exact_corpus || f.user_dict_freq > 0));
+    let subject_reg = if input.opts.context_agreement_ranking {
+        detect_subject_register(input.prev2, input.prev1)
+    } else {
+        None
+    };
 
     let mut scored: Vec<(CandidateFeatures, f64)> = pool
         .into_values()
         .map(|feat| {
-            let s = score_phonetic_feature(&feat, top_base_is_exact, &input);
+            let s = score_feature(&feat, top_base_is_exact, subject_reg, &input);
             (feat, s)
         })
         .collect();
@@ -194,13 +322,21 @@ pub fn rank_phonetic_candidates(mut input: PhoneticGuessInput<'_>) -> Vec<String
         .collect()
 }
 
-fn score_phonetic_feature(
+fn score_feature(
     feat: &CandidateFeatures,
     top_base_is_exact: bool,
-    input: &PhoneticGuessInput<'_>,
+    subject_reg: Option<SubjectRegister>,
+    input: &ScoredGuessInput<'_>,
 ) -> f64 {
     if feat.is_autocorrect {
         return 10_000.0;
+    }
+
+    if feat.source == Some(CandidateSource::CodeMixPrimary) {
+        return 4_000.0;
+    }
+    if feat.source == Some(CandidateSource::CodeMixSecondary) {
+        return 25.0;
     }
 
     let mut score = 0.0_f64;
@@ -208,7 +344,18 @@ fn score_phonetic_feature(
         score += 2_000.0 + (1.0 + feat.user_dict_freq as f64).ln();
     }
 
-    if feat.is_recent_pick {
+    let roman_pick = if input.opts.smart_cache_enabled && input.opts.learn_roman_picks {
+        f64::from(
+            input
+                .cache
+                .roman_pick_score(input.raw_buffer, &feat.word, input.now_secs),
+        )
+    } else {
+        0.0
+    };
+    if roman_pick >= 1.5 && !input.opts.character_mode_default {
+        score += 950.0 + 20.0 * (1.0 + roman_pick).ln();
+    } else if feat.is_recent_pick {
         score += 900.0 - (feat.recent_rank as f64 * 8.0);
     }
 
@@ -242,31 +389,62 @@ fn score_phonetic_feature(
                 .get(&(p1.to_owned(), feat.word.clone()))
             {
                 if sess > 0 {
-                    ctx_bonus += 16.0 * (1.0 + sess as f64).ln();
+                    ctx_bonus += 10.0 * (1.0 + sess as f64).ln();
+                }
+            }
+            if let Some(bm) = input.bigram_model {
+                let c_bi = f64::from(bm.bigram_score(p1, &feat.word));
+                if c_bi > 0.0 {
+                    ctx_bonus += 4.2 * c_bi;
                 }
             }
         }
     }
 
-    if feat.is_base && (feat.is_phonetic_exact || feat.is_exact_corpus || feat.base_rank == 0) {
+    let agree_bonus = if input.opts.context_agreement_ranking {
+        context_agreement_bonus(subject_reg, input.prev2, input.prev1, &feat.word)
+    } else {
+        0.0
+    };
+
+    if feat.is_base
+        && (feat.is_phonetic_exact
+            || feat.is_exact_corpus
+            || feat.source == Some(CandidateSource::Inflected)
+            || feat.source == Some(CandidateSource::RomanTypo)
+            || feat.base_rank == 0)
+    {
         if input.opts.character_mode_default && feat.base_rank == 0 {
             score += 2_500.0;
         } else if feat.base_rank == 0 && (top_base_is_exact || feat.is_phonetic_exact) {
             score += 32.0;
         } else if feat.base_rank == 0 {
-            score += 30.0;
+            score += 29.0;
+        } else if feat.source == Some(CandidateSource::RomanTypo) {
+            if !top_base_is_exact && feat.dict_freq >= 5_000 {
+                score += 31.5 - f64::from(feat.edit_cost) * 3.0;
+            } else {
+                score += 27.0 - f64::from(feat.edit_cost) * 10.0;
+            }
+        } else if feat.source == Some(CandidateSource::Inflected) {
+            score += 24.0 - (feat.base_rank as f64 * 0.4);
+        } else if feat.source == Some(CandidateSource::Fuzzy) {
+            score += 12.0 - f64::from(feat.edit_cost) * 8.0;
         } else {
-            score += 14.0 - (feat.base_rank as f64 * 0.9);
+            score += 18.0 - (feat.base_rank as f64 * 0.65) - f64::from(feat.edit_cost) * 4.0;
         }
         score += 0.65 * (1.0 + feat.dict_freq as f64).ln();
-        // Do not let background word-frequency overrides hijack short single-key phonetic inputs (`v`, `d`, `T`, `kI`).
+
+        if input.raw_buffer.chars().count() >= 2 && feat.source != Some(CandidateSource::Fuzzy) {
+            score += agree_bonus;
+        }
         if feat.base_rank == 0 || feat.is_recent_pick || input.raw_buffer.chars().count() >= 4 {
             score += 4.2 * (1.0 + personal_u).ln();
             score += ctx_bonus;
+        } else if agree_bonus > 0.0 && input.raw_buffer.chars().count() >= 3 {
+            score += ctx_bonus * 0.4;
         }
     } else {
-        // Prefix completion: strong repeated personal cache or context can rise over time,
-        // while occasional learned completions stay below exact phonetic primary (`score=24`).
         let completion_base = if personal_u >= 15.0 {
             10.5
         } else if personal_u > 0.0 {
@@ -291,6 +469,142 @@ fn score_phonetic_feature(
     score
 }
 
+fn detect_subject_register(prev2: Option<&str>, prev1: Option<&str>) -> Option<SubjectRegister> {
+    for raw in [prev2, prev1].into_iter().flatten() {
+        let w = fold_bengali_key(raw.trim());
+        match w.as_ref() {
+            "আমি" | "আমরা" => return Some(SubjectRegister::FirstPerson),
+            "তুমি" | "তোমরা" => return Some(SubjectRegister::SecondFamiliar),
+            "আপনি" | "আপনারা" => return Some(SubjectRegister::SecondHonorific),
+            "তুই" | "তোরা" => return Some(SubjectRegister::SecondIntimate),
+            "সে" | "তারা" | "তিনি" => {
+                return Some(SubjectRegister::ThirdPerson)
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn context_agreement_bonus(
+    subject_reg: Option<SubjectRegister>,
+    prev2: Option<&str>,
+    prev1: Option<&str>,
+    word: &str,
+) -> f64 {
+    let mut bonus = 0.0_f64;
+    let p1 = prev1.map(|s| fold_bengali_key(s.trim()).into_owned());
+    let p2 = prev2.map(|s| fold_bengali_key(s.trim()).into_owned());
+
+    if let (Some(prev), _) = (p1.as_deref(), p2.as_deref()) {
+        match (prev, word) {
+            ("একটু" | "কিছুক্ষণ" | "কাজের" | "তার", "পরে") => {
+                bonus += 24.0
+            }
+            ("বই" | "পত্রিকা" | "মন", "পড়ো" | "পড়ে" | "পড়ি" | "পড়েন") => {
+                bonus += 24.0
+            }
+            ("ভালো" | "ভাল", "বাসি" | "বাসে" | "বাসেন" | "বাসো") => {
+                bonus += 24.0
+            }
+            ("বাড়ি" | "বাসায়" | "অফিসে", "যাই" | "যান" | "যাও" | "যাস") => {
+                bonus += 24.0
+            }
+            ("কোথায়", "যাও" | "যান" | "যাস" | "যাই") => {
+                bonus += 24.0
+            }
+            ("কেমন", "আছেন" | "আছো" | "আছিস" | "আছি") => {
+                bonus += 10.0
+            }
+            _ => {}
+        }
+    }
+
+    if let Some(reg) = subject_reg {
+        let matches_reg = match reg {
+            SubjectRegister::FirstPerson => matches!(
+                word,
+                "আছি"
+                    | "করি"
+                    | "যাই"
+                    | "পড়ি"
+                    | "বাসি"
+                    | "পারি"
+                    | "বলছি"
+                    | "করছি"
+                    | "যাচ্ছি"
+                    | "দেখি"
+                    | "লিখি"
+                    | "খাই"
+                    | "থাকি"
+                    | "চাই"
+            ),
+            SubjectRegister::SecondFamiliar => matches!(
+                word,
+                "আছো"
+                    | "করো"
+                    | "যাও"
+                    | "পড়ো"
+                    | "বাসো"
+                    | "পারো"
+                    | "বলছো"
+                    | "করছো"
+                    | "যাচ্ছো"
+                    | "দেখো"
+                    | "লেখো"
+                    | "খাও"
+                    | "থাকো"
+                    | "চাও"
+            ),
+            SubjectRegister::SecondHonorific => matches!(
+                word,
+                "আছেন"
+                    | "করেন"
+                    | "যান"
+                    | "পড়েন"
+                    | "বাসেন"
+                    | "পারেন"
+                    | "বলছেন"
+                    | "করছেন"
+                    | "যাচ্ছেন"
+                    | "দেখেন"
+                    | "লেখেন"
+                    | "খান"
+                    | "থাকেন"
+                    | "চান"
+            ),
+            SubjectRegister::SecondIntimate => matches!(
+                word,
+                "আছিস"
+                    | "করিস"
+                    | "যাস"
+                    | "পড়িস"
+                    | "পারিস"
+                    | "বলছিস"
+                    | "করছিস"
+                    | "দেখিস"
+            ),
+            SubjectRegister::ThirdPerson => matches!(
+                word,
+                "আছে"
+                    | "করে"
+                    | "যায়"
+                    | "পড়ে"
+                    | "বাসে"
+                    | "পারে"
+                    | "বলছে"
+                    | "করছে"
+                    | "যাচ্ছে"
+            ),
+        };
+        if matches_reg {
+            bonus += 24.0;
+        }
+    }
+
+    bonus
+}
+
 /// Input context bundle passed to [`rank_fixed_completions`].
 pub struct FixedGuessInput<'a> {
     pub shadow_prefix: &'a str,
@@ -303,7 +617,7 @@ pub struct FixedGuessInput<'a> {
     pub use_cache: bool,
 }
 
-/// Computes prefix completions for a committed Fixed-layout (`Probhat`/`Jatiya`) shadow word.
+/// Computes prefix completions for a committed Fixed-layout shadow word.
 pub fn rank_fixed_completions(input: FixedGuessInput<'_>) -> Vec<String> {
     let folded = fold_bengali_key(input.shadow_prefix.trim());
     let prefix = folded.as_ref();
@@ -375,7 +689,30 @@ pub fn rank_fixed_completions(input: FixedGuessInput<'_>) -> Vec<String> {
 pub fn predict_next_words(
     prev2: Option<&str>,
     prev1: Option<&str>,
-    cache: &SmartCache,
+    cache: &mut SmartCache,
+    session_bigrams: &HashMap<(String, String), u64>,
+    max_candidates: usize,
+    now_secs: u64,
+    use_cache: bool,
+) -> Vec<String> {
+    predict_next_words_with_model(
+        prev2,
+        prev1,
+        cache,
+        None,
+        session_bigrams,
+        max_candidates,
+        now_secs,
+        use_cache,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn predict_next_words_with_model(
+    prev2: Option<&str>,
+    prev1: Option<&str>,
+    cache: &mut SmartCache,
+    bigram_model: Option<&BigramModel>,
     session_bigrams: &HashMap<(String, String), u64>,
     max_candidates: usize,
     now_secs: u64,
@@ -388,6 +725,9 @@ pub fn predict_next_words(
         return Vec::new();
     }
     let p1 = fold_bengali_key(p1_raw.trim()).into_owned();
+    let p2_fold = prev2
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| fold_bengali_key(s.trim()).into_owned());
     let mut scores: HashMap<String, f64> = HashMap::new();
 
     if use_cache {
@@ -404,7 +744,33 @@ pub fn predict_next_words(
         }
     }
 
-    // Gentle starter fallback priors so day-1 users see helpful next words before history builds.
+    if let Some(bm) = bigram_model {
+        for (w, s) in bm.top_next_words(&p1, max_candidates * 2) {
+            let wf = fold_bengali_key(w).into_owned();
+            if wf != p1 && is_learnable_token(&wf) {
+                *scores.entry(wf).or_insert(0.0) += f64::from(s) * 0.9;
+            }
+        }
+    }
+
+    if let (Some(p2), "ভালো" | "ভাল") = (p2_fold.as_deref(), p1.as_str()) {
+        match p2 {
+            "আমি" => {
+                *scores.entry("আছি".to_owned()).or_insert(0.0) += 2.5;
+            }
+            "তুমি" => {
+                *scores.entry("আছো".to_owned()).or_insert(0.0) += 2.5;
+            }
+            "আপনি" => {
+                *scores.entry("আছেন".to_owned()).or_insert(0.0) += 2.5;
+            }
+            "তুই" => {
+                *scores.entry("আছিস".to_owned()).or_insert(0.0) += 2.5;
+            }
+            _ => {}
+        }
+    }
+
     let mut seen_prior = HashSet::new();
     for &(head, tails) in SEED_NEXT_WORD_PRIORS {
         if fold_bengali_key(head).as_ref() == p1 {
@@ -413,7 +779,7 @@ pub fn predict_next_words(
                 if tail_folded != p1 && seen_prior.insert(tail_folded.clone()) {
                     scores
                         .entry(tail_folded)
-                        .or_insert_with(|| 0.6 - (rank as f64 * 0.05));
+                        .or_insert_with(|| 0.8 - (rank as f64 * 0.05));
                 }
             }
             break;

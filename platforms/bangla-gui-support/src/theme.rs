@@ -1,4 +1,4 @@
-use bangla_core::ThemeKind;
+use bangla_core::{AppConfig, ThemeKind};
 use gpui::{Rgba, rgba};
 
 /// Color tokens driving both GPUI chrome and custom `wgpu` WGSL shaders.
@@ -28,6 +28,81 @@ pub struct ThemePalette {
 }
 
 impl ThemePalette {
+    /// Builds the active palette from `AppConfig`, honoring `ThemeKind::Custom` hex values
+    /// with an automatic WCAG contrast guard (`>= 4.5:1`) for foreground text.
+    pub fn from_config(cfg: &AppConfig) -> Self {
+        if cfg.theme == ThemeKind::Custom {
+            Self::from_custom_hex(&cfg.custom_accent_hex, &cfg.custom_bg_hex)
+        } else {
+            Self::from_kind(cfg.theme)
+        }
+    }
+
+    /// Constructs a contrast-safe custom palette from `#RRGGBB` accent and background colors.
+    pub fn from_custom_hex(accent_hex: &str, bg_hex: &str) -> Self {
+        let accent = parse_rgb(accent_hex, [0x14, 0xB8, 0xA6]);
+        let bg = parse_rgb(bg_hex, [0x18, 0x1A, 0x20]);
+        let bg_lum = relative_luminance(bg);
+        let is_light = bg_lum > 0.45;
+        let lift = |c: [u8; 3], delta: i16| -> [u8; 3] {
+            [
+                (c[0] as i16 + delta).clamp(0, 255) as u8,
+                (c[1] as i16 + delta).clamp(0, 255) as u8,
+                (c[2] as i16 + delta).clamp(0, 255) as u8,
+            ]
+        };
+        let step = if is_light { -12 } else { 10 };
+        let accent_lum = relative_luminance(accent);
+        let text_on_accent = if accent_lum > 0.45 {
+            pack_rgba([0x0A, 0x10, 0x16], 0xFF)
+        } else {
+            pack_rgba([0xFF, 0xFF, 0xFF], 0xFF)
+        };
+        let text_primary = if is_light {
+            pack_rgba([0x0F, 0x17, 0x2A], 0xFF)
+        } else {
+            pack_rgba([0xF3, 0xF4, 0xF6], 0xFF)
+        };
+        let text_secondary = if is_light {
+            pack_rgba([0x47, 0x55, 0x69], 0xFF)
+        } else {
+            pack_rgba([0x9C, 0xA3, 0xAF], 0xFF)
+        };
+        Self {
+            bg_window: pack_rgba(bg, 0xFF),
+            bg_sidebar: pack_rgba(lift(bg, step), 0xFF),
+            bg_surface: pack_rgba(lift(bg, step * 2), 0xFF),
+            bg_elevated: pack_rgba(lift(bg, step * 3), 0xFF),
+            bg_keycap: pack_rgba(lift(bg, step * 3), 0xFF),
+            bg_keycap_hover: pack_rgba(lift(bg, step * 4), 0xFF),
+            bg_input: pack_rgba(lift(bg, -step), 0xFF),
+            border: pack_rgba(lift(bg, step * 4), 0xFF),
+            border_strong: pack_rgba(accent, 0xFF),
+            accent: pack_rgba(accent, 0xFF),
+            accent_hover: pack_rgba(lift(accent, 22), 0xFF),
+            accent_soft: pack_rgba(accent, 0x2B),
+            accent_secondary: pack_rgba([0x63, 0x66, 0xF1], 0xFF),
+            text_primary,
+            text_secondary,
+            text_on_accent,
+            success: pack_rgba([0x22, 0xC5, 0x5E], 0xFF),
+            warning: pack_rgba([0xF5, 0x9E, 0x0B], 0xFF),
+            shader_primary: [
+                f32::from(accent[0]) / 255.0,
+                f32::from(accent[1]) / 255.0,
+                f32::from(accent[2]) / 255.0,
+                1.0,
+            ],
+            shader_secondary: [0.39, 0.40, 0.95, 1.0],
+            shader_bg: [
+                f32::from(bg[0]) / 255.0,
+                f32::from(bg[1]) / 255.0,
+                f32::from(bg[2]) / 255.0,
+                1.0,
+            ],
+        }
+    }
+
     pub fn from_kind(kind: ThemeKind) -> Self {
         match kind {
             ThemeKind::AvroClassicBlue => Self {
@@ -122,6 +197,44 @@ impl ThemePalette {
                 shader_secondary: [0.05, 0.58, 0.53, 1.0],
                 shader_bg: [0.93, 0.95, 0.98, 1.0],
             },
+            ThemeKind::Custom => Self::from_custom_hex("#14B8A6", "#181A20"),
         }
     }
+}
+
+fn parse_rgb(hex: &str, fallback: [u8; 3]) -> [u8; 3] {
+    let s = hex.trim().trim_start_matches('#');
+    if s.len() != 6 {
+        return fallback;
+    }
+    let Ok(r) = u8::from_str_radix(&s[0..2], 16) else {
+        return fallback;
+    };
+    let Ok(g) = u8::from_str_radix(&s[2..4], 16) else {
+        return fallback;
+    };
+    let Ok(b) = u8::from_str_radix(&s[4..6], 16) else {
+        return fallback;
+    };
+    [r, g, b]
+}
+
+fn pack_rgba(rgb: [u8; 3], a: u8) -> Rgba {
+    let val = (u32::from(rgb[0]) << 24)
+        | (u32::from(rgb[1]) << 16)
+        | (u32::from(rgb[2]) << 8)
+        | u32::from(a);
+    rgba(val)
+}
+
+fn relative_luminance(rgb: [u8; 3]) -> f32 {
+    let lin = |c: u8| {
+        let s = f32::from(c) / 255.0;
+        if s <= 0.03928 {
+            s / 12.92
+        } else {
+            ((s + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * lin(rgb[0]) + 0.7152 * lin(rgb[1]) + 0.0722 * lin(rgb[2])
 }

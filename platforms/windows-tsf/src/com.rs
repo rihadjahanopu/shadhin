@@ -33,7 +33,7 @@ use windows::Win32::UI::TextServices::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 
-use crate::candidate_ui::CandidateWindow;
+use crate::candidate_ui::{CandidateStyle, CandidateWindow};
 use crate::edit_session::{
     acquire_focus_document_mgr, ApplyActionEditSession, CompositionTracker,
     UndoLastVoiceEditSession,
@@ -119,6 +119,13 @@ impl TextServiceState {
     fn reload_config_readonly(&mut self) {
         self.engine
             .reload_default_config_if_changed(&mut self.last_config_mtime);
+        if let Some(popup) = &self.popup {
+            let style = bangla_core::default_config_dir()
+                .map(|dir| bangla_core::load_config_dir(&dir))
+                .map(|cfg| CandidateStyle::from_config(&cfg))
+                .unwrap_or_default();
+            popup.set_style(style);
+        }
     }
 
     fn key_modifiers_snapshot() -> (bool, bool, bool, bool, bool) {
@@ -560,9 +567,10 @@ impl ITfKeyEventSink_Impl for BanglaTextService_Impl {
                             .try_borrow()
                             .map(|t| t.last_rect)
                             .unwrap_or_default();
-                        popup.update_and_position(
+                        popup.update_and_position_with_raw(
                             &action.candidates,
                             action.selected_candidate,
+                            st.engine.raw_buffer(),
                             rect,
                         );
                     }
@@ -607,7 +615,12 @@ impl ITfKeyEventSink_Impl for BanglaTextService_Impl {
                 if action.candidates.is_empty() {
                     popup.hide();
                 } else {
-                    popup.update_and_position(&action.candidates, action.selected_candidate, rect);
+                    popup.update_and_position_with_raw(
+                        &action.candidates,
+                        action.selected_candidate,
+                        st.engine.raw_buffer(),
+                        rect,
+                    );
                 }
             }
         }

@@ -1,21 +1,49 @@
+mod beam;
+mod codemix;
 mod confusion;
 mod shortcuts;
 mod suffix;
+mod typo;
 
+pub use codemix::{classify_codemix, CodeMixKind};
 pub use confusion::{
     normalize_voice_orthography, rescore_asr_sentence, rescore_asr_word, AsrSentenceRescore,
     AsrWordCorrection,
 };
 pub use shortcuts::builtin_shortcuts;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use unicode_normalization::UnicodeNormalization;
 
 use crate::config::PhoneticOptions;
 use crate::dict::Dict;
+use crate::smart_cache::SmartCache;
 
 const HASANTA: char = '\u{09CD}';
+
+/// Origin metadata carried from transliteration/beam/typo stages into `predict.rs`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CandidateSource {
+    CodeMixPrimary,
+    CodeMixSecondary,
+    Shortcut,
+    ExactPrimary,
+    BeamVariant,
+    Inflected,
+    Prefix,
+    RomanTypo,
+    Fuzzy,
+}
+
+/// Rich candidate record carrying edit cost and FST frequency for blended ranking.
+#[derive(Debug, Clone)]
+pub(crate) struct ScoredCandidate {
+    pub word: String,
+    pub source: CandidateSource,
+    pub edit_cost: f32,
+    pub dict_freq: u64,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PrevState {
@@ -793,23 +821,39 @@ impl PhoneticTransliterator {
         generate_phonetic_variants(self, input, &primary)
     }
 
+    pub(crate) fn variants_with_dict(&self, input: &str, dict: &Dict) -> Vec<String> {
+        let primary = self.transliterate(input);
+        let mut out: Vec<String> =
+            beam::expand_phonetic_variants_guided(self, dict, input, &primary)
+                .into_iter()
+                .map(|v| v.word)
+                .collect();
+        if !out.contains(&primary) {
+            out.insert(0, primary);
+        }
+        out
+    }
+
     pub(crate) fn direct_dict_stem_candidates(
         &self,
         raw_ascii: &str,
         dict: &Dict,
         limit: usize,
     ) -> Vec<(String, u64)> {
+        if raw_ascii.is_empty() || limit == 0 {
+            return Vec::new();
+        }
         let primary = self.transliterate(raw_ascii);
-        let variants = generate_phonetic_variants(self, raw_ascii, &primary);
+        let variants = beam::expand_phonetic_variants_guided(self, dict, raw_ascii, &primary);
 
         let mut ranked_dict: Vec<(String, u64)> = Vec::new();
         let mut seen = HashSet::new();
 
-        for (v_idx, variant) in variants.iter().enumerate() {
-            if let Some(freq) = dict.exact_freq(variant) {
-                if seen.insert(variant.clone()) {
+        for (v_idx, variant) in variants.into_iter().enumerate() {
+            if let Some(freq) = dict.exact_freq(&variant.word) {
+                if seen.insert(variant.word.clone()) {
                     let bonus = if v_idx == 0 { 100 } else { 0 };
-                    ranked_dict.push((variant.clone(), freq.saturating_add(bonus)));
+                    ranked_dict.push((variant.word, freq.saturating_add(bonus)));
                 }
             }
         }
@@ -824,7 +868,7 @@ impl PhoneticTransliterator {
     }
 
     /// Generates ranked Bengali candidates for `input` using contextual shortcuts,
-    /// phonetic variants, productive suffix synthesis, and bounded FST lookup.
+    /// FST-guided phonetic beam search, productive suffix synthesis, and bounded fuzzy lookup.
     pub fn candidates_with_options(
         &self,
         input: &str,
@@ -832,18 +876,58 @@ impl PhoneticTransliterator {
         limit: usize,
         opts: PhoneticOptions,
     ) -> Vec<String> {
+        let empty_user = HashMap::new();
+        self.scored_candidates_with_context(input, dict, &empty_user, None, 0, limit, opts)
+            .into_iter()
+            .take(limit)
+            .map(|c| c.word)
+            .collect()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn scored_candidates_with_context(
+        &self,
+        input: &str,
+        dict: &Dict,
+        user_dict: &HashMap<String, u64>,
+        cache: Option<&SmartCache>,
+        now_secs: u64,
+        limit: usize,
+        opts: PhoneticOptions,
+    ) -> Vec<ScoredCandidate> {
         if input.is_empty() || limit == 0 {
             return Vec::new();
         }
         let primary = self.transliterate_with_options(input, opts);
         if !opts.dictionary_prediction {
-            return vec![primary];
+            return vec![ScoredCandidate {
+                word: primary,
+                source: CandidateSource::ExactPrimary,
+                edit_cost: 0.0,
+                dict_freq: 0,
+            }];
         }
-        let variants = generate_phonetic_variants(self, input, &primary);
 
-        let mut ranked_dict: Vec<(String, u64)> = Vec::new();
-        let mut seen = HashSet::new();
+        let beam_variants = beam::expand_phonetic_variants_guided(self, dict, input, &primary);
+        let mut out: Vec<ScoredCandidate> = Vec::with_capacity(limit * 2);
+        let mut emitted: HashSet<String> = HashSet::new();
 
+        // Check Banglish/English code-mix pass-through before Bengali ranking.
+        let codemix = if opts.smart_english_passthrough && !opts.character_mode_default {
+            codemix::classify_codemix(input)
+        } else {
+            None
+        };
+        if codemix == Some(codemix::CodeMixKind::Primary) && emitted.insert(input.to_owned()) {
+            out.push(ScoredCandidate {
+                word: input.to_owned(),
+                source: CandidateSource::CodeMixPrimary,
+                edit_cost: 0.0,
+                dict_freq: 0,
+            });
+        }
+
+        let mut has_shortcut = false;
         if opts.auto_correct {
             for (s_idx, shortcut) in
                 shortcuts::shortcut_candidates(input, opts.case_sensitive_shortcuts)
@@ -851,16 +935,20 @@ impl PhoneticTransliterator {
                     .enumerate()
             {
                 let freq = dict.exact_freq(&shortcut).unwrap_or(5_000);
-                if seen.insert(shortcut.clone()) {
-                    // Elevate idiomatic shortcuts slightly only when matching dictionary frequency cleanly.
-                    let bonus = if s_idx == 0 { 5_000 } else { 0 };
-                    ranked_dict.push((shortcut, freq.saturating_add(bonus)));
+                if emitted.insert(shortcut.clone()) {
+                    has_shortcut = true;
+                    out.push(ScoredCandidate {
+                        word: shortcut,
+                        source: CandidateSource::Shortcut,
+                        edit_cost: if s_idx == 0 { 0.0 } else { 0.05 },
+                        dict_freq: freq,
+                    });
                 }
             }
         }
 
         let single_rule = is_single_phonetic_rule(input);
-        let short_syllable = input.len() <= 3 && ranked_dict.is_empty();
+        let short_syllable = input.len() <= 3 && !has_shortcut;
         let explicit_exact_primary =
             has_explicit_avro_marker(input) && dict.exact_freq(&primary).is_some();
         let explicit_hasanta = input.contains(",,");
@@ -876,71 +964,164 @@ impl PhoneticTransliterator {
             || pure_conjunct_stem
             || explicit_initial_o;
 
-        for (v_idx, variant) in variants.iter().enumerate() {
-            if let Some(freq) = dict.exact_freq(variant) {
-                if seen.insert(variant.clone()) {
-                    let mut bonus: u64 = if v_idx == 0 { 100 } else { 0 };
-                    if opts.old_style_reph && variant.contains("র\u{09CD}") {
-                        bonus = bonus.saturating_add(500);
+        let primary_freq = dict.exact_freq(&primary).unwrap_or(0);
+        if lock_primary_first {
+            if let Some(pos) = out.iter().position(|c| c.word == primary) {
+                let primary_entry = out.remove(pos);
+                out.insert(0, primary_entry);
+            } else if emitted.insert(primary.clone()) {
+                out.insert(
+                    0,
+                    ScoredCandidate {
+                        word: primary.clone(),
+                        source: CandidateSource::ExactPrimary,
+                        edit_cost: 0.0,
+                        dict_freq: primary_freq,
+                    },
+                );
+            }
+        }
+
+        let mut beam_hits: Vec<(String, f32, u64)> = Vec::new();
+        for bv in &beam_variants {
+            if let Some(freq) = dict.exact_freq(&bv.word) {
+                beam_hits.push((bv.word.clone(), bv.edit_cost, freq));
+            } else if let Some(&u_freq) = user_dict.get(&bv.word) {
+                beam_hits.push((
+                    bv.word.clone(),
+                    bv.edit_cost,
+                    u_freq.saturating_add(500_000),
+                ));
+            }
+        }
+        // Also check unpruned phonetic variants against `user_dict` so custom words
+        // absent from `bn_seed.fst` (e.g. `koTlin` -> `কোটলিন`) are never pruned by beam search.
+        if !user_dict.is_empty() {
+            for variant in generate_phonetic_variants(self, input, &primary) {
+                if let Some(&u_freq) = user_dict.get(&variant) {
+                    if beam_hits.iter().all(|(w, _, _)| w != &variant) {
+                        beam_hits.push((variant, 0.05, u_freq.saturating_add(500_000)));
                     }
-                    ranked_dict.push((variant.clone(), freq.saturating_add(bonus)));
                 }
             }
         }
-        ranked_dict.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-
-        let mut final_list: Vec<String> = Vec::with_capacity(limit);
-        let mut emitted = HashSet::new();
-
-        // Keep direct primary transliteration strictly at #1 for single phonetic keys (`v`, `d`, `T`, `S`, `I`, `rri`),
-        // short syllables (`va`, `vr`, `kI`, `kOI`), bare conjunct clusters (`kkhw`, `kkhN`, `kkhm`, `ndhr`),
-        // explicit lowercase `o` (`omor` -> `অমর`), Character mode, and valid words with explicit Avro markers.
-        if lock_primary_first && emitted.insert(primary.clone()) {
-            final_list.push(primary.clone());
-            if final_list.len() >= limit {
-                return final_list;
+        beam_hits.sort_by(|a, b| {
+            let mut sa = (1.0 + a.2 as f64).ln() - f64::from(a.1) * 4.5;
+            let mut sb = (1.0 + b.2 as f64).ln() - f64::from(b.1) * 4.5;
+            if opts.old_style_reph {
+                if a.0.contains("র\u{09CD}") {
+                    sa += 0.5;
+                }
+                if b.0.contains("র\u{09CD}") {
+                    sb += 0.5;
+                }
             }
-        }
+            sb.total_cmp(&sa).then_with(|| a.0.cmp(&b.0))
+        });
 
-        for (word, _) in ranked_dict {
+        let has_strong_exact = beam_hits
+            .iter()
+            .any(|(_, cost, freq)| *cost <= 0.25 && *freq >= 200);
+        for (word, cost, freq) in &beam_hits {
             if emitted.insert(word.clone()) {
-                final_list.push(word);
-            }
-            if final_list.len() >= limit {
-                return final_list;
+                out.push(ScoredCandidate {
+                    word: word.clone(),
+                    source: if word == &primary {
+                        CandidateSource::ExactPrimary
+                    } else {
+                        CandidateSource::BeamVariant
+                    },
+                    edit_cost: *cost,
+                    dict_freq: *freq,
+                });
             }
         }
 
-        // If whole word missed exact dict hits, promote unambiguous multi-char inflection synthesis
-        // (`-gulo`, `-der`, etc., length >= 3) ahead of raw primary (e.g., `somossagulo` -> `সমস্যাগুলো`),
-        // while keeping ambiguous 2-char suffix splits (`-ti`, `-er`) below primary.
-        if final_list.is_empty() && opts.enable_suffix_synthesis {
-            for inflected in suffix::synthesize_inflected_candidates(input, dict, self, limit, 3) {
+        if codemix == Some(codemix::CodeMixKind::Secondary) && emitted.insert(input.to_owned()) {
+            out.push(ScoredCandidate {
+                word: input.to_owned(),
+                source: CandidateSource::CodeMixSecondary,
+                edit_cost: 0.0,
+                dict_freq: 0,
+            });
+        }
+
+        if opts.enable_suffix_synthesis {
+            let min_suf = if beam_hits.is_empty() && !has_shortcut {
+                2
+            } else {
+                3
+            };
+            for inflected in suffix::synthesize_inflected_candidates(
+                input, dict, user_dict, cache, now_secs, self, limit, min_suf,
+            ) {
                 if emitted.insert(inflected.clone()) {
-                    final_list.push(inflected);
-                }
-                if final_list.len() >= limit {
-                    return final_list;
+                    let df = dict.exact_freq(&inflected).unwrap_or(0);
+                    out.push(ScoredCandidate {
+                        word: inflected,
+                        source: CandidateSource::Inflected,
+                        edit_cost: 0.10,
+                        dict_freq: df,
+                    });
                 }
             }
         }
 
-        // Keep direct phonetic rendering cleanly selectable.
         if emitted.insert(primary.clone()) {
-            final_list.push(primary.clone());
-        }
-        if final_list.len() >= limit {
-            final_list.truncate(limit);
-            return final_list;
+            out.push(ScoredCandidate {
+                word: primary.clone(),
+                source: CandidateSource::ExactPrimary,
+                edit_cost: 0.0,
+                dict_freq: primary_freq,
+            });
         }
 
-        // Fill remaining slots from prefix searches across primary and top variants,
-        // suffix synthesis, and bounded Levenshtein fuzzy matches.
+        // Bounded Roman-space typo recovery when exact/beam hits are missing or weak.
+        if !opts.character_mode_default
+            && !explicit_hasanta
+            && !input.contains('`')
+            && !has_shortcut
+            && (!has_strong_exact || beam_hits.is_empty())
+        {
+            let mut typo_hits: Vec<(String, f32, u64)> = Vec::new();
+            for (cand_roman, typo_cost) in typo::generate_roman_typos(input) {
+                let cand_primary = self.transliterate(&cand_roman);
+                for bv in
+                    beam::expand_phonetic_variants_guided(self, dict, &cand_roman, &cand_primary)
+                        .into_iter()
+                        .take(8)
+                {
+                    if let Some(freq) = dict.exact_freq(&bv.word) {
+                        if freq >= 500 {
+                            typo_hits.push((bv.word, typo_cost + bv.edit_cost * 0.5, freq));
+                        }
+                    }
+                }
+            }
+            typo_hits.sort_by(|a, b| {
+                let sa = (1.0 + a.2 as f64).ln() - f64::from(a.1) * 4.0;
+                let sb = (1.0 + b.2 as f64).ln() - f64::from(b.1) * 4.0;
+                sb.total_cmp(&sa).then_with(|| a.0.cmp(&b.0))
+            });
+            for (word, cost, freq) in typo_hits.into_iter().take(limit) {
+                if emitted.insert(word.clone()) {
+                    out.push(ScoredCandidate {
+                        word,
+                        source: CandidateSource::RomanTypo,
+                        edit_cost: cost,
+                        dict_freq: freq,
+                    });
+                }
+            }
+        }
+
         let mut prefix_hits = dict.prefix_matches(&primary, limit);
-        for alt in variants.iter().skip(1).take(3) {
-            for hit in dict.prefix_matches(alt, limit) {
-                if prefix_hits.iter().all(|p| p.word != hit.word) {
-                    prefix_hits.push(hit);
+        for bv in beam_variants.iter().take(3) {
+            if bv.word != primary {
+                for hit in dict.prefix_matches(&bv.word, limit) {
+                    if prefix_hits.iter().all(|p| p.word != hit.word) {
+                        prefix_hits.push(hit);
+                    }
                 }
             }
         }
@@ -949,40 +1130,32 @@ impl PhoneticTransliterator {
                 .cmp(&a.frequency)
                 .then_with(|| a.word.cmp(&b.word))
         });
-
-        for cand in prefix_hits {
+        for cand in prefix_hits.into_iter().take(limit) {
             if emitted.insert(cand.word.clone()) {
-                final_list.push(cand.word);
-            }
-            if final_list.len() >= limit {
-                return final_list;
-            }
-        }
-
-        if opts.enable_suffix_synthesis {
-            for inflected in suffix::synthesize_inflected_candidates(input, dict, self, limit, 1) {
-                if emitted.insert(inflected.clone()) {
-                    final_list.push(inflected);
-                }
-                if final_list.len() >= limit {
-                    return final_list;
-                }
+                out.push(ScoredCandidate {
+                    word: cand.word,
+                    source: CandidateSource::Prefix,
+                    edit_cost: 0.25,
+                    dict_freq: cand.frequency,
+                });
             }
         }
 
         let fuzzy_dist = opts.fuzzy_max_distance.min(2);
-        if fuzzy_dist > 0 {
+        if fuzzy_dist > 0 && out.len() < limit.saturating_mul(2) {
             for cand in dict.fuzzy_matches(&primary, fuzzy_dist.into(), limit) {
                 if emitted.insert(cand.word.clone()) {
-                    final_list.push(cand.word);
-                }
-                if final_list.len() >= limit {
-                    break;
+                    out.push(ScoredCandidate {
+                        word: cand.word,
+                        source: CandidateSource::Fuzzy,
+                        edit_cost: 0.65,
+                        dict_freq: cand.frequency,
+                    });
                 }
             }
         }
 
-        final_list
+        out
     }
 }
 

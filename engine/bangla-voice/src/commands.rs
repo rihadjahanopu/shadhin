@@ -4,6 +4,8 @@ use bangla_core::fold_bengali_key;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VoiceCommand {
     UndoLastUtterance,
+    DeletePrevWord,
+    DeleteLine,
     StopListening,
 }
 
@@ -43,6 +45,11 @@ static COMMAND_PHRASES: &[(&str, PhraseRule)] = &[
         "পূর্বের অংশ মুছো",
         PhraseRule::Cmd(VoiceCommand::UndoLastUtterance),
     ),
+    (
+        "আগের শব্দ মুছো",
+        PhraseRule::Cmd(VoiceCommand::DeletePrevWord),
+    ),
+    ("পুরো লাইন মুছো", PhraseRule::Cmd(VoiceCommand::DeleteLine)),
     ("প্রশ্নবোধক চিহ্ন", PhraseRule::Punct("?")),
     ("নতুন লাইন", PhraseRule::Literal("\n")),
     ("নিউ লাইন", PhraseRule::Literal("\n")),
@@ -135,4 +142,43 @@ fn trim_trailing_space(s: &mut String) {
     while s.ends_with(' ') {
         s.pop();
     }
+}
+
+/// Optional spoken Bengali numeral/amount normalization (`"পাঁচশো টাকা"` -> `"৫০০ টাকা"`).
+pub fn normalize_spoken_bengali_numerals(input: &str) -> String {
+    let words: Vec<&str> = input.split_whitespace().collect();
+    if words.is_empty() {
+        return input.to_owned();
+    }
+    let mut out: Vec<String> = Vec::with_capacity(words.len());
+    for w in words {
+        let mapped = match w {
+            "একশো" | "একশ" => Some("১০০"),
+            "দুইশো" | "দুইশ" | "দুশো" => Some("২০০"),
+            "তিনশো" | "তিনশ" => Some("৩০০"),
+            "চারশো" | "চারশ" => Some("৪০০"),
+            "পাঁচশো" | "পাঁচশ" => Some("৫০০"),
+            "ছয়শো" | "ছয়শ" => Some("৬০০"),
+            "সাতশো" | "সাতশ" => Some("৭০০"),
+            "আটশো" | "আটশ" => Some("৮০০"),
+            "নয়শো" | "নয়শ" => Some("৯০০"),
+            "একহাজার" => Some("১০০০"),
+            "দশ" => Some("১০"),
+            "বিশ" => Some("২০"),
+            "ত্রিশ" => Some("৩০"),
+            "চল্লিশ" => Some("৪০"),
+            "পঞ্চাশ" => Some("৫০"),
+            "ষাট" => Some("৬০"),
+            "সত্তর" => Some("৭০"),
+            "আশি" => Some("৮০"),
+            "নব্বই" => Some("৯০"),
+            _ => None,
+        };
+        if let Some(d) = mapped {
+            out.push(d.to_owned());
+        } else {
+            out.push(w.to_owned());
+        }
+    }
+    out.join(" ")
 }

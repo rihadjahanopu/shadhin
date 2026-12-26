@@ -15,6 +15,9 @@ pub const EMOJI_PREFS_FILENAME: &str = "emoji_prefs.tsv";
 /// Maximum recent/frequent emojis tracked per user.
 pub const MAX_RECENT_EMOJIS: usize = 48;
 
+/// Maximum learned personal `(word -> emoji)` associations retained.
+pub const MAX_EMOJI_ASSOCIATIONS: usize = 512;
+
 const EMOJI_HALF_LIFE_SECS: f64 = 14.0 * 24.0 * 3600.0;
 
 /// Unicode Fitzpatrick skin-tone modifier selection for eligible people/gesture emojis.
@@ -160,6 +163,7 @@ pub struct RecentEmoji {
 pub struct EmojiPrefs {
     pub skin_tone: SkinTone,
     recents: HashMap<String, RecentEmoji>,
+    word_associations: HashMap<(String, String), RecentEmoji>,
     disk_path: Option<PathBuf>,
     disk_stamp: Option<(Option<SystemTime>, u64)>,
 }
@@ -175,6 +179,7 @@ impl EmojiPrefs {
         Self {
             skin_tone: SkinTone::Default,
             recents: HashMap::new(),
+            word_associations: HashMap::new(),
             disk_path: None,
             disk_stamp: None,
         }
@@ -221,6 +226,7 @@ impl EmojiPrefs {
 
     pub fn parse_tsv(&mut self, raw: &str) {
         let mut recents = HashMap::new();
+        let mut assocs = HashMap::new();
         let mut tone = SkinTone::Default;
         for line in raw.lines() {
             let trimmed = line.trim();
@@ -229,6 +235,40 @@ impl EmojiPrefs {
             }
             if let Some(val) = trimmed.strip_prefix("skin_tone=") {
                 tone = SkinTone::from_config_str(val);
+                continue;
+            }
+            if let Some(rest) = trimmed.strip_prefix("assoc\t") {
+                let mut parts = rest.split('\t');
+                let (Some(w_raw), Some(g_raw)) = (parts.next(), parts.next()) else {
+                    continue;
+                };
+                let word = sanitize_emoji_cell(w_raw);
+                let glyph: String = sanitize_emoji_cell(g_raw).nfc().collect();
+                let count = parts
+                    .next()
+                    .and_then(|v| v.trim().parse::<u32>().ok())
+                    .unwrap_or(1)
+                    .max(1);
+                let score = parts
+                    .next()
+                    .and_then(|v| v.trim().parse::<f32>().ok())
+                    .filter(|v| v.is_finite() && *v >= 0.0)
+                    .unwrap_or(count as f32);
+                let last_used_secs = parts
+                    .next()
+                    .and_then(|v| v.trim().parse::<u64>().ok())
+                    .unwrap_or(0);
+                if !word.is_empty() && !glyph.is_empty() && assocs.len() < MAX_EMOJI_ASSOCIATIONS {
+                    assocs.insert(
+                        (word, glyph.clone()),
+                        RecentEmoji {
+                            glyph,
+                            count,
+                            score,
+                            last_used_secs,
+                        },
+                    );
+                }
                 continue;
             }
             let mut parts = trimmed.split('\t');
@@ -267,6 +307,7 @@ impl EmojiPrefs {
         }
         self.skin_tone = tone;
         self.recents = recents;
+        self.word_associations = assocs;
     }
 
     pub fn to_tsv(&self) -> String {
@@ -285,7 +326,76 @@ impl EmojiPrefs {
                 item.glyph, item.count, item.score, item.last_used_secs
             ));
         }
+        let mut a_items: Vec<(&(String, String), &RecentEmoji)> =
+            self.word_associations.iter().collect();
+        a_items.sort_by(|a, b| {
+            b.1.last_used_secs
+                .cmp(&a.1.last_used_secs)
+                .then_with(|| b.1.count.cmp(&a.1.count))
+        });
+        for ((word, glyph), item) in a_items.into_iter().take(MAX_EMOJI_ASSOCIATIONS) {
+            out.push_str(&format!(
+                "assoc\t{}\t{}\t{}\t{:.3}\t{}\n",
+                word, glyph, item.count, item.score, item.last_used_secs
+            ));
+        }
         out
+    }
+
+    /// Learns a personal `(word -> emoji)` association (e.g. picking `🙏` right after `ধন্যবাদ`).
+    pub fn record_word_emoji(&mut self, word: &str, glyph: &str, now_secs: u64) {
+        let w = sanitize_emoji_cell(word);
+        let g: String = sanitize_emoji_cell(glyph).nfc().collect();
+        if w.is_empty() || w.len() > 64 || g.is_empty() || g.len() > 48 {
+            return;
+        }
+        let key = (w, g.clone());
+        let decayed = self.word_associations.get(&key).map_or(0.0, |e| {
+            let elapsed = now_secs.saturating_sub(e.last_used_secs);
+            e.score * (0.5_f64).powf(elapsed as f64 / EMOJI_HALF_LIFE_SECS) as f32
+        });
+        let entry = self.word_associations.entry(key).or_insert(RecentEmoji {
+            glyph: g,
+            count: 0,
+            score: 0.0,
+            last_used_secs: now_secs,
+        });
+        entry.count = entry.count.saturating_add(1);
+        entry.score = (decayed + 2.0).min(10_000.0);
+        entry.last_used_secs = entry.last_used_secs.max(now_secs);
+        if self.word_associations.len() > MAX_EMOJI_ASSOCIATIONS {
+            if let Some(evict) = self
+                .word_associations
+                .iter()
+                .min_by(|a, b| a.1.last_used_secs.cmp(&b.1.last_used_secs))
+                .map(|(k, _)| k.clone())
+            {
+                self.word_associations.remove(&evict);
+            }
+        }
+    }
+
+    /// Returns personally learned emoji associations for `word`, sorted by decayed score.
+    pub fn associated_emojis(&self, word: &str, limit: usize, now_secs: u64) -> Vec<String> {
+        let w = sanitize_emoji_cell(word);
+        if w.is_empty() || limit == 0 {
+            return Vec::new();
+        }
+        let mut hits: Vec<(&RecentEmoji, f32)> = self
+            .word_associations
+            .iter()
+            .filter(|((kw, _), _)| kw == &w)
+            .map(|(_, e)| {
+                let elapsed = now_secs.saturating_sub(e.last_used_secs);
+                let s = e.score * (0.5_f64).powf(elapsed as f64 / EMOJI_HALF_LIFE_SECS) as f32;
+                (e, s)
+            })
+            .collect();
+        hits.sort_by(|a, b| b.1.total_cmp(&a.1));
+        hits.into_iter()
+            .take(limit)
+            .map(|(e, _)| e.glyph.clone())
+            .collect()
     }
 
     /// Saves preferences atomically to disk with strict `0o600` private permissions.

@@ -314,6 +314,80 @@ fn map_single_bijoy_to_unicode(ch: char) -> String {
     .to_owned()
 }
 
+/// Detected character encoding returned by [`detect_text_encoding`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DetectedEncoding {
+    Unicode,
+    LegacyBijoyAnsi,
+    Mixed,
+}
+
+/// Automatically detects whether pasted Bengali text is Unicode NFC, legacy Bijoy ANSI, or mixed.
+pub fn detect_text_encoding(input: &str) -> DetectedEncoding {
+    let mut bn_unicode = 0usize;
+    let mut bijoy_markers = 0usize;
+    for ch in input.chars() {
+        if ('\u{0980}'..='\u{09FF}').contains(&ch) {
+            bn_unicode += 1;
+        } else if matches!(
+            ch,
+            '‡' | '‰'
+                | 'ÿ'
+                | 'Á'
+                | 'Ä'
+                | 'Â'
+                | 'Ã'
+                | 'þ'
+                | '³'
+                | 'µ'
+                | 'Ë'
+                | 'Î'
+                | 'Ï'
+                | '×'
+                | 'Ø'
+                | 'š'
+                | 'Í'
+                | '›'
+                | 'Ü'
+                | '¤'
+                | 'ú'
+                | 'é'
+                | 'í'
+                | 'ð'
+                | 'ó'
+                | 'ô'
+                | '¯'
+                | 'ü'
+                | 'ª'
+                | '¨'
+        ) {
+            bijoy_markers += 1;
+        }
+    }
+    if bijoy_markers == 0 && bn_unicode > 0 {
+        DetectedEncoding::Unicode
+    } else if bn_unicode == 0 && bijoy_markers > 0 {
+        DetectedEncoding::LegacyBijoyAnsi
+    } else if bijoy_markers > 0 && bn_unicode > 0 {
+        DetectedEncoding::Mixed
+    } else if input.contains("evsjv") || input.contains("Avgvi") || input.contains("Avwg") {
+        DetectedEncoding::LegacyBijoyAnsi
+    } else {
+        DetectedEncoding::Unicode
+    }
+}
+
+/// Converts text cleanly using auto-detection when direction is unspecified.
+pub fn auto_convert_bengali(input: &str) -> (DetectedEncoding, String) {
+    match detect_text_encoding(input) {
+        DetectedEncoding::LegacyBijoyAnsi => (
+            DetectedEncoding::LegacyBijoyAnsi,
+            bijoy_ansi_to_unicode(input),
+        ),
+        other => (other, unicode_to_bijoy_ansi(input)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -323,5 +397,10 @@ mod tests {
         assert_eq!(unicode_to_bijoy_ansi("বাংলা।"), "evsjv|");
         assert_eq!(unicode_to_bijoy_ansi("কি"), "wK");
         assert_eq!(bijoy_ansi_to_unicode("wK|"), "কি।");
+        assert_eq!(detect_text_encoding("আমার বাংলা"), DetectedEncoding::Unicode);
+        assert_eq!(
+            detect_text_encoding("evsjv|"),
+            DetectedEncoding::LegacyBijoyAnsi
+        );
     }
 }

@@ -444,7 +444,7 @@ impl gpui::Render for TopBarWindow {
         let next_layout = match active_layout {
             LayoutKind::Phonetic => LayoutKind::Probhat,
             LayoutKind::Probhat => LayoutKind::Jatiya,
-            LayoutKind::Jatiya => LayoutKind::Phonetic,
+            _ => LayoutKind::Phonetic,
         };
         let (layout_icon, layout_label, layout_dot) = match active_layout {
             LayoutKind::Phonetic => (
@@ -461,6 +461,11 @@ impl gpui::Render for TopBarWindow {
                 ICON_LAYOUT_JATIYA_SVG,
                 "Layout: Jatiya",
                 Some(palette.warning),
+            ),
+            other => (
+                ICON_LAYOUT_JATIYA_SVG,
+                other.display_name(),
+                Some(palette.accent_secondary),
             ),
         };
         let voice_title: SharedString = if !st.voice_partial.is_empty() {
@@ -499,7 +504,69 @@ impl gpui::Render for TopBarWindow {
         let blur = shader.as_ref().map(|s| s.backdrop_blur());
 
         let st_mode = self.state.clone();
+        let st_numeral = self.state.clone();
         let st_cycle = self.state.clone();
+        let is_ascii_num = st.draft.numeral_mode == bangla_core::NumeralMode::Ascii;
+        let numeral_btn_label = if is_ascii_num { "123" } else { "১২৩" };
+        let ui_font_tb: SharedString = st.draft.ui_font.clone().into();
+        let numeral_btn = div()
+            .id("tb-numeral-toggle")
+            .h(px(30.))
+            .px(px(8.))
+            .rounded_full()
+            .cursor_pointer()
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(if is_ascii_num {
+                palette.accent_soft
+            } else {
+                palette.bg_elevated
+            })
+            .border_1()
+            .border_color(if is_ascii_num {
+                palette.accent
+            } else {
+                palette.border
+            })
+            .hover(|s| s.border_color(palette.accent))
+            .font_family(ui_font_tb)
+            .text_xs()
+            .font_weight(gpui::FontWeight::BOLD)
+            .text_color(if is_ascii_num {
+                palette.accent
+            } else {
+                palette.text_primary
+            })
+            .on_hover(cx.listener(move |this, entered, window, cx| {
+                if *entered {
+                    this.show_tooltip(
+                        TooltipSpec {
+                            id: "tb-numeral-toggle",
+                            title: if is_ascii_num {
+                                "Numerals: 0-9 (Click for ০-৯)".into()
+                            } else {
+                                "Numerals: ০-৯ (Click for 0-9)".into()
+                            },
+                            shortcut: "",
+                            anchor_x: 152.0,
+                            anchor_w: 44.0,
+                        },
+                        window,
+                        cx,
+                    );
+                } else {
+                    this.hide_tooltip_if("tb-numeral-toggle", cx);
+                }
+            }))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                cx.stop_propagation();
+            })
+            .on_click(move |_, _, cx| {
+                st_numeral.update(cx, |s, cx| s.toggle_numeral_mode(cx));
+            })
+            .child(numeral_btn_label);
         let st_voice = self.state.clone();
         let st_viewer = self.state.clone();
         let st_mouse = self.state.clone();
@@ -855,6 +922,7 @@ impl gpui::Render for TopBarWindow {
                                     .gap(px(4.))
                                     .child(mode_btn)
                                     .child(layout_btn)
+                                    .child(numeral_btn)
                                     .child(voice_btn)
                                     .child(viewer_btn)
                                     .child(mouse_btn)

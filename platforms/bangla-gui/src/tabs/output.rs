@@ -22,6 +22,7 @@ pub fn render_output_tab(
     let draft = &st_read.draft;
     let ui_font: SharedString = draft.ui_font.clone().into();
     let src = ansi_source.read(cx).text().to_owned();
+    let detected = bangla_gui_support::ansi_converter::detect_text_encoding(&src);
     let converted = if to_bijoy {
         unicode_to_bijoy_ansi(&src)
     } else {
@@ -106,7 +107,19 @@ pub fn render_output_tab(
                 !to_bijoy,
                 palette,
                 move |_, _, cx| on_b2(false, cx),
-            )),
+            ))
+            .child(
+                div()
+                    .px_2()
+                    .py_1()
+                    .rounded_md()
+                    .bg(palette.accent_soft)
+                    .border_1()
+                    .border_color(palette.accent)
+                    .text_xs()
+                    .text_color(palette.text_primary)
+                    .child(format!("Auto-detected: {detected:?}")),
+            ),
     )
     .child(render_text_field(
         ansi_source,

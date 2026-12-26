@@ -1,7 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app_state;
+mod clipboard_mgr;
 mod emoji_picker;
+mod i18n;
 mod layout_viewer;
 mod settings_window;
 mod tabs;
