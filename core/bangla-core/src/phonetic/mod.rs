@@ -50,6 +50,7 @@ enum PrevState {
     WordStart,
     AfterConsonant(char),
     AfterReph,
+    AfterExplicitHasanta,
     AfterInherentO,
     AfterVowel,
     Other,
@@ -649,7 +650,10 @@ impl PhoneticTransliterator {
                             out.push('ও');
                             state = PrevState::AfterVowel;
                         }
-                        PrevState::WordStart | PrevState::Other | PrevState::AfterReph => {
+                        PrevState::WordStart
+                        | PrevState::Other
+                        | PrevState::AfterReph
+                        | PrevState::AfterExplicitHasanta => {
                             out.push('অ');
                             state = PrevState::AfterVowel;
                         }
@@ -681,11 +685,18 @@ impl PhoneticTransliterator {
                             out.push('\u{09DF}');
                             state = PrevState::AfterConsonant('\u{09DF}');
                         }
+                        PrevState::AfterConsonant('র') if out.ends_with("\u{09CD}র") => {
+                            // r-phala + `y` (`bry` -> `ব্র্য`, `Try` -> `ট্র্য`, `daridryo` -> `দারিদ্র্য`).
+                            // Bare `র + y` stays unjoined so words like `bor`/`kor` + `y` never form Reph.
+                            out.push(HASANTA);
+                            out.push('য');
+                            state = PrevState::AfterConsonant('য');
+                        }
                         PrevState::AfterConsonant(_) => {
                             push_consonant(&mut out, &mut state, 'য');
                         }
-                        PrevState::AfterReph => {
-                            // Official Avro `rry` (`arryo` -> `আর্য`, `karryo` -> `কার্য`).
+                        PrevState::AfterReph | PrevState::AfterExplicitHasanta => {
+                            // Official Avro `rry` (`arryo` -> `আর্য`) and explicit `,,y` (`m,,y` -> `ম্য`).
                             out.push('য');
                             state = PrevState::AfterConsonant('য');
                         }
@@ -715,8 +726,8 @@ impl PhoneticTransliterator {
                         PrevState::AfterConsonant(_) => {
                             push_consonant(&mut out, &mut state, 'ব');
                         }
-                        PrevState::AfterReph => {
-                            // Official Avro `rrw` (`arrw` -> `আর্ব`).
+                        PrevState::AfterReph | PrevState::AfterExplicitHasanta => {
+                            // Official Avro `rrw` (`arrw` -> `আর্ব`) and explicit `,,w` (`k,,w` -> `ক্ব`).
                             out.push('ব');
                             state = PrevState::AfterConsonant('ব');
                         }
@@ -732,14 +743,20 @@ impl PhoneticTransliterator {
                         state = PrevState::AfterVowel;
                     }
                     Action::ForcedJophola => match state {
+                        PrevState::AfterConsonant('র') if out.ends_with("\u{09CD}র") => {
+                            // r-phala + জ-ফলা omits ZWJ to match `bn_words.tsv` (`ব্র্যান্ড`, `ট্র্যাক`, `প্র্যাকটিস`).
+                            out.push(HASANTA);
+                            out.push('য');
+                            state = PrevState::AfterConsonant('য');
+                        }
                         PrevState::AfterConsonant('র') => {
-                            // Bengali `র‍্য` requires ZWJ (`U+200D`) so shapers do not form Reph (`র্য`).
+                            // Standalone `র‍্য` requires ZWJ (`U+200D`) so shapers do not form Reph (`র্য`).
                             out.push('\u{200D}');
                             out.push(HASANTA);
                             out.push('য');
                             state = PrevState::AfterConsonant('য');
                         }
-                        PrevState::AfterReph => {
+                        PrevState::AfterReph | PrevState::AfterExplicitHasanta => {
                             out.push('য');
                             state = PrevState::AfterConsonant('য');
                         }
@@ -748,7 +765,11 @@ impl PhoneticTransliterator {
                                 && out.chars().rev().nth(1).is_some_and(is_consonant) =>
                         {
                             // Avoid invalid `C + া + ্ + য` (`বা্য`); reorder to `C + ্ + য + া` (`ব্যা`).
+                            // Insert ZWJ strictly after standalone `র` (`raZ` -> `র‍্যা`), never after r-phala (`braZ` -> `ব্র্যা`).
                             out.pop();
+                            if out.ends_with('র') && !out.ends_with("\u{09CD}র") {
+                                out.push('\u{200D}');
+                            }
                             out.push(HASANTA);
                             out.push('য');
                             out.push('া');
@@ -785,7 +806,11 @@ impl PhoneticTransliterator {
                     }
                     Action::Sign(sign) => {
                         out.push_str(sign);
-                        state = PrevState::Other;
+                        state = if sign == "্" {
+                            PrevState::AfterExplicitHasanta
+                        } else {
+                            PrevState::Other
+                        };
                     }
                     Action::Break => {
                         state = PrevState::Other;
@@ -1284,14 +1309,14 @@ fn should_auto_conjunct(prev: char, next: char) -> bool {
             | 'ব' | 'ভ' | 'ম' | 'শ' | 'ষ' | 'স' | 'হ',
             'র' | 'য',
         ) => true,
-        ('ছ', 'র') => true,
-        ('ঠ' | 'ণ' | 'ন' | 'য' | 'ল', 'য') => true,
+        ('ছ' | 'ঠ', 'র') => true,
+        ('ছ' | 'ঝ' | 'ঞ' | 'ঠ' | 'ণ' | 'ন' | 'য' | 'ল', 'য') => true,
         ('ক' | 'গ' | 'প' | 'ফ' | 'ব' | 'ভ' | 'ম' | 'শ' | 'স' | 'হ', 'ল') => {
             true
         }
         (
-            'ক' | 'গ' | 'চ' | 'ছ' | 'জ' | 'ট' | 'ণ' | 'ত' | 'থ' | 'দ' | 'ধ' | 'ন' | 'প' | 'ব' | 'ম'
-            | 'ল' | 'শ' | 'ষ' | 'স' | 'হ',
+            'ক' | 'গ' | 'চ' | 'ছ' | 'জ' | 'ঞ' | 'ট' | 'ণ' | 'ত' | 'থ' | 'দ' | 'ধ' | 'ন' | 'প' | 'ব'
+            | 'ম' | 'ল' | 'শ' | 'ষ' | 'স' | 'হ',
             'ব',
         ) => true,
         (
@@ -2144,6 +2169,48 @@ mod tests {
             ("baZ", "ব্যা"),
             ("kaZ", "ক্যা"),
             ("baZTa", "ব্যাটা"),
+            // raZ ZWJ, r-phala + y/Z dictionary parity, explicit ,, before y/w/Z, and collision-free conjuncts
+            ("raZ", "র\u{200D}\u{09CD}\u{09AF}\u{09BE}"),
+            ("braZ", "ব্র্যা"),
+            ("brZanD", "ব্র্যান্ড"),
+            ("prZakTis", "প্র্যাক্টিস"),
+            ("TrZak", "ট্র্যাক"),
+            ("grZanD", "গ্র্যান্ড"),
+            ("bry", "ব্র্য"),
+            ("Try", "ট্র্য"),
+            ("gry", "গ্র্য"),
+            ("dry", "দ্র্য"),
+            ("try", "ত্র্য"),
+            ("kry", "ক্র্য"),
+            ("pry", "প্র্য"),
+            ("daridryo", "দারিদ্র্য"),
+            ("bOIcitryo", "বৈচিত্র্য"),
+            ("k,,Z", "ক্য"),
+            ("d,,Z", "দ্য"),
+            ("b,,Z", "ব্য"),
+            ("t,,Z", "ত্য"),
+            ("r,,Z", "র্য"),
+            ("m,,y", "ম্য"),
+            ("r,,y", "র্য"),
+            ("k,,w", "ক্ব"),
+            ("m,,w", "ম্ব"),
+            ("k,,a", "ক্আ"),
+            ("k,,", "ক্"),
+            ("chya", "ছ্যা"),
+            ("cchy", "চ্ছ্য"),
+            ("shchy", "শ্ছ্য"),
+            ("nchy", "ঞ্ছ্য"),
+            ("jhya^Ta", "ঝ্যাঁটা"),
+            ("ggy", "জ্ঞ্য"),
+            ("jNGy", "জ্ঞ্য"),
+            ("ggw", "জ্ঞ্ব"),
+            ("jNGw", "জ্ঞ্ব"),
+            ("cNGy", "চ্ঞ্য"),
+            ("ShThr", "ষ্ঠ্র"),
+            ("ekdin", "একদিন"),
+            ("Dolfin", "ডলফিন"),
+            ("nIlfamarI", "নীলফামারী"),
+            ("choy", "ছয়"),
         ] {
             assert_eq!(tr.transliterate(roman), bn, "failed for cluster `{roman}`");
         }
@@ -2188,6 +2255,37 @@ mod tests {
                 .map(String::as_str),
             Some("সির")
         );
+        // `ল্ফ` stays out of auto-conjunct (protects `ডলফিন`/`নীলফামারী`) but beam surfaces `উল্ফ`/`শেল্ফ`.
+        let ulf = tr.candidates("ulf", &dict, 5);
+        assert!(ulf.iter().any(|c| c == "উল্ফ"), "got {ulf:?}");
+        let shelf = tr.candidates("shelf", &dict, 5);
+        assert!(shelf.iter().any(|c| c == "শেল্ফ"), "got {shelf:?}");
+        assert_eq!(
+            tr.candidates("ekdin", &dict, 5).first().map(String::as_str),
+            Some("একদিন")
+        );
+        assert_eq!(
+            tr.candidates("dolfin", &dict, 5)
+                .first()
+                .map(String::as_str),
+            Some("ডলফিন")
+        );
+        assert_eq!(
+            tr.candidates("brZanD", &dict, 5)
+                .first()
+                .map(String::as_str),
+            Some("ব্র্যান্ড")
+        );
+        assert_eq!(
+            tr.candidates("daridryo", &dict, 5)
+                .first()
+                .map(String::as_str),
+            Some("দারিদ্র্য")
+        );
+        assert!(tr
+            .candidates("prZakTis", &dict, 5)
+            .iter()
+            .any(|c| c == "প্র্যাকটিস"));
     }
 
     fn plain_j_char_mode() -> PhoneticOptions {
