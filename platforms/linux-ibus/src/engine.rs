@@ -73,6 +73,13 @@ impl Default for IbusSessionState {
 }
 
 impl IbusSessionState {
+    fn lookup_table_style(&self) -> (bool, u32) {
+        (
+            self.engine.config().phonetic.horizontal_candidates,
+            self.engine.config().max_candidates as u32,
+        )
+    }
+
     pub fn new() -> Self {
         #[cfg(not(test))]
         let engine = Engine::with_os_adapter_defaults();
@@ -383,6 +390,7 @@ impl BanglaIbusEngine {
     async fn emit_commands(
         emitter: &SignalEmitter<'_>,
         cmds: Vec<IbusCommand>,
+        lookup_style: (bool, u32),
     ) -> zbus::fdo::Result<()> {
         for cmd in cmds {
             match cmd {
@@ -414,16 +422,7 @@ impl BanglaIbusEngine {
                     Self::delete_surrounding_text(emitter, offset, n_chars).await?;
                 }
                 IbusCommand::UpdateLookupTable { candidates, cursor } => {
-                    let (horizontal, page_size) = self
-                        .state
-                        .lock()
-                        .map(|st| {
-                            (
-                                st.engine.config().phonetic.horizontal_candidates,
-                                st.engine.config().max_candidates as u32,
-                            )
-                        })
-                        .unwrap_or((true, 9));
+                    let (horizontal, page_size) = lookup_style;
                     let table =
                         encode_ibus_lookup_table_styled(&candidates, cursor, horizontal, page_size)
                             .map_err(|e| zbus::fdo::Error::Failed(e.to_string()))?;
@@ -450,14 +449,16 @@ impl BanglaIbusEngine {
         state: u32,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
     ) -> zbus::fdo::Result<bool> {
-        let (consumed, cmds) = {
+        let (consumed, cmds, lookup_style) = {
             let mut guard = self
                 .state
                 .lock()
                 .map_err(|_| zbus::fdo::Error::Failed("engine lock poisoned".into()))?;
-            guard.process_key(keyval, keycode, state)
+            let (consumed, cmds) = guard.process_key(keyval, keycode, state);
+            let style = guard.lookup_table_style();
+            (consumed, cmds, style)
         };
-        Self::emit_commands(&emitter, cmds).await?;
+        Self::emit_commands(&emitter, cmds, lookup_style).await?;
         Ok(consumed)
     }
 
@@ -498,14 +499,14 @@ impl BanglaIbusEngine {
         &self,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
     ) -> zbus::fdo::Result<()> {
-        let cmds = {
+        let (cmds, lookup_style) = {
             let mut guard = self
                 .state
                 .lock()
                 .map_err(|_| zbus::fdo::Error::Failed("engine lock poisoned".into()))?;
-            guard.reset_or_focus_out()
+            (guard.reset_or_focus_out(), guard.lookup_table_style())
         };
-        Self::emit_commands(&emitter, cmds).await
+        Self::emit_commands(&emitter, cmds, lookup_style).await
     }
 
     async fn focus_out_id(
@@ -513,14 +514,14 @@ impl BanglaIbusEngine {
         _object_path: &str,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
     ) -> zbus::fdo::Result<()> {
-        let cmds = {
+        let (cmds, lookup_style) = {
             let mut guard = self
                 .state
                 .lock()
                 .map_err(|_| zbus::fdo::Error::Failed("engine lock poisoned".into()))?;
-            guard.reset_or_focus_out()
+            (guard.reset_or_focus_out(), guard.lookup_table_style())
         };
-        Self::emit_commands(&emitter, cmds).await
+        Self::emit_commands(&emitter, cmds, lookup_style).await
     }
 
     async fn destroy(
@@ -545,14 +546,14 @@ impl BanglaIbusEngine {
         &self,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
     ) -> zbus::fdo::Result<()> {
-        let cmds = {
+        let (cmds, lookup_style) = {
             let mut guard = self
                 .state
                 .lock()
                 .map_err(|_| zbus::fdo::Error::Failed("engine lock poisoned".into()))?;
-            guard.reset_or_focus_out()
+            (guard.reset_or_focus_out(), guard.lookup_table_style())
         };
-        Self::emit_commands(&emitter, cmds).await
+        Self::emit_commands(&emitter, cmds, lookup_style).await
     }
 
     async fn enable(&self) -> zbus::fdo::Result<()> {
@@ -566,14 +567,14 @@ impl BanglaIbusEngine {
         &self,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
     ) -> zbus::fdo::Result<()> {
-        let cmds = {
+        let (cmds, lookup_style) = {
             let mut guard = self
                 .state
                 .lock()
                 .map_err(|_| zbus::fdo::Error::Failed("engine lock poisoned".into()))?;
-            guard.reset_or_focus_out()
+            (guard.reset_or_focus_out(), guard.lookup_table_style())
         };
-        Self::emit_commands(&emitter, cmds).await
+        Self::emit_commands(&emitter, cmds, lookup_style).await
     }
 
     async fn candidate_clicked(
@@ -583,14 +584,14 @@ impl BanglaIbusEngine {
         _state: u32,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
     ) -> zbus::fdo::Result<()> {
-        let cmds = {
+        let (cmds, lookup_style) = {
             let mut guard = self
                 .state
                 .lock()
                 .map_err(|_| zbus::fdo::Error::Failed("engine lock poisoned".into()))?;
-            guard.candidate_clicked(index)
+            (guard.candidate_clicked(index), guard.lookup_table_style())
         };
-        Self::emit_commands(&emitter, cmds).await
+        Self::emit_commands(&emitter, cmds, lookup_style).await
     }
 
     async fn property_activate(
@@ -606,14 +607,14 @@ impl BanglaIbusEngine {
             _ => None,
         };
         if let Some(layout) = layout {
-            let cmds = {
+            let (cmds, lookup_style) = {
                 let mut guard = self
                     .state
                     .lock()
                     .map_err(|_| zbus::fdo::Error::Failed("engine lock poisoned".into()))?;
-                guard.set_layout(layout)
+                (guard.set_layout(layout), guard.lookup_table_style())
             };
-            Self::emit_commands(&emitter, cmds).await?;
+            Self::emit_commands(&emitter, cmds, lookup_style).await?;
         }
         Ok(())
     }
@@ -664,15 +665,15 @@ impl BanglaIbusEngine {
                 .interface::<_, BanglaIbusEngine>(path.as_str())
                 .await
             {
-                let cmds = {
+                let (cmds, lookup_style) = {
                     let instance = iface.get().await;
                     let Ok(mut st) = instance.state.lock() else {
                         continue;
                     };
-                    st.poll_voice_commands()
+                    (st.poll_voice_commands(), st.lookup_table_style())
                 };
                 if !cmds.is_empty() {
-                    let _ = Self::emit_commands(iface.signal_emitter(), cmds).await;
+                    let _ = Self::emit_commands(iface.signal_emitter(), cmds, lookup_style).await;
                 }
             }
         }
