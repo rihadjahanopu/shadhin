@@ -179,12 +179,14 @@ fn main() {
         return;
     };
     let shim_dir = Path::new(&out_dir).join("linux-shlib-shims");
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut used_shim = false;
 
     for (unversioned, runtime_names) in libs {
         if find_lib_file(&search_dirs, &[unversioned]).is_some() {
             continue;
         }
+        #[cfg_attr(not(unix), allow(unused_variables))]
         let Some(runtime_path) = find_lib_file(&search_dirs, runtime_names) else {
             continue;
         };

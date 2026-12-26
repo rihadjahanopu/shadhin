@@ -310,7 +310,7 @@ jobs:
     needs: prepare-release
     if: needs.prepare-release.outputs.should_release == 'true'
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -324,7 +324,7 @@ jobs:
         run: |
           cargo fetch --locked
           cargo build --release --offline -p bangla-windows-tsf -p bangla-gui -p bangla-voice --target x86_64-pc-windows-msvc
-          cargo run --release --offline -p bangla-dict-builder -- --input data/bn_words.tsv --output target/bn_seed.fst
+          cargo run --release --offline -p bangla-dict-builder --target x86_64-pc-windows-msvc -- --input data/bn_words.tsv --output target/bn_seed.fst
 
       - name: Optional Authenticode signing of TSF COM DLL
         if: env.WINDOWS_CERT_THUMBPRINT != ''
@@ -447,7 +447,7 @@ jobs:
     needs: prepare-release
     if: needs.prepare-release.outputs.should_release == 'true'
     runs-on: macos-latest
-    timeout-minutes: 40
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
