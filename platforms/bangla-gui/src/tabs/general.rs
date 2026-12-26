@@ -2,6 +2,7 @@ use bangla_core::LayoutKind;
 use gpui::{AnyElement, Entity, div, prelude::*};
 
 use crate::app_state::{AppState, SettingsTab, open_emoji_picker};
+use crate::self_update::UpdateState;
 use crate::ui_widgets::{
     action_button, info_banner, pill_chip, radio_row, section_card, toggle_row,
 };
@@ -13,6 +14,49 @@ pub fn render_general_tab(
     cx: &gpui::App,
 ) -> AnyElement {
     let draft = &state.read(cx).draft;
+
+    let update_state = state.read(cx).update_state.clone();
+    let (upd_btn_label, upd_btn_primary, upd_status_text) = match &update_state {
+        UpdateState::Checking { .. } => (
+            "Checking...".to_owned(),
+            false,
+            "Checking GitHub releases...".to_owned(),
+        ),
+        UpdateState::UpToDate {
+            checked_version, ..
+        } => (
+            "Check for Updates".to_owned(),
+            false,
+            format!("Up to date (v{checked_version})"),
+        ),
+        UpdateState::Available(u) => (
+            format!("Download v{}", u.version),
+            true,
+            format!("Update v{} available!", u.version),
+        ),
+        UpdateState::Downloading { update } => (
+            "Downloading...".to_owned(),
+            false,
+            format!("Verifying {} (SHA-256)...", update.asset_name),
+        ),
+        UpdateState::ReadyToRestart { update, .. } => (
+            update.install_kind.action_button_label().to_owned(),
+            true,
+            format!("v{} verified — ready to install", update.version),
+        ),
+        UpdateState::Error { .. } => (
+            "Retry Update Check".to_owned(),
+            false,
+            "Last check failed — retry when online".to_owned(),
+        ),
+        UpdateState::Idle => (
+            "Check for Updates".to_owned(),
+            false,
+            format!("Current version: v{}", env!("CARGO_PKG_VERSION")),
+        ),
+    };
+    let st_upd = state.clone();
+    let upd_kind = update_state.clone();
 
     let startup_card = section_card(
         "Startup & System Integration",
@@ -82,7 +126,37 @@ pub fn render_general_tab(
                 })
             }
         },
-    ));
+    ))
+    .child(
+        div()
+            .w_full()
+            .pt_1()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(palette.text_secondary)
+                    .child(upd_status_text),
+            )
+            .child(action_button(
+                "gen-check-update-btn",
+                upd_btn_label,
+                upd_btn_primary,
+                palette,
+                move |_, _, cx| {
+                    st_upd.update(cx, |s, cx| match upd_kind {
+                        UpdateState::Available(_) => s.download_available_update(cx),
+                        UpdateState::ReadyToRestart { .. } => s.restart_to_apply_update(cx),
+                        UpdateState::Checking { .. } | UpdateState::Downloading { .. } => {}
+                        _ => s.check_for_updates(true, cx),
+                    });
+                },
+            )),
+    );
 
     let mode_card = section_card(
         "Default Keyboard Mode & Application Tracking",

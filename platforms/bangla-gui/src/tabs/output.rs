@@ -2,6 +2,7 @@ use bangla_core::{LocaleVariant, OutputEncoding};
 use gpui::{AnyElement, ClipboardItem, Entity, SharedString, Window, div, prelude::*, px};
 
 use crate::app_state::AppState;
+use crate::self_update::UpdateState;
 use crate::text_field::{TextField, render_text_field};
 use crate::ui_widgets::{
     action_button, info_banner, pill_chip, radio_row, section_card, shadhin_svg_logo,
@@ -173,6 +174,19 @@ pub fn render_output_tab(
     let doctor_json = doctor_report.to_json_pretty();
     let doctor_notes = doctor_report.notes.join(" | ");
 
+    let update_state = st_read.update_state.clone();
+    let (out_upd_label, out_upd_primary) = match &update_state {
+        UpdateState::Checking { .. } => ("Checking...".to_owned(), false),
+        UpdateState::Available(u) => (format!("Download v{}", u.version), true),
+        UpdateState::Downloading { .. } => ("Downloading...".to_owned(), false),
+        UpdateState::ReadyToRestart { update, .. } => {
+            (update.install_kind.action_button_label().to_owned(), true)
+        }
+        _ => ("Check for Updates".to_owned(), false),
+    };
+    let st_out_upd = state.clone();
+    let out_upd_kind = update_state;
+
     let diag_card = section_card(
         "Engine Diagnostics, `wgpu` Adapter & About Shadhin",
         Some("Offline-first Rust IME + GPUI / wgpu Settings & Tray companion."),
@@ -237,6 +251,20 @@ pub fn render_output_tab(
             .justify_end()
             .gap_2()
             .pt_1()
+            .child(action_button(
+                "out-check-updates",
+                out_upd_label,
+                out_upd_primary,
+                palette,
+                move |_, _, cx| {
+                    st_out_upd.update(cx, |s, cx| match out_upd_kind {
+                        UpdateState::Available(_) => s.download_available_update(cx),
+                        UpdateState::ReadyToRestart { .. } => s.restart_to_apply_update(cx),
+                        UpdateState::Checking { .. } | UpdateState::Downloading { .. } => {}
+                        _ => s.check_for_updates(true, cx),
+                    });
+                },
+            ))
             .child(action_button(
                 "out-copy-doctor-json",
                 "Copy Diagnostics JSON",

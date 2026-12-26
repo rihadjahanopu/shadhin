@@ -509,6 +509,18 @@ impl gpui::Render for TopBarWindow {
         let is_ascii_num = st.draft.numeral_mode == bangla_core::NumeralMode::Ascii;
         let numeral_btn_label = if is_ascii_num { "123" } else { "১২৩" };
         let ui_font_tb: SharedString = st.draft.ui_font.clone().into();
+        let (settings_title, settings_dot): (SharedString, Option<gpui::Rgba>) =
+            match &st.update_state {
+                crate::self_update::UpdateState::ReadyToRestart { update, .. } => (
+                    format!("Shadhin Settings — Update v{} Ready", update.version).into(),
+                    Some(palette.success),
+                ),
+                crate::self_update::UpdateState::Available(update) => (
+                    format!("Shadhin Settings — Update v{} Available", update.version).into(),
+                    Some(palette.accent),
+                ),
+                _ => ("Shadhin Settings".into(), None),
+            };
         let numeral_btn = div()
             .id("tb-numeral-toggle")
             .h(px(30.))
@@ -697,14 +709,14 @@ impl gpui::Render for TopBarWindow {
         let settings_btn = self.render_dock_icon(
             TooltipSpec {
                 id: "tb-settings",
-                title: "Shadhin Settings".into(),
+                title: settings_title,
                 shortcut: "",
                 anchor_x: 305.0,
                 anchor_w: 34.0,
             },
             ICON_SETTINGS_SVG,
             false,
-            None,
+            settings_dot,
             false,
             &palette,
             move |_, _, cx| open_or_focus_settings(&st_settings, Some(SettingsTab::General), cx),

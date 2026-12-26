@@ -5,6 +5,7 @@ mod clipboard_mgr;
 mod emoji_picker;
 mod i18n;
 mod layout_viewer;
+mod self_update;
 mod settings_window;
 mod tabs;
 mod text_field;
@@ -172,10 +173,11 @@ fn main() {
                 open_or_focus_settings(&state, None, cx);
             }
 
-            // Non-blocking single-instance wakeup + tray + Voice Host pump on GPUI's executor.
+            // Non-blocking single-instance wakeup + tray + Voice Host + opt-in updater pump.
             let state_poll = state.clone();
             cx.spawn(async move |cx| {
                 let _guard = instance_guard;
+                let mut startup_ticks: u16 = 0;
                 loop {
                     cx.background_executor()
                         .timer(Duration::from_millis(30))
@@ -204,6 +206,18 @@ fn main() {
                     if !pending.is_empty() {
                         cx.update(|app| handle_tray_actions(&state_poll, pending, app));
                     }
+                    startup_ticks = startup_ticks.saturating_add(1);
+                    if startup_ticks == 266 {
+                        cx.update(|app| {
+                            state_poll.update(app, |st, cx| {
+                                if st.saved.check_for_updates && !st.auto_update_check_done {
+                                    st.auto_update_check_done = true;
+                                    st.check_for_updates(false, cx);
+                                }
+                            });
+                        });
+                    }
+                    cx.update(|app| state_poll.update(app, |st, cx| st.pump_update_events(cx)));
                     let ui_cmds =
                         cx.update(|app| state_poll.update(app, |st, cx| st.pump_voice_tick(cx)));
                     for cmd in ui_cmds {

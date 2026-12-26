@@ -23,6 +23,7 @@ use gpui::{
 use crate::clipboard_mgr::ClipboardHistory;
 use crate::emoji_picker::EmojiPickerWindow;
 use crate::layout_viewer::LayoutViewerWindow;
+use crate::self_update::{self, UpdateEvent, UpdateState};
 use crate::settings_window::SettingsWindow;
 use crate::top_bar::{TopBarTooltipWindow, TopBarWindow};
 use crate::utility_window::{
@@ -118,6 +119,10 @@ pub struct AppState {
     pub voice_download_active: Option<String>,
     pub voice_download_rx: Option<mpsc::Receiver<Result<String, String>>>,
     pub voice_devices: Vec<String>,
+    pub update_state: UpdateState,
+    pub update_banner_dismissed: bool,
+    pub update_rx: Option<mpsc::Receiver<UpdateEvent>>,
+    pub auto_update_check_done: bool,
 }
 
 impl AppState {
@@ -187,6 +192,10 @@ impl AppState {
             voice_download_active: None,
             voice_download_rx: None,
             voice_devices,
+            update_state: UpdateState::Idle,
+            update_banner_dismissed: false,
+            update_rx: None,
+            auto_update_check_done: false,
         }
     }
 
@@ -208,7 +217,168 @@ impl AppState {
             );
             tray.sync_numeral_mode(self.draft.numeral_mode == bangla_core::NumeralMode::Ascii);
             tray.sync_voice_listening(self.voice_listening);
+            tray.sync_update_status(&self.update_tray_label());
         }
+    }
+
+    pub fn update_tray_label(&self) -> String {
+        match &self.update_state {
+            UpdateState::Checking { .. } => "Checking for Updates...".to_owned(),
+            UpdateState::Available(u) => format!("Update v{} Available...", u.version),
+            UpdateState::Downloading { update } => format!("Downloading v{}...", update.version),
+            UpdateState::ReadyToRestart { update, .. } => {
+                format!("Restart to Update (v{})", update.version)
+            }
+            _ => "Check for Updates...".to_owned(),
+        }
+    }
+
+    pub fn check_for_updates(&mut self, manual: bool, cx: &mut Context<Self>) {
+        if matches!(
+            self.update_state,
+            UpdateState::Checking { .. } | UpdateState::Downloading { .. }
+        ) {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        self.update_rx = Some(rx);
+        self.update_state = UpdateState::Checking { manual };
+        if manual {
+            self.update_banner_dismissed = false;
+            self.status_message = Some("Checking GitHub for a newer Shadhin release...".to_owned());
+        }
+        self.sync_tray();
+        self_update::spawn_check(env!("CARGO_PKG_VERSION"), manual, tx);
+        cx.notify();
+    }
+
+    pub fn download_available_update(&mut self, cx: &mut Context<Self>) {
+        let UpdateState::Available(update) = self.update_state.clone() else {
+            return;
+        };
+        let (tx, rx) = mpsc::channel();
+        self.update_rx = Some(rx);
+        self.update_banner_dismissed = false;
+        self.status_message = Some(format!(
+            "Downloading & verifying {} (SHA-256)...",
+            update.asset_name
+        ));
+        self.update_state = UpdateState::Downloading {
+            update: update.clone(),
+        };
+        self.sync_tray();
+        self_update::spawn_download(update, tx);
+        cx.notify();
+    }
+
+    pub fn restart_to_apply_update(&mut self, cx: &mut Context<Self>) {
+        let UpdateState::ReadyToRestart {
+            update,
+            artifact_path,
+        } = self.update_state.clone()
+        else {
+            return;
+        };
+        match self_update::apply_update_and_relaunch(&update, &artifact_path) {
+            Ok(true) => {
+                cx.quit();
+            }
+            Ok(false) => {
+                self.status_message = Some(format!(
+                    "Opened verified update package `{}` — follow the installer prompt, then reopen Shadhin.",
+                    update.asset_name
+                ));
+                cx.notify();
+            }
+            Err(err) => {
+                self.update_state = UpdateState::Error {
+                    message: err.clone(),
+                    manual: true,
+                };
+                self.update_banner_dismissed = false;
+                self.status_message = Some(err);
+                self.sync_tray();
+                cx.notify();
+            }
+        }
+    }
+
+    pub fn dismiss_update_banner(&mut self, cx: &mut Context<Self>) {
+        self.update_banner_dismissed = true;
+        cx.notify();
+    }
+
+    pub fn pump_update_events(&mut self, cx: &mut Context<Self>) {
+        let event = if let Some(rx) = self.update_rx.as_ref() {
+            match rx.try_recv() {
+                Ok(ev) => Some(Ok(ev)),
+                Err(mpsc::TryRecvError::Disconnected) => Some(Err(())),
+                Err(mpsc::TryRecvError::Empty) => None,
+            }
+        } else {
+            None
+        };
+        let Some(event) = event else {
+            return;
+        };
+        self.update_rx = None;
+        match event {
+            Ok(UpdateEvent::CheckFinished(next_state)) => {
+                match &next_state {
+                    UpdateState::Available(u) => {
+                        self.update_banner_dismissed = false;
+                        self.status_message = Some(format!(
+                            "Update available: Shadhin v{} (current v{}).",
+                            u.version,
+                            env!("CARGO_PKG_VERSION")
+                        ));
+                    }
+                    UpdateState::UpToDate {
+                        checked_version,
+                        manual: true,
+                    } => {
+                        self.status_message =
+                            Some(format!("Shadhin is up to date (v{checked_version})."));
+                    }
+                    UpdateState::Error {
+                        message,
+                        manual: true,
+                    } => {
+                        self.update_banner_dismissed = false;
+                        self.status_message = Some(message.clone());
+                    }
+                    _ => {}
+                }
+                self.update_state = next_state;
+            }
+            Ok(UpdateEvent::DownloadFinished(Ok((update, artifact_path)))) => {
+                self.update_banner_dismissed = false;
+                self.status_message = Some(format!(
+                    "Shadhin v{} verified (SHA-256) and ready to install.",
+                    update.version
+                ));
+                self.update_state = UpdateState::ReadyToRestart {
+                    update,
+                    artifact_path,
+                };
+            }
+            Ok(UpdateEvent::DownloadFinished(Err(err))) => {
+                self.update_banner_dismissed = false;
+                self.status_message = Some(err.clone());
+                self.update_state = UpdateState::Error {
+                    message: err,
+                    manual: true,
+                };
+            }
+            Err(()) => {
+                self.update_state = UpdateState::Error {
+                    message: "Update task stopped unexpectedly.".to_owned(),
+                    manual: true,
+                };
+            }
+        }
+        self.sync_tray();
+        cx.notify();
     }
 
     pub fn apply_changes(&mut self, cx: &mut Context<Self>) {
@@ -1285,6 +1455,21 @@ pub fn handle_tray_actions(state: &Entity<AppState>, actions: Vec<TrayAction>, c
             }
             TrayAction::ToggleTopBar => toggle_top_bar_window(state, false, cx),
             TrayAction::OpenSettings => open_or_focus_settings(state, None, cx),
+            TrayAction::CheckForUpdates => {
+                let already_actionable = matches!(
+                    state.read(cx).update_state,
+                    UpdateState::Available(_) | UpdateState::ReadyToRestart { .. }
+                );
+                state.update(cx, |st, cx| {
+                    st.update_banner_dismissed = false;
+                    if !already_actionable {
+                        st.check_for_updates(true, cx);
+                    } else {
+                        cx.notify();
+                    }
+                });
+                open_or_focus_settings(state, Some(SettingsTab::General), cx);
+            }
             TrayAction::ExitApp => cx.quit(),
         }
     }

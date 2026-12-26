@@ -2,6 +2,7 @@ use gpui::{AnyElement, Context, Entity, SharedString, Window, div, prelude::*, p
 use xgpui_shader::painted;
 
 use crate::app_state::{AppState, SettingsTab, open_layout_viewer, toggle_top_bar_window};
+use crate::self_update::{UpdateState, open_url_in_browser};
 use crate::tabs;
 use crate::text_field::{TextChanged, TextField};
 use crate::ui_widgets::{action_button, info_banner, shadhin_svg_logo};
@@ -233,6 +234,198 @@ impl gpui::Render for SettingsWindow {
 
         let ui_phase = self.state.read(cx).ui_phase;
         let ui_lang = self.state.read(cx).draft.ui_language;
+        let (update_state, update_dismissed) = {
+            let st = self.state.read(cx);
+            (st.update_state.clone(), st.update_banner_dismissed)
+        };
+        let update_banner: Option<AnyElement> = match update_state {
+            UpdateState::Available(u) if !update_dismissed => {
+                let st_dl = self.state.clone();
+                let st_later = self.state.clone();
+                let rel_url = u.release_url.clone();
+                Some(
+                    div()
+                        .w_full()
+                        .px_4()
+                        .py_2()
+                        .bg(palette.accent_soft)
+                        .border_b_1()
+                        .border_color(palette.accent)
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(palette.text_primary)
+                                .child(format!(
+                                    "Shadhin v{} is available (you have v{}).",
+                                    u.version,
+                                    env!("CARGO_PKG_VERSION")
+                                )),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .items_center()
+                                .gap_2()
+                                .child(action_button(
+                                    "upd-banner-download",
+                                    "Download & Update",
+                                    true,
+                                    &palette,
+                                    move |_, _, cx| {
+                                        st_dl.update(cx, |s, cx| s.download_available_update(cx));
+                                    },
+                                ))
+                                .child(action_button(
+                                    "upd-banner-notes",
+                                    "Release Notes",
+                                    false,
+                                    &palette,
+                                    move |_, _, _| open_url_in_browser(&rel_url),
+                                ))
+                                .child(action_button(
+                                    "upd-banner-later",
+                                    "Later",
+                                    false,
+                                    &palette,
+                                    move |_, _, cx| {
+                                        st_later.update(cx, |s, cx| s.dismiss_update_banner(cx));
+                                    },
+                                )),
+                        )
+                        .into_any_element(),
+                )
+            }
+            UpdateState::Downloading { update } => Some(
+                div()
+                    .w_full()
+                    .px_4()
+                    .py_2()
+                    .bg(palette.accent_soft)
+                    .border_b_1()
+                    .border_color(palette.accent)
+                    .text_xs()
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(palette.text_primary)
+                    .child(format!(
+                        "Downloading & verifying {} (SHA-256)...",
+                        update.asset_name
+                    ))
+                    .into_any_element(),
+            ),
+            UpdateState::ReadyToRestart { update, .. } => {
+                let st_apply = self.state.clone();
+                let btn_label = update.install_kind.action_button_label();
+                Some(
+                    div()
+                        .w_full()
+                        .px_4()
+                        .py_2()
+                        .bg(palette.bg_elevated)
+                        .border_b_1()
+                        .border_color(palette.success)
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(palette.text_primary)
+                                .child(format!(
+                                    "Shadhin v{} passed SHA-256 verification and is ready to install.",
+                                    update.version
+                                )),
+                        )
+                        .child(action_button(
+                            "upd-banner-restart",
+                            btn_label,
+                            true,
+                            &palette,
+                            move |_, _, cx| {
+                                st_apply.update(cx, |s, cx| s.restart_to_apply_update(cx));
+                            },
+                        ))
+                        .into_any_element(),
+                )
+            }
+            UpdateState::Checking { manual: true } => Some(
+                div()
+                    .w_full()
+                    .px_4()
+                    .py_2()
+                    .bg(palette.bg_elevated)
+                    .border_b_1()
+                    .border_color(palette.border)
+                    .text_xs()
+                    .text_color(palette.text_secondary)
+                    .child("Checking GitHub for the latest Shadhin release...")
+                    .into_any_element(),
+            ),
+            UpdateState::Error {
+                message,
+                manual: true,
+            } if !update_dismissed => {
+                let st_retry = self.state.clone();
+                let st_dismiss = self.state.clone();
+                Some(
+                    div()
+                        .w_full()
+                        .px_4()
+                        .py_2()
+                        .bg(palette.bg_elevated)
+                        .border_b_1()
+                        .border_color(palette.warning)
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(180.))
+                                .text_xs()
+                                .text_color(palette.warning)
+                                .child(message),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(action_button(
+                                    "upd-banner-retry",
+                                    "Retry",
+                                    false,
+                                    &palette,
+                                    move |_, _, cx| {
+                                        st_retry.update(cx, |s, cx| s.check_for_updates(true, cx));
+                                    },
+                                ))
+                                .child(action_button(
+                                    "upd-banner-dismiss",
+                                    "Dismiss",
+                                    false,
+                                    &palette,
+                                    move |_, _, cx| {
+                                        st_dismiss.update(cx, |s, cx| s.dismiss_update_banner(cx));
+                                    },
+                                )),
+                        )
+                        .into_any_element(),
+                )
+            }
+            _ => None,
+        };
         let vp_w = window.viewport_size().width / px(1.0);
         let sidebar_w = if vp_w < 840.0 { 196.0 } else { 232.0 };
         let header_border = shader.as_ref().and_then(|s| {
@@ -609,6 +802,7 @@ impl gpui::Render for SettingsWindow {
                     .flex()
                     .flex_col()
                     .child(header_hero)
+                    .when_some(update_banner, |el, banner| el.child(banner))
                     .child(tab_body)
                     .child(footer),
             )

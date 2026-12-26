@@ -6,6 +6,12 @@ use sha2::{Digest, Sha256};
 
 use crate::error::VoiceError;
 
+/// Canonical GitHub repository used by Shadhin's in-app updater.
+pub const DEFAULT_GITHUB_REPO: &str = "rihadjahanopu/shadhin";
+
+/// Maximum downloaded app installer/archive size allowed (200 MiB safety cap).
+pub const MAX_APP_UPDATE_BYTES: u64 = 200 * 1024 * 1024;
+
 /// Minimum plausible size for a compiled Shadhin executable binary (prevents HTML error pages
 /// or truncated responses from replacing a working install).
 pub const MIN_UPGRADE_BINARY_BYTES: usize = 256 * 1024;
@@ -61,6 +67,39 @@ pub fn parse_tag_from_redirect_location(location: &str) -> Option<String> {
         return None;
     }
     Some(tag.to_owned())
+}
+
+/// Builds the GitHub latest-release URL (redirects to `/releases/tag/vX.Y.Z` without API quota).
+pub fn latest_release_url(repo: &str) -> String {
+    format!("https://github.com/{repo}/releases/latest")
+}
+
+/// Parses a strict `MAJOR.MINOR.PATCH` tuple (optional leading `v`), rejecting pre-releases.
+pub fn parse_semver_tuple(tag: &str) -> Option<(u64, u64, u64)> {
+    let trimmed = tag.trim();
+    let stripped = trimmed.strip_prefix('v').unwrap_or(trimmed);
+    if stripped.is_empty() || stripped.contains('-') || stripped.contains('+') {
+        return None;
+    }
+    let mut parts = stripped.split('.');
+    let major = parts.next()?.parse::<u64>().ok()?;
+    let minor = parts.next()?.parse::<u64>().ok()?;
+    let patch = parts.next()?.parse::<u64>().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some((major, minor, patch))
+}
+
+/// Returns `true` strictly when `remote_tag` represents a newer stable SemVer than `local_ver`.
+pub fn is_remote_version_newer(local_ver: &str, remote_tag: &str) -> bool {
+    match (
+        parse_semver_tuple(local_ver),
+        parse_semver_tuple(remote_tag),
+    ) {
+        (Some(local), Some(remote)) => remote > local,
+        _ => false,
+    }
 }
 
 /// Builds the permanent GitHub URL resolving to the latest non-draft, non-prerelease asset.
@@ -138,6 +177,42 @@ pub fn is_local_file_up_to_date(
 pub fn verify_sha256_strict(bytes: &[u8], sha256_manifest: &str) -> Result<(), VoiceError> {
     let expected = parse_sha256_hex(sha256_manifest)?;
     let actual = sha256_hex(bytes);
+    if actual != expected {
+        return Err(VoiceError::IntegrityMismatch { expected, actual });
+    }
+    Ok(())
+}
+
+/// Streams a downloaded file on disk to verify its SHA-256 checksum (fail-closed) and,
+/// when `require_binary_magic` is set, checks minimum size and ELF/Mach-O/PE magic bytes.
+pub fn verify_file_sha256_and_magic(
+    path: &Path,
+    sha256_manifest: &str,
+    require_binary_magic: bool,
+) -> Result<(), VoiceError> {
+    let expected = parse_sha256_hex(sha256_manifest)?;
+    let meta = fs::metadata(path)?;
+    if meta.len() == 0 {
+        return Err(VoiceError::Config(
+            "Downloaded update artifact is empty".to_owned(),
+        ));
+    }
+    if require_binary_magic {
+        if meta.len() < MIN_UPGRADE_BINARY_BYTES as u64 {
+            return Err(VoiceError::Config(
+                "Downloaded executable failed minimum size check".to_owned(),
+            ));
+        }
+        let mut f = fs::File::open(path)?;
+        let mut head = [0u8; 4];
+        f.read_exact(&mut head)?;
+        if !is_valid_binary_magic(&head) {
+            return Err(VoiceError::Config(
+                "Downloaded executable failed ELF/Mach-O/PE magic header check".to_owned(),
+            ));
+        }
+    }
+    let actual = sha256_file_hex(path)?;
     if actual != expected {
         return Err(VoiceError::IntegrityMismatch { expected, actual });
     }
@@ -256,6 +331,26 @@ mod tests {
         let stale = format!("{}  shadhin-linux-x86_64.tar.gz\n", "0".repeat(64));
         assert!(!is_local_file_up_to_date(&bin_path, &stale).unwrap());
         assert!(is_local_file_up_to_date(&bin_path, "invalid").is_err());
+
+        // SemVer comparison guards & streaming file verification.
+        assert_eq!(parse_semver_tuple("v0.1.7"), Some((0, 1, 7)));
+        assert_eq!(parse_semver_tuple("0.1.6"), Some((0, 1, 6)));
+        assert_eq!(parse_semver_tuple("v0.1.7-beta.1"), None);
+        assert!(is_remote_version_newer("0.1.6", "v0.1.7"));
+        assert!(!is_remote_version_newer("0.1.7", "v0.1.7"));
+        assert!(!is_remote_version_newer("0.2.0", "v0.1.9"));
+        assert!(!is_remote_version_newer("0.1.6", "v0.1.7-rc.1"));
+        assert_eq!(
+            latest_release_url(DEFAULT_GITHUB_REPO),
+            "https://github.com/rihadjahanopu/shadhin/releases/latest"
+        );
+        assert!(verify_file_sha256_and_magic(&bin_path, &manifest, true).is_ok());
+        assert!(verify_file_sha256_and_magic(&bin_path, &stale, true).is_err());
+        let text_path = check_dir.join("notes.txt");
+        fs::write(&text_path, b"not-a-binary").unwrap();
+        let text_hash = sha256_hex(b"not-a-binary");
+        assert!(verify_file_sha256_and_magic(&text_path, &text_hash, false).is_ok());
+        assert!(verify_file_sha256_and_magic(&text_path, &text_hash, true).is_err());
         let _ = fs::remove_dir_all(&check_dir);
 
         assert_eq!(

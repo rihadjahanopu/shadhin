@@ -21,6 +21,7 @@ pub enum TrayAction {
     OpenVoiceTab,
     ToggleTopBar,
     OpenSettings,
+    CheckForUpdates,
     OpenAboutTab,
     ExitApp,
 }
@@ -36,6 +37,7 @@ pub struct TrayController {
     jatiya_item: CheckMenuItem,
     autocorrect_item: CheckMenuItem,
     topbar_toggle_item: MenuItem,
+    update_item: MenuItem,
     id_toggle_mode: MenuId,
     id_toggle_numeral: MenuId,
     id_toggle_voice: MenuId,
@@ -52,6 +54,7 @@ pub struct TrayController {
     id_open_voice: MenuId,
     id_toggle_topbar: MenuId,
     id_settings: MenuId,
+    id_update: MenuId,
     id_about: MenuId,
     id_exit: MenuId,
 }
@@ -114,6 +117,7 @@ impl TrayController {
         let voice_tab_item = MenuItem::new("Voice Typing & Anti-Hallucination...", true, None);
         let topbar_toggle_item = MenuItem::new(format_topbar_label(top_bar_visible), true, None);
         let settings_item = MenuItem::new("Options / Settings...", true, None);
+        let update_item = MenuItem::new("Check for Updates...", true, None);
         let about_item = MenuItem::new("About Shadhin...", true, None);
         let exit_item = MenuItem::new("Exit", true, None);
 
@@ -135,6 +139,7 @@ impl TrayController {
         let _ = menu.append(&PredefinedMenuItem::separator());
         let _ = menu.append(&topbar_toggle_item);
         let _ = menu.append(&settings_item);
+        let _ = menu.append(&update_item);
         let _ = menu.append(&about_item);
         let _ = menu.append(&PredefinedMenuItem::separator());
         let _ = menu.append(&exit_item);
@@ -155,6 +160,7 @@ impl TrayController {
         let id_open_voice = voice_tab_item.id().clone();
         let id_toggle_topbar = topbar_toggle_item.id().clone();
         let id_settings = settings_item.id().clone();
+        let id_update = update_item.id().clone();
         let id_about = about_item.id().clone();
         let id_exit = exit_item.id().clone();
 
@@ -177,6 +183,7 @@ impl TrayController {
             jatiya_item,
             autocorrect_item,
             topbar_toggle_item,
+            update_item,
             id_toggle_mode,
             id_toggle_numeral,
             id_toggle_voice,
@@ -193,6 +200,7 @@ impl TrayController {
             id_open_voice,
             id_toggle_topbar,
             id_settings,
+            id_update,
             id_about,
             id_exit,
         }
@@ -205,6 +213,10 @@ impl TrayController {
         } else {
             "Bengali Voice Typing (Dictate)"
         });
+    }
+
+    pub fn sync_update_status(&self, label: &str) {
+        self.update_item.set_text(label);
     }
 
     pub fn sync_numeral_mode(&self, ascii_digits: bool) {
@@ -291,6 +303,8 @@ impl TrayController {
                 out.push(TrayAction::ToggleTopBar);
             } else if id == &self.id_settings {
                 out.push(TrayAction::OpenSettings);
+            } else if id == &self.id_update {
+                out.push(TrayAction::CheckForUpdates);
             } else if id == &self.id_about {
                 out.push(TrayAction::OpenAboutTab);
             } else if id == &self.id_exit {
