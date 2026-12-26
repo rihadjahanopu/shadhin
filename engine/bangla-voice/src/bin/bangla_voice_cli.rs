@@ -315,10 +315,15 @@ fn run_live_listen(app_cfg: &bangla_core::AppConfig, flags: Vec<String>) -> Exit
             return ExitCode::FAILURE;
         }
     };
+    if let Err(err) = pipe.set_capture_sample_rate(capture.sample_rate()) {
+        eprintln!("Invalid microphone sample rate: {err}");
+        return ExitCode::FAILURE;
+    }
     let mut listening = true;
     println!(
-        "Bangla Voice Live Dictation active ({}).",
-        pipe.stats.runtime_note
+        "Bangla Voice Live Dictation active ({} @ {} Hz).",
+        pipe.stats.runtime_note,
+        capture.sample_rate()
     );
     println!(
         "  IME IPC   : {}",
@@ -347,6 +352,7 @@ fn run_live_listen(app_cfg: &bangla_core::AppConfig, flags: Vec<String>) -> Exit
                                 return ExitCode::FAILURE;
                             }
                         };
+                        let _ = pipe.set_capture_sample_rate(capture.sample_rate());
                         println!("\n[MIC ON] শুনছি...");
                     } else {
                         capture.stop();
@@ -358,6 +364,17 @@ fn run_live_listen(app_cfg: &bangla_core::AppConfig, flags: Vec<String>) -> Exit
         }
 
         if listening {
+            if capture.is_stopped() {
+                listening = false;
+                let msg = capture
+                    .last_error()
+                    .unwrap_or_else(|| "Microphone stream stopped unexpectedly".to_owned());
+                eprintln!("\n[MIC ERROR] {msg}");
+                if let Some(p) = ipc.as_mut() {
+                    p.publish(VoiceIpcOp::ClearPreedit, 0, "", 0);
+                }
+                continue;
+            }
             for chunk in capture.poll_chunks() {
                 if let Ok(events) = pipe.push_capture_audio(&chunk) {
                     for ev in events {

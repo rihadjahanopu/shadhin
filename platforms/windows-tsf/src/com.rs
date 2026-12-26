@@ -198,22 +198,15 @@ fn request_edit_session(context: &ITfContext, client_id: u32, session: &ITfEditS
 
 impl BanglaTextService_Impl {
     fn flush_voice_events_to_focused(&self) {
-        let (tm_opt, client_id, tracker, events) = {
-            let Ok(mut st) = self.inner.try_borrow_mut() else {
+        let (tm_opt, client_id, tracker) = {
+            let Ok(st) = self.inner.try_borrow() else {
                 return;
             };
-            let evs = st.voice_sub.poll_events();
-            if evs.is_empty() {
-                return;
-            }
-            (
-                st.thread_mgr.clone(),
-                st.client_id,
-                Rc::clone(&st.tracker),
-                evs,
-            )
+            (st.thread_mgr.clone(), st.client_id, Rc::clone(&st.tracker))
         };
 
+        // Resolve focus context BEFORE advancing `voice_sub.last_seq` so transient focus
+        // gaps in UWP/Electron hosts never silently drop committed voice utterances.
         let Some(tm) = tm_opt else {
             return;
         };
@@ -222,6 +215,17 @@ impl BanglaTextService_Impl {
         };
         let Ok(context) = (unsafe { doc.GetTop() }) else {
             return;
+        };
+
+        let events = {
+            let Ok(mut st) = self.inner.try_borrow_mut() else {
+                return;
+            };
+            let evs = st.voice_sub.poll_events();
+            if evs.is_empty() {
+                return;
+            }
+            evs
         };
 
         let comp_sink = self.to_interface::<ITfCompositionSink>();

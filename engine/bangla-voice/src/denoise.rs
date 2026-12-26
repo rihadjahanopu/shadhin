@@ -13,6 +13,7 @@ pub struct DenoiseFrameBatch {
 /// Real-time speech denoiser combining an 80 Hz Butterworth HPF with pure-Rust RNNoise (`nnnoiseless`).
 pub struct SpeechDenoiser {
     enabled: bool,
+    rnnoise_supported: bool,
     hpf: HighPassBiquad,
     state: Box<DenoiseState<'static>>,
     pending_48k: Vec<f32>,
@@ -22,6 +23,7 @@ impl SpeechDenoiser {
     pub fn new(enabled: bool, capture_rate_hz: usize) -> Self {
         Self {
             enabled,
+            rnnoise_supported: capture_rate_hz == 48_000,
             hpf: HighPassBiquad::new(capture_rate_hz as f32, 80.0),
             state: DenoiseState::new(),
             pending_48k: Vec::with_capacity(DenoiseState::FRAME_SIZE * 2),
@@ -51,7 +53,7 @@ impl SpeechDenoiser {
         let mut conditioned = samples.to_vec();
         self.hpf.process_in_place(&mut conditioned);
 
-        if !self.enabled {
+        if !self.enabled || !self.rnnoise_supported {
             let rms = compute_rms(&conditioned);
             return DenoiseFrameBatch {
                 samples_48k: conditioned,

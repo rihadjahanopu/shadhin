@@ -1,7 +1,6 @@
 use std::path::PathBuf;
-#[cfg(target_os = "linux")]
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 
 use bangla_core::{
     AppConfig, Dict, EmojiPrefs, Engine, LayoutKind, SkinTone, USER_OVERLAY_FST_FILENAME,
@@ -81,6 +80,89 @@ impl SettingsTab {
     }
 }
 
+enum VoiceWorkerCmd {
+    AudioChunk(Vec<f32>),
+    ApplyConfig(Box<AppConfig>),
+    FlushAndStop,
+}
+
+enum VoiceWorkerOut {
+    Events(Vec<VoicePipelineEvent>),
+    Stopped(Box<VoicePipeline>),
+}
+
+/// Runs `VoicePipeline` decoding off the GPUI UI thread so slow CPU inference never stalls
+/// the Top Bar, settings UI, or microphone polling loop.
+pub struct VoiceWorkerHandle {
+    tx: mpsc::SyncSender<VoiceWorkerCmd>,
+    rx: mpsc::Receiver<VoiceWorkerOut>,
+    stop_requested: Arc<AtomicBool>,
+}
+
+impl VoiceWorkerHandle {
+    fn spawn(pipeline: VoicePipeline) -> Result<Self, Box<VoicePipeline>> {
+        let (cmd_tx, cmd_rx) = mpsc::sync_channel::<VoiceWorkerCmd>(256);
+        let (out_tx, out_rx) = mpsc::channel::<VoiceWorkerOut>();
+        let stop_requested = Arc::new(AtomicBool::new(false));
+        let stop_bg = stop_requested.clone();
+        let handoff = Arc::new(Mutex::new(Some(pipeline)));
+        let handoff_bg = handoff.clone();
+        let spawned = std::thread::Builder::new()
+            .name("shadhin-voice-worker".to_owned())
+            .spawn(move || {
+                let Some(mut pipeline) = handoff_bg.lock().ok().and_then(|mut g| g.take()) else {
+                    return;
+                };
+                while let Ok(cmd) = cmd_rx.recv() {
+                    if stop_bg.load(Ordering::Acquire) {
+                        if let Ok(evs) = pipeline.flush()
+                            && !evs.is_empty()
+                        {
+                            let _ = out_tx.send(VoiceWorkerOut::Events(evs));
+                        }
+                        break;
+                    }
+                    match cmd {
+                        VoiceWorkerCmd::AudioChunk(chunk) => {
+                            if let Ok(evs) = pipeline.push_capture_audio(&chunk)
+                                && !evs.is_empty()
+                            {
+                                let _ = out_tx.send(VoiceWorkerOut::Events(evs));
+                            }
+                        }
+                        VoiceWorkerCmd::ApplyConfig(cfg) => {
+                            pipeline.apply_app_config(&cfg);
+                        }
+                        VoiceWorkerCmd::FlushAndStop => {
+                            if let Ok(evs) = pipeline.flush()
+                                && !evs.is_empty()
+                            {
+                                let _ = out_tx.send(VoiceWorkerOut::Events(evs));
+                            }
+                            break;
+                        }
+                    }
+                }
+                let _ = out_tx.send(VoiceWorkerOut::Stopped(Box::new(pipeline)));
+            });
+        if spawned.is_ok() {
+            Ok(Self {
+                tx: cmd_tx,
+                rx: out_rx,
+                stop_requested,
+            })
+        } else if let Some(recovered) = handoff.lock().ok().and_then(|mut g| g.take()) {
+            Err(Box::new(recovered))
+        } else {
+            Ok(Self {
+                tx: cmd_tx,
+                rx: out_rx,
+                stop_requested,
+            })
+        }
+    }
+}
+
 /// Shared application state synchronized across Settings, Top Bar, Layout Viewer, and Tray.
 pub struct AppState {
     pub config_dir: PathBuf,
@@ -108,6 +190,7 @@ pub struct AppState {
     pub emoji_prefs: EmojiPrefs,
     pub clipboard_history: ClipboardHistory,
     pub voice_pipeline: Option<VoicePipeline>,
+    pub voice_worker: Option<VoiceWorkerHandle>,
     pub voice_capture: Option<AudioCaptureHandle>,
     pub voice_ipc: Option<VoiceIpcPublisher>,
     pub voice_listening: bool,
@@ -181,6 +264,7 @@ impl AppState {
             emoji_prefs,
             clipboard_history: ClipboardHistory::new(),
             voice_pipeline,
+            voice_worker: None,
             voice_capture: None,
             voice_ipc,
             voice_listening: false,
@@ -387,6 +471,10 @@ impl AppState {
         self.playground_engine.apply_config(&self.saved);
         if let Some(vp) = self.voice_pipeline.as_mut() {
             vp.apply_app_config(&self.saved);
+        } else if let Some(worker) = self.voice_worker.as_ref() {
+            let _ = worker
+                .tx
+                .try_send(VoiceWorkerCmd::ApplyConfig(Box::new(self.saved.clone())));
         }
 
         if let Err(err) = save_config_dir(&self.config_dir, &self.saved) {
@@ -607,33 +695,55 @@ impl AppState {
         cx.notify();
     }
 
+    fn stop_voice_listening_internal(&mut self, clear_hint: bool) {
+        if let Some(mut cap) = self.voice_capture.take() {
+            cap.stop();
+        }
+        if let Some(worker) = self.voice_worker.as_ref() {
+            worker.stop_requested.store(true, Ordering::Release);
+            let _ = worker.tx.try_send(VoiceWorkerCmd::FlushAndStop);
+        } else if let Some(vp) = self.voice_pipeline.as_mut()
+            && let Ok(events) = vp.flush()
+        {
+            self.dispatch_voice_events(events);
+        }
+        if let Some(ipc) = self.voice_ipc.as_mut() {
+            ipc.publish(VoiceIpcOp::ClearPreedit, 0, "", 10_000);
+        }
+        self.voice_listening = false;
+        self.voice_rms = 0.0;
+        self.voice_partial.clear();
+        if clear_hint {
+            self.voice_abstain_hint = None;
+        }
+    }
+
     pub fn toggle_voice_listening(&mut self, cx: &mut Context<Self>) {
         if self.voice_listening {
-            if let Some(mut cap) = self.voice_capture.take() {
-                cap.stop();
-            }
-            if let Some(vp) = self.voice_pipeline.as_mut()
-                && let Ok(events) = vp.flush()
-            {
-                self.dispatch_voice_events(events);
-            }
-            if let Some(ipc) = self.voice_ipc.as_mut() {
-                ipc.publish(VoiceIpcOp::ClearPreedit, 0, "", 10_000);
-            }
-            self.voice_listening = false;
-            self.voice_rms = 0.0;
-            self.voice_partial.clear();
+            self.stop_voice_listening_internal(false);
             self.sync_tray();
             cx.notify();
             return;
         }
 
-        if let Some(vp) = self.voice_pipeline.as_mut() {
-            vp.reset();
-            vp.apply_app_config(&self.draft);
+        if self.voice_worker.is_some() {
+            self.voice_abstain_hint = Some("ভয়েস ইঞ্জিন বন্ধ হচ্ছে, এক মুহূর্ত অপেক্ষা করুন...".to_owned());
+            cx.notify();
+            return;
         }
+
         match AudioCaptureHandle::start(&self.draft.voice.mic_device) {
             Ok(cap) => {
+                let sample_rate = cap.sample_rate();
+                if let Some(mut vp) = self.voice_pipeline.take() {
+                    vp.reset();
+                    vp.apply_app_config(&self.draft);
+                    let _ = vp.set_capture_sample_rate(sample_rate);
+                    match VoiceWorkerHandle::spawn(vp) {
+                        Ok(worker) => self.voice_worker = Some(worker),
+                        Err(recovered) => self.voice_pipeline = Some(*recovered),
+                    }
+                }
                 self.voice_capture = Some(cap);
                 self.voice_listening = true;
                 self.voice_abstain_hint = None;
@@ -707,7 +817,9 @@ impl AppState {
                         Ok(msg) => {
                             self.status_message = Some(msg);
                             let dict = load_dict_with_overlay(&self.config_dir);
-                            self.voice_pipeline = VoicePipeline::new(&self.draft, dict).ok();
+                            if self.voice_worker.is_none() {
+                                self.voice_pipeline = VoicePipeline::new(&self.draft, dict).ok();
+                            }
                         }
                         Err(err) => {
                             self.status_message = Some(format!("Model download error: {err}"));
@@ -726,27 +838,64 @@ impl AppState {
             }
         }
 
-        if self.voice_listening {
-            self.ui_phase = (self.ui_phase + 0.014).rem_euclid(1.0);
-            let chunks = self
-                .voice_capture
-                .as_ref()
-                .map(AudioCaptureHandle::poll_chunks)
-                .unwrap_or_default();
-            if !chunks.is_empty() {
-                let mut collected = Vec::new();
-                if let Some(vp) = self.voice_pipeline.as_mut() {
-                    for ch in chunks {
-                        if let Ok(evs) = vp.push_capture_audio(&ch) {
-                            collected.extend(evs);
-                        }
+        let mut worker_events = Vec::new();
+        let mut returned_pipeline = None;
+        let mut worker_disconnected = false;
+        if let Some(worker) = self.voice_worker.as_ref() {
+            loop {
+                match worker.rx.try_recv() {
+                    Ok(VoiceWorkerOut::Events(evs)) => worker_events.extend(evs),
+                    Ok(VoiceWorkerOut::Stopped(vp)) => {
+                        returned_pipeline = Some(*vp);
+                        break;
+                    }
+                    Err(mpsc::TryRecvError::Empty) => break,
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        worker_disconnected = true;
+                        break;
                     }
                 }
-                if !collected.is_empty() {
-                    self.dispatch_voice_events(collected);
-                    changed = true;
-                }
+            }
+        }
+        if let Some(vp) = returned_pipeline {
+            self.voice_worker = None;
+            self.voice_pipeline = Some(vp);
+            changed = true;
+        } else if worker_disconnected {
+            self.voice_worker = None;
+            changed = true;
+        }
+        if !worker_events.is_empty() {
+            self.dispatch_voice_events(worker_events);
+            changed = true;
+        }
+
+        if self.voice_listening {
+            self.ui_phase = (self.ui_phase + 0.014).rem_euclid(1.0);
+            if let Some(cap) = self.voice_capture.as_ref()
+                && cap.is_stopped()
+            {
+                let err_msg = cap
+                    .last_error()
+                    .unwrap_or_else(|| "মাইক্রোফোন স্ট্রিম বন্ধ হয়ে গেছে".to_owned());
+                self.stop_voice_listening_internal(false);
+                self.voice_abstain_hint = Some(format!("মাইক্রোফোন ত্রুটি: {err_msg}"));
+                self.status_message = self.voice_abstain_hint.clone();
+                self.sync_tray();
+                changed = true;
             } else {
+                let chunks = self
+                    .voice_capture
+                    .as_ref()
+                    .map(AudioCaptureHandle::poll_chunks)
+                    .unwrap_or_default();
+                if !chunks.is_empty()
+                    && let Some(worker) = self.voice_worker.as_ref()
+                {
+                    for ch in chunks {
+                        let _ = worker.tx.try_send(VoiceWorkerCmd::AudioChunk(ch));
+                    }
+                }
                 changed = true;
             }
         }
@@ -961,10 +1110,7 @@ impl AppState {
             }
         }
         if stop_after {
-            self.voice_listening = false;
-            if let Some(mut cap) = self.voice_capture.take() {
-                cap.stop();
-            }
+            self.stop_voice_listening_internal(false);
             self.sync_tray();
         }
     }

@@ -236,8 +236,10 @@ impl VoicePipeline {
     }
 
     pub fn apply_app_config(&mut self, app_cfg: &AppConfig) {
+        let prev_rate = self.cfg.capture_sample_rate;
         let mut updated = VoiceEngineConfig::from_core_options(&app_cfg.voice);
         updated.models_dir = self.cfg.models_dir.clone();
+        updated.capture_sample_rate = prev_rate;
         let pack_changed = updated.active_model_pack != self.cfg.active_model_pack
             || updated.second_pass_verifier != self.cfg.second_pass_verifier;
         self.denoiser.set_enabled(updated.noise_suppression);
@@ -264,6 +266,22 @@ impl VoicePipeline {
 
     pub fn model_statuses(&self) -> Vec<ModelPackStatus> {
         inspect_all_packs(&self.cfg.models_dir)
+    }
+
+    /// Aligns the frontend HPF, denoiser, and resampler with the live microphone's sample rate.
+    pub fn set_capture_sample_rate(&mut self, sample_rate_hz: usize) -> Result<(), VoiceError> {
+        if sample_rate_hz == 0 {
+            return Err(VoiceError::Config(
+                "Capture sample rate must be positive".to_owned(),
+            ));
+        }
+        if sample_rate_hz == self.cfg.capture_sample_rate {
+            return Ok(());
+        }
+        self.resampler = VoiceResampler::new(sample_rate_hz, self.cfg.target_sample_rate)?;
+        self.denoiser = SpeechDenoiser::new(self.cfg.noise_suppression, sample_rate_hz);
+        self.cfg.capture_sample_rate = sample_rate_hz;
+        Ok(())
     }
 
     pub fn config(&self) -> &VoiceEngineConfig {

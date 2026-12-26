@@ -1,7 +1,7 @@
 use std::f32::consts::PI;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
 
 use rubato::audioadapter::Adapter;
@@ -277,9 +277,53 @@ pub fn list_input_devices() -> Vec<String> {
     vec!["System Default Microphone".to_owned()]
 }
 
-/// Live microphone capture handle yielding mono `48 kHz` `f32` frames cleanly.
+/// Returns `true` for transient/recoverable stream errors (like WASAPI buffer xruns or route
+/// changes) that must NOT permanently terminate live microphone capture.
+#[cfg(any(feature = "native-audio", target_os = "windows", target_os = "macos"))]
+pub(crate) fn is_recoverable_stream_error(kind: cpal::ErrorKind) -> bool {
+    matches!(
+        kind,
+        cpal::ErrorKind::Xrun | cpal::ErrorKind::DeviceChanged | cpal::ErrorKind::RealtimeDenied
+    )
+}
+
+#[cfg(any(feature = "native-audio", target_os = "windows", target_os = "macos"))]
+fn push_mono_samples<T, F>(
+    data: &[T],
+    channels: usize,
+    stop_cb: &AtomicBool,
+    tx: &mpsc::SyncSender<Vec<f32>>,
+    to_f32: F,
+) where
+    F: Fn(T) -> f32,
+    T: Copy,
+{
+    if stop_cb.load(Ordering::Acquire) {
+        return;
+    }
+    let ch = channels.max(1);
+    let mut mono = Vec::with_capacity(data.len() / ch + 1);
+    for frame in data.chunks(ch) {
+        let sum: f32 = frame
+            .iter()
+            .copied()
+            .map(|sample| {
+                let s = to_f32(sample);
+                if s.is_finite() { s } else { 0.0 }
+            })
+            .sum();
+        mono.push((sum / frame.len() as f32).clamp(-1.0, 1.0));
+    }
+    if !mono.is_empty() {
+        let _ = tx.try_send(mono);
+    }
+}
+
+/// Live microphone capture handle yielding mono `f32` frames at [`Self::sample_rate`] Hz cleanly.
 pub struct AudioCaptureHandle {
     stop_flag: Arc<AtomicBool>,
+    last_error: Arc<Mutex<Option<String>>>,
+    xrun_count: Arc<AtomicU64>,
     rx: mpsc::Receiver<Vec<f32>>,
     sample_rate: usize,
     worker: Option<JoinHandle<()>>,
@@ -292,24 +336,33 @@ impl AudioCaptureHandle {
     /// or native OS audio (`WASAPI` / `CoreAudio`) on Windows and macOS (`0` subprocesses).
     pub fn start(device_hint: &str) -> Result<Self, VoiceError> {
         let stop_flag = Arc::new(AtomicBool::new(false));
+        let last_error = Arc::new(Mutex::new(None));
+        let xrun_count = Arc::new(AtomicU64::new(0));
 
         #[cfg(any(target_os = "windows", target_os = "macos"))]
         {
-            Self::start_cpal(device_hint, stop_flag)
+            Self::start_cpal(device_hint, stop_flag, last_error, xrun_count)
         }
 
         #[cfg(not(any(target_os = "windows", target_os = "macos")))]
         {
             #[cfg(feature = "native-audio")]
-            if let Ok(handle) = Self::start_cpal(device_hint, stop_flag.clone()) {
+            if let Ok(handle) = Self::start_cpal(
+                device_hint,
+                stop_flag.clone(),
+                last_error.clone(),
+                xrun_count.clone(),
+            ) {
                 return Ok(handle);
             }
 
-            let (tx, rx) = mpsc::sync_channel::<Vec<f32>>(64);
+            let (tx, rx) = mpsc::sync_channel::<Vec<f32>>(256);
             let worker =
                 crate::pulse_wire::spawn_pulse_capture(device_hint, stop_flag.clone(), tx)?;
             Ok(Self {
                 stop_flag,
+                last_error,
+                xrun_count,
                 rx,
                 sample_rate: 48_000,
                 worker: Some(worker),
@@ -321,6 +374,21 @@ impl AudioCaptureHandle {
 
     pub fn sample_rate(&self) -> usize {
         self.sample_rate
+    }
+
+    /// Returns `true` if capture was stopped explicitly or terminated by a fatal stream error.
+    pub fn is_stopped(&self) -> bool {
+        self.stop_flag.load(Ordering::Acquire)
+    }
+
+    /// Returns the fatal stream error message, if capture stopped unexpectedly.
+    pub fn last_error(&self) -> Option<String> {
+        self.last_error.lock().ok().and_then(|g| g.clone())
+    }
+
+    /// Returns the number of recoverable buffer underruns/overruns tolerated during this session.
+    pub fn xrun_count(&self) -> u64 {
+        self.xrun_count.load(Ordering::Relaxed)
     }
 
     /// Drains all currently queued PCM chunks without blocking.
@@ -344,9 +412,14 @@ impl AudioCaptureHandle {
     }
 
     #[cfg(any(feature = "native-audio", target_os = "windows", target_os = "macos"))]
-    fn start_cpal(device_hint: &str, stop_flag: Arc<AtomicBool>) -> Result<Self, VoiceError> {
+    fn start_cpal(
+        device_hint: &str,
+        stop_flag: Arc<AtomicBool>,
+        last_error: Arc<Mutex<Option<String>>>,
+        xrun_count: Arc<AtomicU64>,
+    ) -> Result<Self, VoiceError> {
         use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-        let (tx, rx) = mpsc::sync_channel::<Vec<f32>>(64);
+        let (tx, rx) = mpsc::sync_channel::<Vec<f32>>(256);
         let host = cpal::default_host();
         let device = if !device_hint.is_empty() && device_hint != "System Default Microphone" {
             host.input_devices()
@@ -367,42 +440,78 @@ impl AudioCaptureHandle {
         let supported = device
             .default_input_config()
             .map_err(|e| VoiceError::Audio(e.to_string()))?;
+        let sample_format = supported.sample_format();
         let channels = supported.channels() as usize;
         let sample_rate = supported.sample_rate() as usize;
         let config: cpal::StreamConfig = supported.into();
-        let stop_cb = stop_flag.clone();
+
         let err_stop = stop_flag.clone();
-        let stream = device
-            .build_input_stream(
+        let err_slot = last_error.clone();
+        let err_xruns = xrun_count.clone();
+        let on_error = move |err: cpal::Error| {
+            if is_recoverable_stream_error(err.kind()) {
+                let n = err_xruns.fetch_add(1, Ordering::Relaxed) + 1;
+                if n == 1 || n.is_multiple_of(100) {
+                    eprintln!(
+                        "[bangla-voice] Recoverable audio glitch #{n} ({:?}): {err} (continuing capture)",
+                        err.kind()
+                    );
+                }
+                return;
+            }
+            eprintln!(
+                "[bangla-voice] Fatal audio capture stream error ({:?}): {err}",
+                err.kind()
+            );
+            if let Ok(mut guard) = err_slot.lock() {
+                *guard = Some(err.to_string());
+            }
+            err_stop.store(true, Ordering::Release);
+        };
+
+        let stop_cb = stop_flag.clone();
+        let stream = match sample_format {
+            cpal::SampleFormat::F32 => device.build_input_stream(
                 config,
                 move |data: &[f32], _| {
-                    if stop_cb.load(Ordering::Acquire) {
-                        return;
-                    }
-                    let mut mono = Vec::with_capacity(data.len() / channels.max(1) + 1);
-                    for frame in data.chunks(channels.max(1)) {
-                        let sum: f32 = frame
-                            .iter()
-                            .copied()
-                            .map(|s| if s.is_finite() { s } else { 0.0 })
-                            .sum();
-                        mono.push((sum / frame.len() as f32).clamp(-1.0, 1.0));
-                    }
-                    let _ = tx.try_send(mono);
+                    push_mono_samples(data, channels, &stop_cb, &tx, |s| s);
                 },
-                move |err| {
-                    eprintln!("[bangla-voice] Audio capture stream error: {err}");
-                    err_stop.store(true, Ordering::Release);
-                },
+                on_error,
                 None,
-            )
-            .map_err(|e| VoiceError::Audio(e.to_string()))?;
+            ),
+            cpal::SampleFormat::I16 => device.build_input_stream(
+                config,
+                move |data: &[i16], _| {
+                    push_mono_samples(data, channels, &stop_cb, &tx, |s| f32::from(s) / 32_768.0);
+                },
+                on_error,
+                None,
+            ),
+            cpal::SampleFormat::U16 => device.build_input_stream(
+                config,
+                move |data: &[u16], _| {
+                    push_mono_samples(data, channels, &stop_cb, &tx, |s| {
+                        (f32::from(s) - 32_768.0) / 32_768.0
+                    });
+                },
+                on_error,
+                None,
+            ),
+            other => {
+                return Err(VoiceError::Audio(format!(
+                    "Unsupported microphone sample format: {other:?}"
+                )));
+            }
+        }
+        .map_err(|e| VoiceError::Audio(e.to_string()))?;
         stream
             .play()
             .map_err(|e| VoiceError::Audio(e.to_string()))?;
 
         Ok(Self {
             stop_flag,
+            last_error,
+            xrun_count,
             rx,
             sample_rate,
             worker: None,
@@ -414,5 +523,24 @@ impl AudioCaptureHandle {
 impl Drop for AudioCaptureHandle {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+#[cfg(all(
+    test,
+    any(feature = "native-audio", target_os = "windows", target_os = "macos")
+))]
+mod tests {
+    use super::is_recoverable_stream_error;
+    use cpal::ErrorKind;
+
+    #[test]
+    fn stream_xruns_and_route_changes_do_not_kill_capture() {
+        assert!(is_recoverable_stream_error(ErrorKind::Xrun));
+        assert!(is_recoverable_stream_error(ErrorKind::DeviceChanged));
+        assert!(is_recoverable_stream_error(ErrorKind::RealtimeDenied));
+        assert!(!is_recoverable_stream_error(ErrorKind::DeviceNotAvailable));
+        assert!(!is_recoverable_stream_error(ErrorKind::PermissionDenied));
+        assert!(!is_recoverable_stream_error(ErrorKind::StreamInvalidated));
     }
 }
