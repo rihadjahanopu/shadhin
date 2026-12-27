@@ -602,7 +602,7 @@ dependencies = [
 
 [[package]]
 name = "bangla-core"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "bitflags 2.13.2",
  "criterion",
@@ -615,7 +615,7 @@ dependencies = [
 
 [[package]]
 name = "bangla-dict-builder"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "bangla-core",
  "fst",
@@ -625,7 +625,7 @@ dependencies = [
 
 [[package]]
 name = "bangla-ffi"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "bangla-core",
  "bitflags 2.13.2",
@@ -633,7 +633,7 @@ dependencies = [
 
 [[package]]
 name = "bangla-gui"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "anyhow",
  "bangla-core",
@@ -648,7 +648,7 @@ dependencies = [
 
 [[package]]
 name = "bangla-gui-support"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "anyhow",
  "bangla-core",
@@ -664,7 +664,7 @@ dependencies = [
 
 [[package]]
 name = "bangla-ibus"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "bangla-core",
  "futures-lite",
@@ -674,7 +674,7 @@ dependencies = [
 
 [[package]]
 name = "bangla-voice"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "bangla-core",
  "bzip2-rs",
@@ -701,7 +701,7 @@ dependencies = [
 
 [[package]]
 name = "bangla-wayland"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "bangla-core",
  "thiserror 2.0.21",
@@ -712,7 +712,7 @@ dependencies = [
 
 [[package]]
 name = "bangla-windows-tsf"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "bangla-core",
  "windows 0.62.2",

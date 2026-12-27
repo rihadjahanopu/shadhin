@@ -2,6 +2,41 @@
 
 All notable changes to Shadhin will be documented in this file.
 
+## [0.1.9] - 2026-12-27
+
+### Added
+
+- **Interactive Avro Phonetic Learning Studio (`core/bangla-core/src/phonetic/guide.rs`, `platforms/bangla-gui/src/tabs/avro_guide.rs`)**:
+  - Added the 11th Settings tab (`Avro Guide` / `অভ্র শেখা ও রুল`, `LRN`) with universal search, Live Try-It Bar, 4 sub-views, and a 238-conjunct browser featuring 6 category filters and progressive pagination (`48 -> +60 -> Show All`).
+- **Dynamic AutoCorrect Snippet Presets (`platforms/bangla-gui/src/tabs/autocorrect.rs`)**:
+  - Added a **Dynamic Date & Time Snippets (Local Time)** card with live previews and 5 one-click presets (`dt`, `today`, `tm`, `tmbn`, `yr`), clear trigger usage guidance, and **Apply** / **OK** activation reminders.
+- **Dual-Theme Docs Visuals, Bengali README & ADRs**:
+  - Added 9 dual-theme SVG 1.1 assets under `data/assets/`, `README.bn.md`, `scripts/sync_readme.py` (`docs-sync` / `docs-check`), `.github/workflows/docs-check.yml`, and ADR-0005 / ADR-0006.
+
+### Changed
+
+- **Instant Tray Startup & Lazy Subsystem Loading (`platforms/bangla-gui`, `platforms/bangla-gui-support`)**:
+  - Registered the OS system tray immediately with cached RGBA icons (`OnceLock`), deferred heavy GPU/mic/voice model loading off the UI thread, cached `voice_model_statuses`, and shared `cached_dict`.
+- **Release Optimization & Lower Idle Overhead (`Cargo.toml`, `core/bangla-core`, `platforms/bangla-gui`)**:
+  - Enabled `lto = "fat"`, `strip = true`, and cold-crate `opt-level = "s"` (keeping `panic = "unwind"` and `overflow-checks = true`), deduplicated `resvg` (`0.51 -> 0.49`), switched phonetic rule lookup to `O(1)` first-byte buckets, avoided prediction clones, and switched tray polling to an adaptive `200 ms` idle / `30 ms` active loop.
+- **Documentation & Governance Refresh**:
+  - Updated `README.md`, `ROADMAP.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, `SUPPORT.md`, `CONTRIBUTING.md`, issue/PR templates, and platform READMEs.
+
+### Fixed
+
+- **Cross-OS Local Timezone & Bengali Digit Preservation for Snippets (`core/bangla-core`, `platforms/windows-tsf`, `platforms/bangla-gui`)**:
+  - Added local UTC offset synchronization across Windows (`GetTimeZoneInformation`), Linux (`IBus`, `Wayland`, `Fcitx5`, GUI), and macOS (`IMK`, GUI) using a pure-Rust bounds-checked TZif v2/v3/v4 `/etc/localtime` parser in `bangla-core` (60 s throttled, zero `unsafe`).
+  - Preserved Bengali digits for `{date_bn}` / `{time_bn}` AutoCorrect hits (including trailing punctuation) even when `NumeralMode::Ascii` is active.
+  - Updated `(UTC)` labels to `(Local Time)` / `(লোকাল টাইম)` in `avro_guide.rs` and `README.md`, and documented the 5 one-click presets (`dt`, `today`, `tm`, `tmbn`, `yr`).
+- **Docs Lint & Platform README Accuracy**:
+  - Resolved all `markdownlint-cli2` errors in `README.md` and `README.bn.md`, and corrected platform activation filenames in `linux-ibus` and `macos-imk` READMEs.
+
+### Security
+
+- **Patched `zbus 6.6.0 -> 6.9.0` (`Cargo.lock`)**:
+  - Upgraded `zbus` 6.x (`zbus_macros 6.9.0`, `zruntime 0.2.5`, `zocket 0.2.2`) to resolve `RUSTSEC-2026-0724` in the `notify-rust` dependency tree.
+  - Tracked a temporary documented `RUSTSEC-2026-0724` exception in `.cargo/audit.toml` and `deny.toml` for upstream transitive `zbus 5.19.0` (`accesskit_unix`, `atspi`, `ashpd`, `oo7`, `ksni`, `bangla-ibus`) until upstream migrates to `zbus >= 6.9.0` or backports a `5.x` fix.
+
 ## [0.1.8] - 2026-12-27
 
 ### Added
