@@ -59,7 +59,11 @@ pub use smart_cache::{
     MAX_LEARNED_ROMAN_PICKS, MAX_LEARNED_TRIGRAMS, MAX_LEARNED_UNIGRAMS, SMART_CACHE_FILENAME,
     SMART_CACHE_LEGACY_MAGIC, SMART_CACHE_MAGIC,
 };
-pub use snippets::{expand_snippet_placeholders, to_ascii_digits, to_bengali_digits};
+pub use snippets::{
+    expand_snippet_placeholders, expand_snippet_placeholders_with_offset, local_utc_offset_secs,
+    parse_tzif_utc_offset_at, set_local_utc_offset_secs, sync_unix_local_timezone_offset,
+    to_ascii_digits, to_bengali_digits,
+};
 pub use voice_ipc::{
     default_voice_ipc_dir, publish_live_ime_status, publish_live_ime_status_full,
     publish_live_ime_status_full_to_dir, read_live_ime_status, read_live_ime_status_full,

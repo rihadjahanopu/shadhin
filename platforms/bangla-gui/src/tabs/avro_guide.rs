@@ -1474,9 +1474,9 @@ fn render_rules_view(
         .child(
             section_card(
                 if bn {
-                    "ডাইনামিক AutoCorrect স্নিপেট টোকেন (UTC)"
+                    "ডাইনামিক AutoCorrect স্নিপেট টোকেন (লোকাল টাইম)"
                 } else {
-                    "Dynamic AutoCorrect Snippet Placeholders (UTC)"
+                    "Dynamic AutoCorrect Snippet Placeholders (Local Time)"
                 },
                 None,
                 palette,

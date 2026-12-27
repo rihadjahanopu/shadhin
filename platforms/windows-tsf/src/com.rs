@@ -20,6 +20,7 @@ use windows::Win32::Foundation::{
 use windows::Win32::System::Com::{
     CoCreateInstance, IClassFactory, IClassFactory_Impl, CLSCTX_INPROC_SERVER,
 };
+use windows::Win32::System::Time::{GetTimeZoneInformation, TIME_ZONE_INFORMATION};
 use windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState;
 use windows::Win32::UI::TextServices::{
     CLSID_TF_CategoryMgr, IEnumTfDisplayAttributeInfo, IEnumTfDisplayAttributeInfo_Impl,
@@ -93,8 +94,23 @@ unsafe extern "system" fn voice_poll_timer_proc(
     }
 }
 
+/// Reads the current Windows local UTC offset without allocating or writing state.
+fn sync_local_timezone_offset() {
+    let mut tzi = TIME_ZONE_INFORMATION::default();
+    let mode = unsafe { GetTimeZoneInformation(&mut tzi) };
+    let effective_bias_min = match mode {
+        0 => tzi.Bias,
+        1 => tzi.Bias.saturating_add(tzi.StandardBias),
+        2 => tzi.Bias.saturating_add(tzi.DaylightBias),
+        _ => return,
+    };
+    let utc_offset_secs = effective_bias_min.saturating_mul(-60);
+    bangla_core::set_local_utc_offset_secs(utc_offset_secs);
+}
+
 impl TextServiceState {
     fn new(hinstance: HINSTANCE) -> Self {
+        sync_local_timezone_offset();
         #[cfg(not(test))]
         let engine = Engine::with_os_adapter_defaults();
         #[cfg(test)]
@@ -117,6 +133,7 @@ impl TextServiceState {
     }
 
     fn reload_config_readonly(&mut self) {
+        sync_local_timezone_offset();
         self.engine
             .reload_default_config_if_changed(&mut self.last_config_mtime);
         if let Some(popup) = &self.popup {

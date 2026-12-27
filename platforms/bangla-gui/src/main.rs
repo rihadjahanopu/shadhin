@@ -49,7 +49,42 @@ fn attach_parent_console_if_needed() {
     }
 }
 
+#[cfg(target_os = "windows")]
+fn sync_local_timezone_offset() {
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct TimeZoneInformation {
+        bias: i32,
+        standard_name: [u16; 32],
+        standard_date: [u16; 8],
+        standard_bias: i32,
+        daylight_name: [u16; 32],
+        daylight_date: [u16; 8],
+        daylight_bias: i32,
+    }
+    const _: () = assert!(std::mem::size_of::<TimeZoneInformation>() == 172);
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetTimeZoneInformation(lp_time_zone_information: *mut TimeZoneInformation) -> u32;
+    }
+    let mut tzi = TimeZoneInformation::default();
+    let mode = unsafe { GetTimeZoneInformation(&mut tzi) };
+    let effective_bias_min = match mode {
+        0 => tzi.bias,
+        1 => tzi.bias.saturating_add(tzi.standard_bias),
+        2 => tzi.bias.saturating_add(tzi.daylight_bias),
+        _ => return,
+    };
+    bangla_core::set_local_utc_offset_secs(effective_bias_min.saturating_mul(-60));
+}
+
+#[cfg(not(windows))]
+fn sync_local_timezone_offset() {
+    bangla_core::sync_unix_local_timezone_offset();
+}
+
 fn main() {
+    sync_local_timezone_offset();
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--version" || a == "-V") {
         #[cfg(all(target_os = "windows", not(debug_assertions)))]

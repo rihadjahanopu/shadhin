@@ -291,6 +291,7 @@ impl Engine {
             return;
         }
         self.sync_live_ipc = true;
+        crate::snippets::sync_unix_local_timezone_offset();
         migrate_legacy_config_if_needed();
         let cfg = default_config_dir()
             .map(|d| load_config_dir(&d))
@@ -762,6 +763,7 @@ impl Engine {
         if cfg!(test) {
             return false;
         }
+        crate::snippets::sync_unix_local_timezone_offset();
         let reloaded = if let Some(dir) = default_config_dir() {
             self.reload_from_dir_if_changed(&dir, last_mtime)
         } else {
@@ -1627,11 +1629,18 @@ impl Engine {
             eff_opts.dictionary_prediction = false;
         }
 
-        let mut cands = if !stem_buf.is_empty() {
+        let (mut cands, autocorrect_hit) = if !stem_buf.is_empty() {
             self.compute_ranked_candidates_for(&stem_buf, max_cands, eff_opts)
         } else {
-            Vec::new()
+            (Vec::new(), None)
         };
+        let preserved_ac = autocorrect_hit.map(|hit| {
+            if punct_tail.is_empty() {
+                hit
+            } else {
+                format!("{hit}{punct_tail}")
+            }
+        });
         if !punct_tail.is_empty() {
             if cands.is_empty() {
                 cands.push(
@@ -1672,9 +1681,15 @@ impl Engine {
         };
         let primary_or_best = if self.config.numeral_mode == NumeralMode::Ascii {
             for c in &mut cands {
-                *c = to_ascii_digits(c);
+                if preserved_ac.as_deref() != Some(c.as_str()) {
+                    *c = to_ascii_digits(c);
+                }
             }
-            to_ascii_digits(&primary_or_best)
+            if preserved_ac.as_deref() == Some(primary_or_best.as_str()) {
+                primary_or_best
+            } else {
+                to_ascii_digits(&primary_or_best)
+            }
         } else {
             primary_or_best
         };
@@ -1692,7 +1707,7 @@ impl Engine {
         raw_stem: &str,
         max_cands: usize,
         opts: PhoneticOptions,
-    ) -> Vec<String> {
+    ) -> (Vec<String>, Option<String>) {
         let now = current_unix_secs();
         let scored_cands = self.transliterator.scored_candidates_with_context(
             raw_stem,
@@ -1733,7 +1748,7 @@ impl Engine {
         let prev1 =
             (!self.prev_committed_word.is_empty()).then_some(self.prev_committed_word.as_str());
 
-        rank_scored_phonetic_candidates(ScoredGuessInput {
+        let ranked = rank_scored_phonetic_candidates(ScoredGuessInput {
             raw_buffer: raw_stem,
             scored_candidates: scored_cands,
             dict: &self.dict,
@@ -1748,7 +1763,8 @@ impl Engine {
             opts,
             max_candidates: max_cands,
             now_secs: now,
-        })
+        });
+        (ranked, autocorrect_hit)
     }
 
     fn record_committed_word_with_weight(&mut self, word: &str, ends_sentence: bool, weight: f32) {

@@ -1131,3 +1131,58 @@ fn speculative_typos_prefixes_recent_picks_and_user_dict_never_hijack_literal_in
     assert_eq!(lit_eng.preedit(), "বনাগ্লা");
     assert!(lit_eng.candidates().iter().skip(1).any(|c| c == "বাংলা"));
 }
+
+#[test]
+fn autocorrect_dynamic_snippets_preserve_bengali_digits_under_ascii_numeral_mode() {
+    use bangla_core::{
+        current_unix_secs, expand_snippet_placeholders, expand_snippet_placeholders_with_offset,
+        NumeralMode,
+    };
+
+    // 1. Explicit local timezone offset (UTC+06:00) rolls both time and midnight date accurately.
+    let late_utc = 1_798_322_400; // 2026-12-26 22:00:00 UTC -> 2026-12-27 04:00:00 +06:00
+    assert_eq!(
+        expand_snippet_placeholders_with_offset(
+            "{date} {date_bn} {time} {time_bn} {year}",
+            late_utc,
+            21_600
+        ),
+        "2026-12-27 ২৭ ডিসেম্বর ২০২৬ 04:00 ০৪:০০ 2026"
+    );
+
+    // 2. Under NumeralMode::Ascii, AutoCorrect templates using `{date_bn}` / `{time_bn}` must keep
+    //    their Bengali digits intact on preedit, candidate #1, and Space commit (including punctuation tail).
+    let mut cfg = AppConfig::default();
+    cfg.phonetic.auto_correct = true;
+    cfg.numeral_mode = NumeralMode::Ascii;
+    cfg.autocorrect_rules = vec![
+        ("today".to_owned(), "আজ {date_bn}".to_owned()),
+        ("tmbn".to_owned(), "{time_bn}".to_owned()),
+        ("tm".to_owned(), "{time}".to_owned()),
+        ("dt".to_owned(), "{date}".to_owned()),
+    ];
+    let mut eng = Engine::new();
+    eng.apply_config(&cfg);
+
+    let now = current_unix_secs();
+    let expected_today = expand_snippet_placeholders("আজ {date_bn}", now);
+    let committed_today = type_str(&mut eng, "today ");
+    assert_eq!(
+        committed_today,
+        format!("{expected_today} "),
+        "today should expand cleanly and keep Bengali digits under NumeralMode::Ascii"
+    );
+    assert!(
+        !committed_today.chars().any(|c| c.is_ascii_digit()),
+        "Bengali date snippet must not be downgraded to ASCII digits: {committed_today:?}"
+    );
+
+    eng.reset();
+    let expected_tmbn = expand_snippet_placeholders("{time_bn}", current_unix_secs());
+    let committed_tmbn_punct = type_str(&mut eng, "tmbn, ");
+    assert_eq!(
+        committed_tmbn_punct,
+        format!("{expected_tmbn}, "),
+        "trailing punctuation must still preserve Bengali digits for AutoCorrect hit"
+    );
+}

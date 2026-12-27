@@ -1,6 +1,6 @@
 use bangla_core::{
-    autocorrect_from_tsv, autocorrect_to_tsv, builtin_shortcuts, user_words_from_tsv,
-    user_words_to_tsv,
+    autocorrect_from_tsv, autocorrect_to_tsv, builtin_shortcuts, current_unix_secs,
+    expand_snippet_placeholders, user_words_from_tsv, user_words_to_tsv,
 };
 use gpui::{AnyElement, ClipboardItem, Entity, SharedString, Window, div, prelude::*, px};
 
@@ -613,6 +613,87 @@ pub fn render_autocorrect_tab(
             )),
     );
 
+    let now_secs = current_unix_secs();
+    let mut snippet_previews = div().w_full().flex().flex_wrap().gap_2();
+    for tok in ["{date}", "{date_bn}", "{time}", "{time_bn}", "{year}"] {
+        let preview = expand_snippet_placeholders(tok, now_secs);
+        snippet_previews = snippet_previews.child(
+            div()
+                .px_2p5()
+                .py_1()
+                .rounded_md()
+                .bg(palette.bg_elevated)
+                .border_1()
+                .border_color(palette.border)
+                .text_xs()
+                .font_family(ui_font.clone())
+                .text_color(palette.text_primary)
+                .child(format!("{tok} -> {preview}")),
+        );
+    }
+    let mut preset_row = div().w_full().flex().flex_wrap().gap_2();
+    for (idx, &(trigger, template)) in [
+        ("dt", "{date}"),
+        ("today", "আজ {date_bn}"),
+        ("tm", "{time}"),
+        ("tmbn", "{time_bn}"),
+        ("yr", "{year}"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let already_added = draft
+            .autocorrect_rules
+            .iter()
+            .any(|(k, v)| k == trigger && v == template);
+        let st = state.clone();
+        let trig = trigger.to_owned();
+        let tmpl = template.to_owned();
+        let label = if already_added {
+            format!("✓ {trigger} -> {template}")
+        } else {
+            format!("+ {trigger} -> {template}")
+        };
+        preset_row = preset_row.child(action_button(
+            format!("ac-snippet-preset-{idx}"),
+            label,
+            !already_added,
+            palette,
+            move |_, _, cx| {
+                st.update(cx, |s, cx| {
+                    let exists = s.draft.autocorrect_rules.iter().any(|(k, _)| k == &trig);
+                    if !exists
+                        && s.draft.autocorrect_rules.len() >= bangla_core::MAX_AUTOCORRECT_RULES
+                    {
+                        s.status_message = Some(format!(
+                            "AutoCorrect rule limit reached ({}). Remove an entry first.",
+                            bangla_core::MAX_AUTOCORRECT_RULES
+                        ));
+                        cx.notify();
+                        return;
+                    }
+                    s.draft.autocorrect_rules.retain(|(k, _)| k != &trig);
+                    s.draft
+                        .autocorrect_rules
+                        .insert(0, (trig.clone(), tmpl.clone()));
+                    s.status_message = Some(format!(
+                        "Added '{trig}' -> '{tmpl}'. Click Apply or OK below to activate."
+                    ));
+                    cx.notify();
+                });
+            },
+        ));
+    }
+    let snippet_card = section_card(
+        "Dynamic Date & Time Snippets (Local Time)",
+        Some(
+            "Type a short Roman trigger (e.g. `tm` + Space) in Bangla mode — never type `{time}` directly. Click a preset below, then click Apply or OK.",
+        ),
+        palette,
+    )
+    .child(snippet_previews)
+    .child(preset_row);
+
     div()
         .w_full()
         .min_w_0()
@@ -620,6 +701,7 @@ pub fn render_autocorrect_tab(
         .flex_col()
         .gap_4()
         .child(master_card)
+        .child(snippet_card)
         .child(table_card)
         .child(user_dict_card)
         .child(overlay_fst_card)
