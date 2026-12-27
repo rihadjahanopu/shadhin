@@ -46,8 +46,12 @@ pub use layout::{
 };
 pub use numwords::{number_to_bengali_words, parse_and_spell_bengali_number};
 pub use phonetic::{
-    builtin_shortcuts, classify_codemix, normalize_voice_orthography, rescore_asr_sentence,
-    rescore_asr_word, AsrSentenceRescore, AsrWordCorrection, CodeMixKind, PhoneticTransliterator,
+    builtin_shortcuts, classify_codemix, normalize_voice_orthography, productive_suffixes,
+    rescore_asr_sentence, rescore_asr_word, AsrSentenceRescore, AsrWordCorrection,
+    CaseContrastEntry, CodeMixKind, ConsonantGroup, ConsonantKeyEntry, ContextRuleCard,
+    MistakeTrickEntry, PhoneticTransliterator, PracticeDrill, SpecialSignEntry, StarterWordEntry,
+    VowelGuideEntry, CASE_CONTRASTS, CONSONANT_GROUPS, CONTEXT_RULES, MISTAKE_TRICKS,
+    PRACTICE_DRILLS, SPECIAL_SIGNS, STARTER_WORDS, VOWEL_GUIDE,
 };
 pub use smart_cache::{
     current_unix_secs, decayed_score_at, is_learnable_roman_key, is_learnable_token, LearnedEntry,

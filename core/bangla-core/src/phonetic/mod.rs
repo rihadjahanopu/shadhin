@@ -1,6 +1,7 @@
 mod beam;
 mod codemix;
 mod confusion;
+pub mod guide;
 mod shortcuts;
 mod suffix;
 mod typo;
@@ -10,7 +11,14 @@ pub use confusion::{
     normalize_voice_orthography, rescore_asr_sentence, rescore_asr_word, AsrSentenceRescore,
     AsrWordCorrection,
 };
+pub use guide::{
+    CaseContrastEntry, ConsonantGroup, ConsonantKeyEntry, ContextRuleCard, MistakeTrickEntry,
+    PracticeDrill, SpecialSignEntry, StarterWordEntry, VowelGuideEntry, CASE_CONTRASTS,
+    CONSONANT_GROUPS, CONTEXT_RULES, MISTAKE_TRICKS, PRACTICE_DRILLS, SPECIAL_SIGNS, STARTER_WORDS,
+    VOWEL_GUIDE,
+};
 pub use shortcuts::builtin_shortcuts;
+pub use suffix::productive_suffixes;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;

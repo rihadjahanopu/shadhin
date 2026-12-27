@@ -1,4 +1,5 @@
 pub mod autocorrect;
+pub mod avro_guide;
 pub mod emoji;
 pub mod fixed;
 pub mod general;

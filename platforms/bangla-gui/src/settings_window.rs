@@ -13,6 +13,11 @@ pub struct SettingsWindow {
     state: Entity<AppState>,
     ui_font_field: Entity<TextField>,
     phonetic_test_input: Entity<TextField>,
+    guide_search: Entity<TextField>,
+    guide_playground: Entity<TextField>,
+    guide_subtab: tabs::avro_guide::AvroGuideSubTab,
+    guide_conjunct_filter: tabs::avro_guide::ConjunctFilter,
+    guide_conjunct_limit: usize,
     fixed_test_input: Entity<TextField>,
     ac_roman: Entity<TextField>,
     ac_bangla: Entity<TextField>,
@@ -37,6 +42,15 @@ impl SettingsWindow {
             cx.new(|cx| TextField::new(initial_font, "Font family (e.g. Noto Sans Bengali)", cx));
         let phonetic_test_input =
             cx.new(|cx| TextField::new("amar sOnar bangla", "Type Roman Bangla to test...", cx));
+        let guide_search = cx.new(|cx| {
+            TextField::new(
+                "",
+                "Search keys, rules, shortcuts, or conjuncts (kkh, ক্ষ, rZ, Omor)...",
+                cx,
+            )
+        });
+        let guide_playground = cx
+            .new(|cx| TextField::new("amar sOnar bangla.", "Type Roman Bangla to practice...", cx));
         let fixed_test_input = cx.new(|cx| TextField::new("ik", "Type Probhat/Jatiya keys...", cx));
         let ac_roman = cx.new(|cx| TextField::new("", "e.g. brb", cx));
         let ac_bangla = cx.new(|cx| TextField::new("", "e.g. এখনি আসছি", cx));
@@ -84,6 +98,8 @@ impl SettingsWindow {
 
         for watched in [
             &phonetic_test_input,
+            &guide_search,
+            &guide_playground,
             &fixed_test_input,
             &ac_filter,
             &spell_input,
@@ -103,6 +119,11 @@ impl SettingsWindow {
             state,
             ui_font_field,
             phonetic_test_input,
+            guide_search,
+            guide_playground,
+            guide_subtab: tabs::avro_guide::AvroGuideSubTab::QuickStart,
+            guide_conjunct_filter: tabs::avro_guide::ConjunctFilter::All,
+            guide_conjunct_limit: 48,
             fixed_test_input,
             ac_roman,
             ac_bangla,
@@ -142,6 +163,47 @@ impl SettingsWindow {
                 window,
                 cx,
             ),
+            SettingsTab::AvroGuide => {
+                let win_sub = cx.entity();
+                let win_cat = cx.entity();
+                let win_lim = cx.entity();
+                tabs::avro_guide::render_avro_guide_tab(
+                    &self.state,
+                    tabs::avro_guide::AvroGuideFields {
+                        search: &self.guide_search,
+                        playground: &self.guide_playground,
+                        subtab: self.guide_subtab,
+                        conjunct_filter: self.guide_conjunct_filter,
+                        conjunct_limit: self.guide_conjunct_limit,
+                    },
+                    tabs::avro_guide::AvroGuideCallbacks {
+                        on_subtab: move |sub: tabs::avro_guide::AvroGuideSubTab,
+                                         cx: &mut gpui::App| {
+                            win_sub.update(cx, |this, cx| {
+                                this.guide_subtab = sub;
+                                cx.notify();
+                            });
+                        },
+                        on_conjunct_filter:
+                            move |cat: tabs::avro_guide::ConjunctFilter, cx: &mut gpui::App| {
+                                win_cat.update(cx, |this, cx| {
+                                    this.guide_conjunct_filter = cat;
+                                    this.guide_conjunct_limit = 48;
+                                    cx.notify();
+                                });
+                            },
+                        on_conjunct_limit: move |lim: usize, cx: &mut gpui::App| {
+                            win_lim.update(cx, |this, cx| {
+                                this.guide_conjunct_limit = lim;
+                                cx.notify();
+                            });
+                        },
+                    },
+                    &palette,
+                    window,
+                    cx,
+                )
+            }
             SettingsTab::Emoji => tabs::emoji::render_emoji_tab(&self.state, &palette, cx),
             SettingsTab::FixedLayouts => tabs::fixed::render_fixed_tab(
                 &self.state,

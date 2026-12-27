@@ -1,7 +1,7 @@
 use bangla_core::{Engine, LayoutKind, MAX_CANDIDATES};
 use gpui::{AnyElement, Entity, SharedString, Window, div, prelude::*};
 
-use crate::app_state::AppState;
+use crate::app_state::{AppState, SettingsTab};
 use crate::text_field::{TextField, render_text_field};
 use crate::ui_widgets::{
     action_button, numeric_stepper, pill_chip, radio_row, section_card, toggle_row,
@@ -465,6 +465,21 @@ pub fn render_phonetic_tab(
         Some("Type Romanized Bangla below (e.g. `amar sOnar bangla`, `:bd`, or `byakoron`) to verify active rules instantly."),
         palette,
     )
+    .child(action_button(
+        "ph-open-avro-guide",
+        "Open Avro Learning Studio →",
+        false,
+        palette,
+        {
+            let st = state.clone();
+            move |_, _, cx| {
+                st.update(cx, |s, cx| {
+                    s.active_tab = SettingsTab::AvroGuide;
+                    cx.notify();
+                });
+            }
+        },
+    ))
     .child(render_text_field(
         phonetic_test_input,
         "ph-playground-input",

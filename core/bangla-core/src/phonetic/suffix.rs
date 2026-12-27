@@ -11,6 +11,11 @@ use crate::dict::{fold_bengali_key, Dict};
 use crate::phonetic::PhoneticTransliterator;
 use crate::smart_cache::SmartCache;
 
+/// Returns the read-only built-in productive suffix catalog for learning & reference UIs.
+pub fn productive_suffixes() -> &'static [(&'static str, &'static str)] {
+    PRODUCTIVE_SUFFIXES
+}
+
 /// Productive Bengali suffixes ordered strictly from longest Roman tail to shortest.
 /// Covers plural+case stacking (`-guloteo`, `-derke`), classifiers, emphatics, and case endings.
 static PRODUCTIVE_SUFFIXES: &[(&str, &str)] = &[

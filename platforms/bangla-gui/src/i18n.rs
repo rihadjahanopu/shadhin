@@ -14,6 +14,8 @@ pub fn tab_label(tab: SettingsTab, lang: UiLanguage) -> &'static str {
         (SettingsTab::Hotkeys, UiLanguage::Bengali) => "শর্টকাট কি",
         (SettingsTab::Phonetic, UiLanguage::English) => "Phonetic",
         (SettingsTab::Phonetic, UiLanguage::Bengali) => "ফনেটিক ও বুদ্ধিমত্তা",
+        (SettingsTab::AvroGuide, UiLanguage::English) => "Avro Guide",
+        (SettingsTab::AvroGuide, UiLanguage::Bengali) => "অভ্র শেখা ও রুল",
         (SettingsTab::Emoji, UiLanguage::English) => "Emoji & Suggest",
         (SettingsTab::Emoji, UiLanguage::Bengali) => "ইমোজি ও সাজেশন",
         (SettingsTab::FixedLayouts, UiLanguage::English) => "Fixed Layouts",
