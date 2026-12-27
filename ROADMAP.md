@@ -15,7 +15,8 @@ Shadhin is built in the open. This roadmap reflects engineering priorities, **no
   - `pure_nn` in-process ONNX engine (`silero-vad-v5`, `zipformer-bn-int8`, optional `whisper-turbo-bn-q5`), 80 Hz HPF + RNNoise denoising, anti-hallucination abstention, and 12+ spoken Bengali commands.
   - Recoverable Windows WASAPI `Xrun` capture handling and dedicated `shadhin-voice-worker` background decoding thread.
 - **Native Desktop Companion & UX**:
-  - Compact `348×44` floating Top Bar with vector `১২`/`12` numeral toggle, click-through `F12` mode/layout/numeral switch toast, 5 themes (including Custom Hex builder), 10 Settings tabs, and unified Smart Tools tab.
+  - Compact `348×44` floating Top Bar with vector `১২`/`12` numeral toggle, click-through `F12` mode/layout/numeral switch toast, 5 themes (including Custom Hex builder), 11 Settings tabs (including the interactive **Avro Guide / অভ্র শেখা ও রুল** Learning Studio), and unified Smart Tools tab.
+  - Instant tray registration with cached RGBA icons, on-demand lazy-loaded offline voice/GPU/mic probes, `O(1)` first-byte phonetic rule dispatch, fat LTO + deduplicated `resvg 0.49`, and adaptive `200 ms` idle / `30 ms` active tray polling.
   - Windows Direct2D + DirectWrite (`ENABLE_COLOR_FONT`) full-color emoji candidate popup with GDI fallback.
   - VS Code-style opt-in in-app self-update with fail-closed SHA-256 + binary magic verification.
 - **Packaging, Releases & Documentation**:

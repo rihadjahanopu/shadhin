@@ -290,7 +290,7 @@ Shadhin is a native Bengali Input Method Engine (IME) and offline voice-dictatio
 
 | Familiar Workflow | How Shadhin Handles It |
 | --- | --- |
-| **Avro Keyboard** | Full Avro Phonetic rules (`o`/`O`, `r`/`R`, `Z`, `,,`, `` ` ``, <code>t&#96;&#96;</code>, `38` shortcuts, `238` conjuncts) + live **Playground** inside Settings |
+| **Avro Keyboard** | Full Avro Phonetic rules (`o`/`O`, `r`/`R`, `Z`, `,,`, `` ` ``, <code>t&#96;&#96;</code>, `38` shortcuts, `238` conjuncts) + interactive **Avro Guide** Learning Studio inside Settings |
 | **Bijoy / ANSI** | Use **UniJoy** layout for familiar finger positions + built-in **Unicode NFC ↔ Legacy Bijoy ANSI** converter under **Settings → Tools** |
 | **Ridmik Keyboard** | One-click **`১২`/`12`** numeral toggle right on the compact floating Top Bar + inline emoji hints without hijacking `#1` |
 | **Custom Typing Feel** | Non-forcing `#1` literal protection by default; toggle typo auto-replace or literal-first mode in **Settings → Phonetic** |
@@ -367,7 +367,7 @@ Enable **Shadhin** in **System Settings → Keyboard → Text Input → Edit** (
 
 ## Avro Phonetic Typing Guide
 
-Shadhin's default phonetic engine follows the **Avro Phonetic** specification (official reference manual included in this repo: [`Bangla Typing with Avro Phonetic.pdf`](Bangla%20Typing%20with%20Avro%20Phonetic.pdf)). Every rule below matches `core/bangla-core` directly—practice live inside **Settings → Phonetic → Live Phonetic Playground** or browse conjuncts in **Settings → Tools → Conjunct Finder**.
+Shadhin's default phonetic engine follows the **Avro Phonetic** specification (official reference manual included in this repo: [`Bangla Typing with Avro Phonetic.pdf`](Bangla%20Typing%20with%20Avro%20Phonetic.pdf)). Every rule below matches `core/bangla-core` directly—practice interactively inside **Settings → Avro Guide** (universal search, Live Try-It Bar, drills, and full 238-conjunct browser).
 
 > [!IMPORTANT]
 > **Case sensitivity matters on specific key pairs!**
@@ -471,15 +471,15 @@ Shadhin's ranking engine follows a strict **"Suggest, Never Force"** rule:
   - **Smart Non-Forcing Dictionary Mode** *(default)*: Normalizes unknown phonetic spellings (`bristi` → `বৃষ্টি`, `debjani` → `দেবযানী`, `dhonnobad` → `ধন্যবাদ`) while keeping valid dictionary words, typos, and prefixes safe.
   - **Literal-First / Suggest Only**: Keeps 100% raw transliteration at `#1` with all dictionary and typo guesses shown at `#2+`.
   - Optional opt-in toggle: **`Auto-replace literal typing with typo corrections (#1)`** (default **OFF**).
-- **Dynamic AutoCorrect snippet placeholders:** Use these inside **Settings → AutoCorrect** templates for live date/time expansion:
+- **Dynamic AutoCorrect snippet placeholders:** Add these placeholders inside **Settings → AutoCorrect** templates (or click the 5 built-in one-click presets below, then press **Apply** / **OK**), then type the short Roman trigger (e.g. `tm` + <kbd>Space</kbd>) in Bangla mode — never type `{time}` directly. Local OS timezone is synced automatically across Windows, Linux, and macOS, and `{date_bn}` / `{time_bn}` preserve Bengali digits even under ASCII numeral mode:
 
-| Placeholder | Example Output |
-| --- | --- |
-| `{date}` | `2026-12-27` |
-| `{date_bn}` | `২৭ ডিসেম্বর ২০২৬` |
-| `{time}` | `15:50` *(UTC)* |
-| `{time_bn}` | `১৫:৫০` *(UTC)* |
-| `{year}` | `2026` |
+| One-Click Preset | Template | Example Output |
+| --- | --- | --- |
+| `dt` | `{date}` | `2026-12-27` |
+| `today` | `আজ {date_bn}` | `আজ ২৭ ডিসেম্বর ২০২৬` |
+| `tm` | `{time}` | `15:50` *(Local Time)* |
+| `tmbn` | `{time_bn}` | `১৫:৫০` *(Local Time)* |
+| `yr` | `{year}` | `2026` |
 
 ### Step 8 — Productive Inflectional Suffix Synthesis (`58` Suffixes)
 
@@ -781,7 +781,7 @@ Generated directly from `core/bangla-core/src/conjuncts.rs` covering the full Av
 <details>
 <summary><strong>Practice Drills: Beginner to Conjunct Master</strong> (click to expand)</summary>
 
-Try typing these inside **Settings → Phonetic → Live Phonetic Playground** (or any app with Shadhin active):
+Try typing these inside **Settings → Avro Guide** (Live Try-It Bar with green `✅ Matched!` badges) or any app with Shadhin active:
 
 | Level | Roman Input | Expected Bengali | Skill Tested |
 | :---: | --- | --- | --- |
@@ -791,10 +791,10 @@ Try typing these inside **Settings → Phonetic → Live Phonetic Playground** (
 | Beginner | `apni kemon achen?` | `আপনি কেমন আছেন?` | Honorific agreement |
 | Intermediate | `kaj ki suru korte pari.` | `কাজ কি শুরু করতে পারি।` | Dictionary normalization (`suru` → `শুরু`) |
 | Intermediate | `amra protidin bangla likhi.` | `আমরা প্রতিদিন বাংলা লিখি।` | Multi-word typing & conjuncts |
-| Intermediate | `bOIshakh mase nOUka calai.` | `বৈশাখ মাসে নৌকা চালাই।` | Diphthongs `OI` / `OU` |
-| Advanced | `swadhinota o bishwobiddaloy shongskriti.` | `স্বাধীনতা ও বিশ্ববিদ্যালয় সংস্কৃতি।` | `w`, `shw`, multi-conjuncts |
+| Intermediate | `bOIshakh dine nOUka calai.` | `বৈশাখ দিনে নৌকা চালাই।` | Diphthongs `OI` / `OU` |
+| Advanced | `swadhinota O bishwobiddaloy shongskriti.` | `স্বাধীনতা ও বিশ্ববিদ্যালয় সংস্কৃতি।` | `O`, `w`, `shw`, multi-conjuncts |
 | Advanced | `brZanD ebong prZakTis dorkar.` | `ব্র্যান্ড এবং প্র্যাকটিস দরকার।` | r-phala + `Z` (without ZWJ) |
-| Master | `lokkhmi, byakti, debjani o deb,,jani.` | `লক্ষ্মী, ব্যক্তি, দেবযানী ও দেব্জানি।` | Triple conjunct, shortcuts, explicit `,,` |
+| Master | `lokkhmi, byakti, debjani O deb,,jani.` | `লক্ষ্মী, ব্যক্তি, দেবযানী ও দেব্জানি।` | Triple conjunct, shortcuts, `O`, explicit `,,` |
 
 </details>
 
@@ -880,7 +880,9 @@ The cross-platform GPUI + `wgpu` companion (`shadhin`) stays lightweight in the 
 <p align="center">
   <img src="data/assets/themes-strip.svg" alt="Color palette preview for all five Shadhin desktop themes" width="100%">
 </p>
-- **10 Settings Tabs:** `General`, `Phonetic`, `Fixed Layouts`, `AutoCorrect`, `Emoji & Suggest`, `Interface`, `Hotkeys`, `Tools`, `Voice`, and `Global Output & About`.
+
+- **11 Settings Tabs:** `General`, `Interface`, `Hotkeys`, `Phonetic`, **`Avro Guide` (`LRN` interactive Learning Studio)**, `Emoji & Suggest`, `Fixed Layouts`, `AutoCorrect`, `Tools`, `Voice`, and `Global Output & About`.
+- **Fast, Low-Idle-CPU Startup:** Registers the OS tray icon immediately with cached RGBA icons, lazy-loads offline voice ONNX models on demand, probes GPU/microphones off the UI thread, uses `O(1)` first-byte phonetic rule dispatch, and runs an adaptive `200 ms` idle / `30 ms` active tray loop.
 - **Unified Smart Tools Tab:** Offline Bengali **Spell Checker**, interactive **Conjunct (`যুক্তাক্ষর`) Finder**, South Asian **Crore/Lakh Number-to-Words** converter (`কোটি`, `লক্ষ`, `হাজার`, `শত`), RAM-only **Clipboard History** with pinning, and **Unicode NFC ↔ Legacy Bijoy ANSI** converter.
 - **Full-Color Windows Candidate Popup:** Direct2D + DirectWrite (`ENABLE_COLOR_FONT`) renders Windows `COLR`/`CPAL` emojis in full color alongside crisp Bengali conjuncts with automatic GDI fallback.
 - **VS Code-Style In-App Self-Update:** Opt-in check (`check_for_updates = false` by default) using `rustls` + OS CA roots, fail-closed SHA-256 + binary magic verification, banner/tray dot notifications, and one-click update & restart.
@@ -935,7 +937,7 @@ flowchart TB
 | [`platforms/linux-ibus`](platforms/linux-ibus) | Rust IBus D-Bus engine (GNOME Wayland, X11, XWayland) |
 | [`platforms/linux-wayland`](platforms/linux-wayland) | Rust `zwp_input_method_v2` client (wlroots, Sway, Hyprland, KWin) |
 | [`platforms/linux-fcitx5`](platforms/linux-fcitx5) | Isolated `LGPL-2.1-or-later` C++20 Fcitx5 addon linking `libbangla_ffi.a` |
-| [`platforms/bangla-gui`](platforms/bangla-gui) | GPUI + `wgpu` Settings (10 tabs), Top Bar, Toast, Emoji Picker, Self-Update |
+| [`platforms/bangla-gui`](platforms/bangla-gui) | GPUI + `wgpu` Settings (11 tabs, incl. Avro Guide), Top Bar, Toast, Emoji Picker, Self-Update |
 | [`platforms/bangla-gui-support`](platforms/bangla-gui-support) | Shared WGSL shaders, theme palettes, tray controller, autostart, Bijoy converter |
 
 Core invariants and accepted decisions are documented in [AGENTS.md](AGENTS.md), [CONTRIBUTING.md](CONTRIBUTING.md), and [`architecture/adr`](architecture/adr).
@@ -953,7 +955,7 @@ shadhin/
 │   │   │   ├── emoji/                 # 204-emoji catalog, context lookup & prefs
 │   │   │   ├── engine/                # Stateful IME Engine & host commands
 │   │   │   ├── layout/                # 7 Unicode NFC layouts
-│   │   │   ├── phonetic/              # beam, codemix, confusion, shortcuts, suffix, typo
+│   │   │   ├── phonetic/              # beam, codemix, confusion, guide, shortcuts, suffix, typo
 │   │   │   ├── config.rs              # Shared AppConfig & INI persistence
 │   │   │   ├── conjuncts.rs           # 238-entry Avro conjunct catalog
 │   │   │   ├── error.rs               # Core error types
@@ -1030,7 +1032,7 @@ shadhin/
 │   ├── bangla-gui/                    # GPUI + wgpu Settings, Top Bar, Toast & Self-Update
 │   │   ├── res/                       # shadhin.rc
 │   │   ├── src/
-│   │   │   ├── tabs/                  # general, phonetic, fixed, autocorrect, emoji, tools, ...
+│   │   │   ├── tabs/                  # general, phonetic, avro_guide, fixed, autocorrect, emoji, ...
 │   │   │   ├── app_state.rs           # Shared app state & voice worker orchestration
 │   │   │   ├── clipboard_mgr.rs       # Local RAM-only clipboard history
 │   │   │   ├── emoji_picker.rs        # Searchable emoji picker window
