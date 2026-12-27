@@ -195,13 +195,13 @@ pub struct AppState {
     gpu_info_rx: Option<mpsc::Receiver<WgpuAdapterSummary>>,
     gpu_probe_started: bool,
     pub ui_phase: f32,
-    pub im_watchdog_ticks: u16,
+    next_im_watchdog_at: Instant,
     pub tray: Option<TrayController>,
     pub settings_window: Option<WindowHandle<SettingsWindow>>,
     pub top_bar_window: Option<WindowHandle<TopBarWindow>>,
     pub top_bar_tooltip_window: Option<WindowHandle<TopBarTooltipWindow>>,
     pub top_bar_pos_dirty: bool,
-    pub top_bar_pos_save_ticks: u8,
+    top_bar_pos_save_due: Option<Instant>,
     pub layout_viewer_window: Option<WindowHandle<LayoutViewerWindow>>,
     pub emoji_picker_window: Option<WindowHandle<EmojiPickerWindow>>,
     pub emoji_prefs: EmojiPrefs,
@@ -279,13 +279,13 @@ impl AppState {
             gpu_info_rx: None,
             gpu_probe_started: false,
             ui_phase: 0.0,
-            im_watchdog_ticks: 0,
+            next_im_watchdog_at: Instant::now() + Duration::from_secs(10),
             tray: None,
             settings_window: None,
             top_bar_window: None,
             top_bar_tooltip_window: None,
             top_bar_pos_dirty: false,
-            top_bar_pos_save_ticks: 0,
+            top_bar_pos_save_due: None,
             layout_viewer_window: None,
             emoji_picker_window: None,
             emoji_prefs,
@@ -1138,20 +1138,17 @@ impl AppState {
             }
         }
 
-        self.im_watchdog_ticks = self.im_watchdog_ticks.saturating_add(1);
-        if self.im_watchdog_ticks >= 333 {
-            self.im_watchdog_ticks = 0;
+        let now = Instant::now();
+        if now >= self.next_im_watchdog_at {
+            self.next_im_watchdog_at = now + Duration::from_secs(10);
             ensure_linux_im_configured_async(self.bangla_mode);
         }
 
-        if self.top_bar_pos_dirty {
-            self.top_bar_pos_save_ticks = self.top_bar_pos_save_ticks.saturating_add(1);
-            if self.top_bar_pos_save_ticks >= 15 {
-                self.top_bar_pos_dirty = false;
-                self.top_bar_pos_save_ticks = 0;
-                if self.saved.remember_top_bar_pos {
-                    let _ = save_config_dir(&self.config_dir, &self.saved);
-                }
+        if self.top_bar_pos_dirty && self.top_bar_pos_save_due.is_some_and(|due| now >= due) {
+            self.top_bar_pos_dirty = false;
+            self.top_bar_pos_save_due = None;
+            if self.saved.remember_top_bar_pos {
+                let _ = save_config_dir(&self.config_dir, &self.saved);
             }
         }
 
@@ -1159,6 +1156,20 @@ impl AppState {
             cx.notify();
         }
         ui_cmds
+    }
+
+    /// Returns `true` when active animations, voice capture, toasts, or background jobs warrant
+    /// a `30 ms` pump interval; otherwise the tray loop sleeps `200 ms` to stay near `0%` idle CPU.
+    pub fn needs_fast_poll(&self) -> bool {
+        self.voice_listening
+            || self.toast_window.is_some()
+            || self.toast_expires_at.is_some()
+            || self.top_bar_pos_dirty
+            || self.update_rx.is_some()
+            || self.voice_load_rx.is_some()
+            || self.voice_download_rx.is_some()
+            || self.gpu_info_rx.is_some()
+            || self.voice_devices_rx.is_some()
     }
 
     pub fn record_top_bar_position(&mut self, x: i32, y: i32) {
@@ -1173,7 +1184,7 @@ impl AppState {
         self.saved.top_bar_x = x;
         self.saved.top_bar_y = y;
         self.top_bar_pos_dirty = true;
-        self.top_bar_pos_save_ticks = 0;
+        self.top_bar_pos_save_due = Some(Instant::now() + Duration::from_millis(450));
     }
 
     pub fn run_voice_self_eval(&mut self, cx: &mut Context<Self>) {
@@ -1880,7 +1891,7 @@ mod startup_tests {
     fn bootstrap_defers_heavy_subsystems_until_needed() {
         let dir = std::env::temp_dir().join(format!("shadhin-lazy-test-{}", std::process::id()));
         let cfg = AppConfig::default();
-        let st = AppState::bootstrap(dir, cfg);
+        let mut st = AppState::bootstrap(dir, cfg);
         assert!(st.voice_pipeline.is_none());
         assert_eq!(st.voice_load_state, VoiceLoadState::Unloaded);
         assert!(!st.pending_voice_start);
@@ -1890,5 +1901,9 @@ mod startup_tests {
         assert!(!st.shader_compile_attempted);
         assert_eq!(st.gpu_info.backend, "Pending");
         assert!(!st.gpu_probe_started);
+        assert!(!st.needs_fast_poll());
+
+        st.top_bar_pos_dirty = true;
+        assert!(st.needs_fast_poll());
     }
 }

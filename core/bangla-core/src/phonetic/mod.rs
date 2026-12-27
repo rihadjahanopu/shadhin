@@ -13,6 +13,7 @@ pub use confusion::{
 pub use shortcuts::builtin_shortcuts;
 
 use std::collections::{HashMap, HashSet};
+use std::sync::OnceLock;
 
 use unicode_normalization::UnicodeNormalization;
 
@@ -871,8 +872,8 @@ impl PhoneticTransliterator {
         let primary = self.transliterate(raw_ascii);
         let variants = beam::expand_phonetic_variants_guided(self, dict, raw_ascii, &primary);
 
-        let mut ranked_dict: Vec<(String, u64)> = Vec::new();
-        let mut seen = HashSet::new();
+        let mut ranked_dict: Vec<(String, u64)> = Vec::with_capacity(variants.len());
+        let mut seen = HashSet::with_capacity(variants.len());
 
         for (v_idx, variant) in variants.into_iter().enumerate() {
             if let Some(freq) = dict.exact_freq(&variant.word) {
@@ -935,7 +936,7 @@ impl PhoneticTransliterator {
 
         let beam_variants = beam::expand_phonetic_variants_guided(self, dict, input, &primary);
         let mut out: Vec<ScoredCandidate> = Vec::with_capacity(limit * 2);
-        let mut emitted: HashSet<String> = HashSet::new();
+        let mut emitted: HashSet<String> = HashSet::with_capacity(limit * 2);
 
         // Check Banglish/English code-mix pass-through before Bengali ranking.
         let codemix = if opts.smart_english_passthrough && !opts.character_mode_default {
@@ -1270,8 +1271,28 @@ fn has_explicit_avro_marker(raw_ascii: &str) -> bool {
         || raw_ascii.contains("rri")
 }
 
+fn phonetic_rule_buckets() -> &'static [Vec<usize>; 128] {
+    static BUCKETS: OnceLock<Box<[Vec<usize>; 128]>> = OnceLock::new();
+    BUCKETS.get_or_init(|| {
+        let mut buckets: Box<[Vec<usize>; 128]> = Box::new(std::array::from_fn(|_| Vec::new()));
+        for (idx, rule) in PHONETIC_RULES.iter().enumerate() {
+            if let Some(&first) = rule.pattern.as_bytes().first() {
+                if let Some(bucket) = buckets.get_mut(usize::from(first)) {
+                    bucket.push(idx);
+                }
+            }
+        }
+        buckets
+    })
+}
+
 fn match_longest_rule(slice: &str, state: PrevState) -> Option<(&'static Rule, usize)> {
-    for rule in PHONETIC_RULES {
+    let first = *slice.as_bytes().first()?;
+    let bucket = phonetic_rule_buckets().get(usize::from(first))?;
+    for &idx in bucket {
+        let Some(rule) = PHONETIC_RULES.get(idx) else {
+            continue;
+        };
         if slice.starts_with(rule.pattern) {
             if matches!(rule.action, Action::ContextualAZ)
                 && !matches!(state, PrevState::WordStart | PrevState::Other)
@@ -2303,6 +2324,49 @@ mod tests {
         PhoneticOptions {
             character_mode_default: true,
             ..PhoneticOptions::default()
+        }
+    }
+
+    #[test]
+    fn bucketed_rule_lookup_matches_linear_scan_exactly() {
+        fn linear_ref(slice: &str, state: PrevState) -> Option<(&'static Rule, usize)> {
+            for rule in PHONETIC_RULES {
+                if slice.starts_with(rule.pattern) {
+                    if matches!(rule.action, Action::ContextualAZ)
+                        && !matches!(state, PrevState::WordStart | PrevState::Other)
+                    {
+                        continue;
+                    }
+                    if matches!(rule.action, Action::Reph)
+                        && slice.as_bytes().get(2).is_some_and(|&b| is_ascii_vowel(b))
+                    {
+                        continue;
+                    }
+                    return Some((rule, rule.pattern.len()));
+                }
+            }
+            None
+        }
+
+        let states = [
+            PrevState::WordStart,
+            PrevState::AfterConsonant('ক'),
+            PrevState::AfterReph,
+            PrevState::AfterExplicitHasanta,
+            PrevState::AfterInherentO,
+            PrevState::AfterVowel,
+            PrevState::Other,
+        ];
+        for rule in PHONETIC_RULES {
+            assert!(!rule.pattern.is_empty() && rule.pattern.is_ascii());
+            for suffix in ["", "a", "k", "x"] {
+                let sample = format!("{}{suffix}", rule.pattern);
+                for &st in &states {
+                    let fast = match_longest_rule(&sample, st).map(|(r, len)| (r.pattern, len));
+                    let expected = linear_ref(&sample, st).map(|(r, len)| (r.pattern, len));
+                    assert_eq!(fast, expected, "mismatch for {sample:?} in state {st:?}");
+                }
+            }
         }
     }
 }

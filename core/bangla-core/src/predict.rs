@@ -189,7 +189,8 @@ pub fn rank_phonetic_candidates(mut input: PhoneticGuessInput<'_>) -> Vec<String
 /// persisted `(raw, chosen)` habits, n-gram context, corpus bigram LM, and verb agreement.
 pub(crate) fn rank_scored_phonetic_candidates(mut input: ScoredGuessInput<'_>) -> Vec<String> {
     let limit = input.max_candidates.max(1);
-    let mut pool: HashMap<String, CandidateFeatures> = HashMap::new();
+    let mut pool: HashMap<String, CandidateFeatures> =
+        HashMap::with_capacity(input.scored_candidates.len().max(limit));
 
     for (idx, sc) in input.scored_candidates.drain(..).enumerate() {
         let is_exact_corpus = sc.dict_freq > 0;
@@ -199,9 +200,13 @@ pub(crate) fn rank_scored_phonetic_candidates(mut input: ScoredGuessInput<'_>) -
                 | CandidateSource::BeamVariant
                 | CandidateSource::Shortcut
         );
-        let entry = pool
-            .entry(sc.word.clone())
-            .or_insert_with(|| CandidateFeatures::new(sc.word));
+        let entry = if let Some(existing) = pool.get_mut(&sc.word) {
+            existing
+        } else {
+            let key = sc.word.clone();
+            pool.entry(key)
+                .or_insert_with(|| CandidateFeatures::new(sc.word))
+        };
         entry.is_base = true;
         entry.source = entry.source.or(Some(sc.source));
         if sc.source == CandidateSource::ExactPrimary {

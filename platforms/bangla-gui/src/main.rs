@@ -195,68 +195,73 @@ fn main() {
                 eprintln!("[startup] first_window={}ms", t0.elapsed().as_millis());
             }
 
-            // Non-blocking single-instance wakeup + tray + Voice Host + opt-in updater pump.
+            // Non-blocking adaptive single-instance wakeup + tray + Voice Host + opt-in updater pump.
+            // Coalesces work into one `cx.update` per tick and sleeps 200 ms when idle (`30 ms` active),
+            // using `Instant` wall-clock deadlines so timings match the original 30 ms loop exactly.
             let state_poll = state.clone();
             cx.spawn(async move |cx| {
                 let _guard = instance_guard;
-                let mut startup_ticks: u16 = 0;
+                let auto_update_due = Instant::now() + Duration::from_secs(8);
+                let mut next_poll_ms = 200u64;
                 loop {
                     cx.background_executor()
-                        .timer(Duration::from_millis(30))
+                        .timer(Duration::from_millis(next_poll_ms))
                         .await;
-                    if let Some(ref guard) = _guard {
-                        for cmd in guard.poll_commands() {
+                    let instance_cmds = _guard
+                        .as_ref()
+                        .map(SingleInstanceGuard::poll_commands)
+                        .unwrap_or_default();
+                    let due_update = Instant::now() >= auto_update_due;
+                    let fast_poll = cx.update(|app| {
+                        for cmd in instance_cmds {
                             match cmd {
                                 InstanceCommand::OpenSettings => {
-                                    cx.update(|app| open_or_focus_settings(&state_poll, None, app));
+                                    open_or_focus_settings(&state_poll, None, app);
                                 }
                                 InstanceCommand::ShowTopBar => {
-                                    cx.update(|app| toggle_top_bar_window(&state_poll, true, app));
+                                    toggle_top_bar_window(&state_poll, true, app);
                                 }
                                 InstanceCommand::Ping => {}
                             }
                         }
-                    }
-                    let pending = cx.update(|app| {
-                        state_poll
+                        let pending = state_poll
                             .read(app)
                             .tray
                             .as_ref()
                             .map(TrayController::poll_actions)
-                            .unwrap_or_default()
-                    });
-                    if !pending.is_empty() {
-                        cx.update(|app| handle_tray_actions(&state_poll, pending, app));
-                    }
-                    startup_ticks = startup_ticks.saturating_add(1);
-                    if startup_ticks == 266 {
-                        cx.update(|app| {
-                            state_poll.update(app, |st, cx| {
-                                if st.saved.check_for_updates && !st.auto_update_check_done {
-                                    st.auto_update_check_done = true;
-                                    st.check_for_updates(false, cx);
-                                }
-                            });
-                        });
-                    }
-                    cx.update(|app| state_poll.update(app, |st, cx| st.pump_update_events(cx)));
-                    let ui_cmds =
-                        cx.update(|app| state_poll.update(app, |st, cx| st.pump_voice_tick(cx)));
-                    cx.update(|app| toast::sync_toast_window(&state_poll, app));
-                    for cmd in ui_cmds {
-                        match cmd {
-                            VoiceInboundCommand::ToggleTopBar => {
-                                cx.update(|app| toggle_top_bar_window(&state_poll, false, app));
-                            }
-                            VoiceInboundCommand::OpenLayoutViewer => {
-                                cx.update(|app| open_layout_viewer(&state_poll, false, app));
-                            }
-                            VoiceInboundCommand::OpenEmojiPicker => {
-                                cx.update(|app| open_emoji_picker(&state_poll, app));
-                            }
-                            VoiceInboundCommand::ToggleListening => {}
+                            .unwrap_or_default();
+                        if !pending.is_empty() {
+                            handle_tray_actions(&state_poll, pending, app);
                         }
-                    }
+                        let ui_cmds = state_poll.update(app, |st, cx| {
+                            if due_update
+                                && st.saved.check_for_updates
+                                && !st.auto_update_check_done
+                            {
+                                st.auto_update_check_done = true;
+                                st.check_for_updates(false, cx);
+                            }
+                            st.pump_update_events(cx);
+                            st.pump_voice_tick(cx)
+                        });
+                        toast::sync_toast_window(&state_poll, app);
+                        for cmd in ui_cmds {
+                            match cmd {
+                                VoiceInboundCommand::ToggleTopBar => {
+                                    toggle_top_bar_window(&state_poll, false, app);
+                                }
+                                VoiceInboundCommand::OpenLayoutViewer => {
+                                    open_layout_viewer(&state_poll, false, app);
+                                }
+                                VoiceInboundCommand::OpenEmojiPicker => {
+                                    open_emoji_picker(&state_poll, app);
+                                }
+                                VoiceInboundCommand::ToggleListening => {}
+                            }
+                        }
+                        state_poll.read(app).needs_fast_poll()
+                    });
+                    next_poll_ms = if fast_poll { 30 } else { 200 };
                 }
             })
             .detach();

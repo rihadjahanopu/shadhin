@@ -24,7 +24,6 @@ repository = "https://github.com/rihadjahanopu/shadhin"
 bitflags = "2.6"
 criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
 fst = { version = "0.4", features = ["levenshtein"] }
-libc = "0.2"
 memmap2 = "0.9"
 thiserror = "2.0"
 unicode-normalization = "0.1"
@@ -47,11 +46,39 @@ opt-level = 3
 # Note: keep default `panic = "unwind"` because `bangla-ffi` wraps every `extern "C"` entrypoint
 # in `std::panic::catch_unwind` to uphold ABI safety across C++/Swift/Win32 boundaries.
 opt-level = 3
-lto = "thin"
+lto = "fat"
 codegen-units = 1
-strip = "symbols"
+strip = true
 overflow-checks = true
 incremental = false
+
+# Size-optimize cold I/O, TLS, archive, image, shader-parser, and CLI builder crates.
+# Hot IME/DSP crates (bangla-core, bangla-voice, matrixmultiply, nnnoiseless, rustfft, realfft, ndarray)
+# stay at `opt-level = 3`.
+[profile.release.package.ureq]
+opt-level = "s"
+[profile.release.package.rustls]
+opt-level = "s"
+[profile.release.package.bzip2-rs]
+opt-level = "s"
+[profile.release.package.tar]
+opt-level = "s"
+[profile.release.package.flate2]
+opt-level = "s"
+[profile.release.package.serde_json]
+opt-level = "s"
+[profile.release.package.hound]
+opt-level = "s"
+[profile.release.package.image]
+opt-level = "s"
+[profile.release.package.naga]
+opt-level = "s"
+[profile.release.package.usvg]
+opt-level = "s"
+[profile.release.package.resvg]
+opt-level = "s"
+[profile.release.package.bangla-dict-builder]
+opt-level = "s"
 
 [profile.bench]
 opt-level = 3
