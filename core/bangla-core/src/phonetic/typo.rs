@@ -36,13 +36,16 @@ pub(crate) fn generate_roman_typos(raw_ascii: &str) -> Vec<(String, f32)> {
 
     let bytes = raw_ascii.as_bytes();
 
-    // 1. Key-bounce duplicate collapse (`amarr` -> `amar`, `banglaa` -> `bangla`, `kemonn` -> `kemon`).
+    // 1. Key-bounce duplicate collapse: word-final bounces (`amarr` -> `amar`, `banglaa` -> `bangla`,
+    //    `kemonn` -> `kemon`) are cheaper than medial geminates (`sonni`, `munni`, `rabbi`), which
+    //    are frequently intentional Bengali conjuncts or proper names.
     for i in 0..bytes.len().saturating_sub(1) {
         if bytes[i].eq_ignore_ascii_case(&bytes[i + 1]) {
             let mut dedup = String::with_capacity(len - 1);
             dedup.push_str(&raw_ascii[..i]);
             dedup.push_str(&raw_ascii[i + 1..]);
-            push(&mut out, &mut seen, dedup, 0.35);
+            let cost = if i + 2 == bytes.len() { 0.32 } else { 0.42 };
+            push(&mut out, &mut seen, dedup, cost);
         }
     }
 

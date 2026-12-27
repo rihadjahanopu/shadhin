@@ -495,7 +495,7 @@ fn trigram_and_bigram_next_word_prediction_never_hijacks_enter_or_backspace() {
     // Teach repeated trigram: `"আমি বাংলা ভালোবাসি।"`
     for _ in 0..3 {
         assert_eq!(
-            type_str(&mut engine, "ami bangla bhalobasi."),
+            type_str(&mut engine, "ami bangla bhalObasi."),
             "আমি বাংলা ভালোবাসি।"
         );
     }
@@ -995,4 +995,139 @@ fn smart_emoji_shortcode_standby_inline_and_settings_disable_work() {
     let t_ap = type_str(&mut engine, "t'");
     assert_eq!(t_ap, "ত'");
     assert_eq!(type_str(&mut engine, "t``"), "ৎ");
+}
+
+#[test]
+fn speculative_typos_prefixes_recent_picks_and_user_dict_never_hijack_literal_input() {
+    let mut engine = Engine::new();
+
+    // 1. Default non-forcing mode: geminate names & absent words stay exact at #1 / preedit,
+    //    while `Space` commits exactly what the user typed (smart guesses stay at #2+).
+    for (roman, literal_expected, must_suggest) in [
+        ("sonni", "সন্নি", Some("সনি")),
+        ("munni", "মুন্নি", None),
+        ("tonni", "তন্নি", None),
+        ("rabbi", "রাব্বি", None),
+        ("bappa", "বাপ্পা", None),
+        ("jannat", "জান্নাত", None),
+        ("bnagla", "বনাগ্লা", Some("বাংলা")),
+        ("kemonn", "কেমন্ন", Some("কেমন")),
+    ] {
+        engine.reset();
+        for ch in roman.chars() {
+            engine.process_key(press_char(ch));
+        }
+        assert_eq!(
+            engine.preedit(),
+            literal_expected,
+            "preedit hijacked for `{roman}`: candidates={:?}",
+            engine.candidates()
+        );
+        assert_eq!(
+            engine.candidates().first().map(String::as_str),
+            Some(literal_expected),
+            "candidate #1 hijacked for `{roman}`: candidates={:?}",
+            engine.candidates()
+        );
+        if let Some(hint) = must_suggest {
+            assert!(
+                engine.candidates().iter().skip(1).any(|c| c == hint),
+                "expected `{hint}` suggested at #2+ for `{roman}`, got {:?}",
+                engine.candidates()
+            );
+        }
+        let sp = engine.process_key(press_code(KeyCode::Space));
+        assert_eq!(
+            sp.commit,
+            format!("{literal_expected} "),
+            "Space must commit literal `{literal_expected}` for `{roman}`"
+        );
+    }
+
+    // 2. Global `recent_picks` isolation: picking `সনি` for `soni` must NEVER hijack `sonni`.
+    engine.reset();
+    for ch in "soni".chars() {
+        engine.process_key(press_char(ch));
+    }
+    if let Some(idx) = engine.candidates().iter().position(|c| c == "সনি") {
+        let _ = engine.select_candidate(idx);
+    }
+    for ch in "sonni".chars() {
+        engine.process_key(press_char(ch));
+    }
+    assert_eq!(
+        engine.preedit(),
+        "সন্নি",
+        "recent pick `সনি` leaked from `soni` into `sonni`: {:?}",
+        engine.candidates()
+    );
+    engine.reset();
+
+    // 3. `user_dict` leak guard: custom word matching via RomanTypo/Prefix must NEVER hijack #1.
+    let mut u_eng = Engine::new();
+    assert!(u_eng.add_user_word("সনি", 1_000_000));
+    assert!(u_eng.add_user_word("সন্নিবেশিত", 1_000_000));
+    for ch in "sonni".chars() {
+        u_eng.process_key(press_char(ch));
+    }
+    assert_eq!(
+        u_eng.preedit(),
+        "সন্নি",
+        "user_dict leaked into unrelated `sonni`: {:?}",
+        u_eng.candidates()
+    );
+    u_eng.reset();
+
+    // 4. Exact same `(raw, chosen)` habit STILL promotes deliberately when picked for `sonni`.
+    let mut habit_eng = Engine::new();
+    for ch in "sonni".chars() {
+        habit_eng.process_key(press_char(ch));
+    }
+    let soni_pos = habit_eng
+        .candidates()
+        .iter()
+        .position(|c| c == "সনি")
+        .expect("সনি suggested for sonni");
+    assert!(soni_pos >= 1);
+    let _ = habit_eng.select_candidate(soni_pos);
+    for ch in "sonni".chars() {
+        habit_eng.process_key(press_char(ch));
+    }
+    assert_eq!(
+        habit_eng.candidates().first().map(String::as_str),
+        Some("সনি"),
+        "explicit pick for exact `sonni` key should be remembered"
+    );
+
+    // 5. Opt-in `auto_apply_typo_correction = true` restores aggressive #1 typo replacement.
+    let mut opt_cfg = AppConfig::default();
+    opt_cfg.phonetic.auto_apply_typo_correction = true;
+    let mut opt_eng = Engine::new();
+    opt_eng.apply_config(&opt_cfg);
+    for ch in "bnagla".chars() {
+        opt_eng.process_key(press_char(ch));
+    }
+    assert_eq!(
+        opt_eng.candidates().first().map(String::as_str),
+        Some("বাংলা"),
+        "opt-in typo auto-replace should promote বাংলা"
+    );
+
+    // 6. Literal-First mode (`character_mode_default = true`) keeps #1 literal AND still surfaces
+    //    smart typo suggestions at #2+.
+    let mut lit_cfg = AppConfig::default();
+    lit_cfg.phonetic.character_mode_default = true;
+    let mut lit_eng = Engine::new();
+    lit_eng.apply_config(&lit_cfg);
+    for ch in "sonni".chars() {
+        lit_eng.process_key(press_char(ch));
+    }
+    assert_eq!(lit_eng.preedit(), "সন্নি");
+    assert!(lit_eng.candidates().iter().skip(1).any(|c| c == "সনি"));
+    lit_eng.reset();
+    for ch in "bnagla".chars() {
+        lit_eng.process_key(press_char(ch));
+    }
+    assert_eq!(lit_eng.preedit(), "বনাগ্লা");
+    assert!(lit_eng.candidates().iter().skip(1).any(|c| c == "বাংলা"));
 }

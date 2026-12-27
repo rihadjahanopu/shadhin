@@ -116,6 +116,7 @@ struct CandidateFeatures {
     word: String,
     is_base: bool,
     source: Option<CandidateSource>,
+    is_exact_primary: bool,
     edit_cost: f32,
     is_phonetic_exact: bool,
     base_rank: usize,
@@ -203,6 +204,9 @@ pub(crate) fn rank_scored_phonetic_candidates(mut input: ScoredGuessInput<'_>) -
             .or_insert_with(|| CandidateFeatures::new(sc.word));
         entry.is_base = true;
         entry.source = entry.source.or(Some(sc.source));
+        if sc.source == CandidateSource::ExactPrimary {
+            entry.is_exact_primary = true;
+        }
         entry.edit_cost = if entry.base_rank == usize::MAX {
             sc.edit_cost
         } else {
@@ -340,7 +344,18 @@ fn score_feature(
     }
 
     let mut score = 0.0_f64;
-    if feat.user_dict_freq > 0 {
+    let is_exact_or_beam = feat.is_exact_primary
+        || matches!(
+            feat.source,
+            Some(
+                CandidateSource::ExactPrimary
+                    | CandidateSource::BeamVariant
+                    | CandidateSource::Shortcut
+            )
+        );
+    // Restrict `user_dict` dominance to exact/beam phonetic matches so a custom word
+    // never leaks through `RomanTypo`, `Prefix`, or `Fuzzy` to hijack unrelated input.
+    if feat.user_dict_freq > 0 && is_exact_or_beam && !input.opts.character_mode_default {
         score += 2_000.0 + (1.0 + feat.user_dict_freq as f64).ln();
     }
 
@@ -353,11 +368,23 @@ fn score_feature(
     } else {
         0.0
     };
-    if roman_pick >= 1.5 && !input.opts.character_mode_default {
+    // Scope habit promotion strictly to the exact `(raw_buffer, chosen_word)` pair so picking
+    // `সনি` for `soni` never hijacks `sonni`, while one deliberate pick for `suru` works immediately.
+    let strong_roman_habit = roman_pick >= 1.5;
+    if strong_roman_habit && !input.opts.character_mode_default {
         score += 950.0 + 20.0 * (1.0 + roman_pick).ln();
-    } else if feat.is_recent_pick {
-        score += 900.0 - (feat.recent_rank as f64 * 8.0);
+    } else if roman_pick > 0.0 {
+        // Gentle boost inside suggestion ordering (#2+) without hijacking #1.
+        score += 2.2 * (1.0 + roman_pick).ln();
     }
+
+    // `recent_picks` stores only the Bengali word (no Roman key), so it must NEVER hijack #1
+    // across unrelated spellings (e.g., picking `সনি` for `soni` must never override `sonni`).
+    let recent_tiebreak = if feat.is_recent_pick {
+        (3.0 - (feat.recent_rank as f64 * 0.1)).max(0.5)
+    } else {
+        0.0
+    };
 
     let personal_u = if input.opts.smart_cache_enabled {
         f64::from(input.cache.unigram_score(&feat.word, input.now_secs))
@@ -407,21 +434,32 @@ fn score_feature(
         0.0
     };
 
+    let force_literal_first = input.opts.character_mode_default;
+    let allow_speculative_override = input.opts.auto_apply_typo_correction || strong_roman_habit;
+
     if feat.is_base
-        && (feat.is_phonetic_exact
+        && (feat.is_exact_primary
+            || feat.is_phonetic_exact
             || feat.is_exact_corpus
             || feat.source == Some(CandidateSource::Inflected)
             || feat.source == Some(CandidateSource::RomanTypo)
             || feat.base_rank == 0)
     {
-        if input.opts.character_mode_default && feat.base_rank == 0 {
+        if force_literal_first && feat.is_exact_primary {
             score += 2_500.0;
+        } else if feat.is_exact_primary {
+            if feat.base_rank == 0 && (top_base_is_exact || feat.is_phonetic_exact) {
+                score += 32.0;
+            } else {
+                // Always keep literal `ExactPrimary` at or above 29.0 even when `base_rank > 0`.
+                score += 29.0;
+            }
         } else if feat.base_rank == 0 && (top_base_is_exact || feat.is_phonetic_exact) {
             score += 32.0;
         } else if feat.base_rank == 0 {
             score += 29.0;
         } else if feat.source == Some(CandidateSource::RomanTypo) {
-            if !top_base_is_exact && feat.dict_freq >= 5_000 {
+            if allow_speculative_override && !top_base_is_exact && feat.dict_freq >= 5_000 {
                 score += 31.5 - f64::from(feat.edit_cost) * 3.0;
             } else {
                 score += 27.0 - f64::from(feat.edit_cost) * 10.0;
@@ -444,6 +482,25 @@ fn score_feature(
         } else if agree_bonus > 0.0 && input.raw_buffer.chars().count() >= 3 {
             score += ctx_bonus * 0.4;
         }
+        score += recent_tiebreak;
+
+        // Hard safety ceilings when speculative auto-replace is OFF (default):
+        // no `RomanTypo` or `Fuzzy` guess may ever overtake literal `ExactPrimary` (>= 29.0).
+        if !allow_speculative_override {
+            match feat.source {
+                Some(CandidateSource::RomanTypo) => {
+                    let cap = (28.2 - f64::from(feat.edit_cost).clamp(0.0, 2.0) * 1.2).max(23.0);
+                    score = score.min(cap);
+                }
+                Some(CandidateSource::Fuzzy) => {
+                    score = score.min(20.0);
+                }
+                _ => {}
+            }
+        }
+        if force_literal_first && !feat.is_exact_primary {
+            score = score.min(2_400.0);
+        }
     } else {
         let completion_base = if personal_u >= 15.0 {
             10.5
@@ -456,13 +513,20 @@ fn score_feature(
         score += 0.45 * (1.0 + feat.dict_freq as f64).ln();
         score += 4.8 * (1.0 + personal_u).ln();
         score += ctx_bonus * 0.85;
+        score += recent_tiebreak;
         if feat.user_dict_freq == 0
-            && !feat.is_recent_pick
+            && !strong_roman_habit
             && !top_base_is_exact
             && personal_u < 15.0
             && ctx_bonus <= 0.0
         {
             score = score.min(22.5);
+        } else if !allow_speculative_override && !force_literal_first {
+            // Unpicked prefix completions never hijack the literal stem before finishing typing.
+            score = score.min(27.5);
+        }
+        if force_literal_first {
+            score = score.min(2_400.0);
         }
     }
 

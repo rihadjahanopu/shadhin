@@ -84,8 +84,8 @@ pub fn render_phonetic_tab(
     )
     .child(radio_row(
         "ph-mode-dict",
-        "Dictionary Mode is default in suggestion (Recommended)",
-        "Shows Preview Window with top authentic dictionary/word matches prioritized.",
+        "Smart Non-Forcing Dictionary Mode (Recommended)",
+        "Normalizes unknown phonetic spellings (bristi -> বৃষ্টি, dhonnobad -> ধন্যবাদ); valid words, typos & prefixes never hijack #1.",
         mode_dict_first,
         palette,
         {
@@ -102,8 +102,8 @@ pub fn render_phonetic_tab(
     ))
     .child(radio_row(
         "ph-mode-char",
-        "Character Mode is default in suggestion",
-        "Shows Preview Window while locking direct phonetic transliteration at #1.",
+        "Literal-First / Suggest Only (Zero Auto-Normalize)",
+        "Always keeps raw transliteration (e.g. সন্নি, ব্রিস্তি) at #1; all dictionary & typo suggestions appear safely at #2+.",
         mode_char_first,
         palette,
         {
@@ -369,9 +369,20 @@ pub fn render_phonetic_tab(
         },
     ))
     .child(toggle_row(
+        "ph-auto-typo",
+        "Auto-replace literal typing with typo corrections (#1)",
+        "OFF (Recommended): keeps what you typed (e.g. সন্নি) at #1 and offers typo guesses (সনি, শনি) at #2+.",
+        ph.auto_apply_typo_correction,
+        palette,
+        {
+            let st = state.clone();
+            move |_, _, cx| st.update(cx, |s, cx| { s.draft.phonetic.auto_apply_typo_correction = !s.draft.phonetic.auto_apply_typo_correction; cx.notify(); })
+        },
+    ))
+    .child(toggle_row(
         "ph-roman-picks",
         "Remember personal `(Banglish -> বাংলা)` word habits across restarts",
-        "Saves chosen spellings locally in privacy-filtered `BNWC0003` cache (never digits/URLs/passwords).",
+        "Applies strictly to the exact same `(Banglish -> বাংলা)` pair after repeat picks or corrections (never cross-contaminates other words).",
         ph.learn_roman_picks,
         palette,
         {

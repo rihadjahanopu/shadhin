@@ -522,6 +522,7 @@ pub struct PhoneticOptions {
     pub smart_cache_enabled: bool,
     pub next_word_prediction: bool,
     pub fuzzy_max_distance: u8,
+    pub auto_apply_typo_correction: bool,
     pub case_sensitive_shortcuts: bool,
     pub character_mode_default: bool,
     pub jo_nukta_shift_j: bool,
@@ -551,6 +552,7 @@ impl Default for PhoneticOptions {
             smart_cache_enabled: true,
             next_word_prediction: true,
             fuzzy_max_distance: 1,
+            auto_apply_typo_correction: false,
             case_sensitive_shortcuts: false,
             character_mode_default: false,
             jo_nukta_shift_j: true,
@@ -830,6 +832,10 @@ impl AppConfig {
             self.phonetic.fuzzy_max_distance.min(2)
         ));
         out.push_str(&format!(
+            "phonetic.auto_apply_typo_correction={}\n",
+            self.phonetic.auto_apply_typo_correction
+        ));
+        out.push_str(&format!(
             "phonetic.case_sensitive_shortcuts={}\n",
             self.phonetic.case_sensitive_shortcuts
         ));
@@ -1081,6 +1087,10 @@ impl AppConfig {
                     if let Ok(d) = val.parse::<u8>() {
                         cfg.phonetic.fuzzy_max_distance = d.min(2);
                     }
+                }
+                "phonetic.auto_apply_typo_correction" => {
+                    cfg.phonetic.auto_apply_typo_correction =
+                        parse_bool(val, cfg.phonetic.auto_apply_typo_correction)
                 }
                 "phonetic.case_sensitive_shortcuts" => {
                     cfg.phonetic.case_sensitive_shortcuts =

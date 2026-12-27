@@ -972,24 +972,35 @@ impl PhoneticTransliterator {
             }
         }
 
+        let primary_freq = dict.exact_freq(&primary).unwrap_or(0);
         let single_rule = is_single_phonetic_rule(input);
         let short_syllable = input.len() <= 3 && !has_shortcut;
-        let explicit_exact_primary =
-            has_explicit_avro_marker(input) && dict.exact_freq(&primary).is_some();
+        let explicit_exact_primary = has_explicit_avro_marker(input) && primary_freq > 0;
         let explicit_hasanta = input.contains(",,");
         let pure_conjunct_stem = is_pure_conjunct_stem(&primary);
-        let explicit_initial_o = input.starts_with('o')
-            && primary.starts_with('অ')
-            && dict.exact_freq(&primary).is_some();
+        let explicit_initial_o =
+            input.starts_with('o') && primary.starts_with('অ') && primary_freq > 0;
+        let max_rival_beam_freq = beam_variants
+            .iter()
+            .filter(|bv| bv.word != primary && bv.edit_cost <= 0.25)
+            .filter_map(|bv| dict.exact_freq(&bv.word))
+            .max()
+            .unwrap_or(0);
+        // Never silently hijack a literal word that already exists at real frequency in the
+        // dictionary (e.g. `সনি` vs `শনি`), while still normalizing ultra-rare corpus variants
+        // when a canonical spelling is >= 10x more common (`সুরু` -> `শুরু`, `সহর` -> `শহর`).
+        let literal_dict_word = primary_freq > 0
+            && !has_shortcut
+            && max_rival_beam_freq < primary_freq.saturating_mul(10);
         let lock_primary_first = opts.character_mode_default
             || single_rule
             || short_syllable
             || explicit_exact_primary
             || explicit_hasanta
             || pure_conjunct_stem
-            || explicit_initial_o;
+            || explicit_initial_o
+            || literal_dict_word;
 
-        let primary_freq = dict.exact_freq(&primary).unwrap_or(0);
         if lock_primary_first {
             if let Some(pos) = out.iter().position(|c| c.word == primary) {
                 let primary_entry = out.remove(pos);
@@ -1102,8 +1113,8 @@ impl PhoneticTransliterator {
         }
 
         // Bounded Roman-space typo recovery when exact/beam hits are missing or weak.
-        if !opts.character_mode_default
-            && !explicit_hasanta
+        // Kept enabled in Literal-First mode too so smart typo guesses surface safely at #2+.
+        if !explicit_hasanta
             && !input.contains('`')
             && !has_shortcut
             && (!has_strong_exact || beam_hits.is_empty())
