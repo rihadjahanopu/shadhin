@@ -1,0 +1,74 @@
+name: Docs & Assets Check
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'README.md'
+      - 'README.bn.md'
+      - 'CONTRIBUTING.md'
+      - 'llms.txt'
+      - 'data/assets/**'
+      - 'data/screenshots/**'
+      - 'data/bn_words.tsv'
+      - 'core/bangla-core/src/conjuncts.rs'
+      - 'core/bangla-core/src/phonetic/shortcuts.rs'
+      - 'core/bangla-core/src/phonetic/suffix.rs'
+      - 'core/bangla-core/src/emoji/data.rs'
+      - 'core/bangla-core/src/layout/mod.rs'
+      - 'platforms/bangla-gui-support/src/theme.rs'
+      - 'scripts/sync_readme.py'
+      - '.markdownlint.json'
+      - '.github/workflows/docs-check.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'README.md'
+      - 'README.bn.md'
+      - 'CONTRIBUTING.md'
+      - 'llms.txt'
+      - 'data/assets/**'
+      - 'data/screenshots/**'
+      - 'data/bn_words.tsv'
+      - 'core/bangla-core/src/conjuncts.rs'
+      - 'core/bangla-core/src/phonetic/shortcuts.rs'
+      - 'core/bangla-core/src/phonetic/suffix.rs'
+      - 'core/bangla-core/src/emoji/data.rs'
+      - 'core/bangla-core/src/layout/mod.rs'
+      - 'platforms/bangla-gui-support/src/theme.rs'
+      - 'scripts/sync_readme.py'
+      - '.markdownlint.json'
+      - '.github/workflows/docs-check.yml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  docs-sync-and-lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Verify READMEs, SVG assets & catalog parity
+        run: python3 scripts/sync_readme.py --check
+
+      - name: Lint Markdown documentation
+        uses: DavidAnson/markdownlint-cli2-action@v25
+        with:
+          globs: |
+            README.md
+            README.bn.md
+            CONTRIBUTING.md
+          config: .markdownlint.json
+
+      - name: Check external links (non-blocking)
+        continue-on-error: true
+        uses: lycheeverse/lychee-action@v2
+        with:
+          args: --verbose --no-progress --max-retries 2 README.md README.bn.md
+          fail: false

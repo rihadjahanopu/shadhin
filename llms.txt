@@ -1,6 +1,6 @@
 # Shadhin — Offline Bengali Input Method & Voice Engine
 
-> Cross-platform offline Bengali IME (`Avro Phonetic`, `Probhat`, `National Jatiya`) and pure-Rust Voice Dictation across Linux (`IBus`, `Wayland`, `Fcitx5`), Windows (`TSF`), and macOS (`InputMethodKit`).
+> Cross-platform offline Bengali IME (7 Unicode NFC layouts: `Avro Phonetic`, `Probhat`, `National Jatiya`, `UniJoy`, `InScript`, `Munir Optima`, `Bornona`) and pure-Rust Voice Dictation across Linux (`IBus`, `Wayland`, `Fcitx5`), Windows (`TSF`), and macOS (`InputMethodKit`).
 
 ## Key Entrypoints for Developers & AI Agents
 
@@ -12,6 +12,7 @@
 - Pure-Rust offline voice VM (`pure_nn`): `engine/bangla-voice/`
 - Native IME adapters: `platforms/linux-ibus/`, `platforms/linux-wayland/`, `platforms/linux-fcitx5/`, `platforms/windows-tsf/`, `platforms/macos-imk/`
 - GPUI + wgpu desktop companion & diagnostics (`shadhin --doctor`): `platforms/bangla-gui/`, `platforms/bangla-gui-support/`
+- Docs & visual assets: `README.md`, `README.bn.md`, `data/assets/`, `scripts/sync_readme.py`
 - Benchmarks & empirical RSS harness: `core/bangla-core/benches/`, `engine/bangla-voice/benches/`, `scripts/run_benchmarks.py`
 
 ## Quick Verification Commands

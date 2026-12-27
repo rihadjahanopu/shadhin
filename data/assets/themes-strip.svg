@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 166" width="960" height="166" role="img" aria-label="Five Shadhin desktop themes: Graphite Dark, Avro Classic Blue, Emerald Bangla, Daylight Paper, and Custom Theme">
+    <g transform="translate(11, 10)">
+      <rect x="0" y="0" width="178" height="146" rx="14" fill="#111216" stroke="#2e3442" stroke-width="1.5"/>
+      <!-- Mini Window Header -->
+      <rect x="12" y="12" width="154" height="46" rx="9" fill="#1b1e26" stroke="#2e3442" stroke-width="1"/>
+      <rect x="20" y="21" width="52" height="10" rx="5" fill="#10b981"/>
+      <circle cx="148" cy="26" r="5" fill="#6366f1"/>
+      <rect x="20" y="38" width="96" height="7" rx="3.5" fill="#9ca3af" opacity="0.55"/>
+      <!-- Swatch Dots -->
+      <circle cx="24" cy="80" r="9" fill="#10b981" stroke="#2e3442" stroke-width="0.8"/>
+      <circle cx="48" cy="80" r="9" fill="#6366f1" stroke="#2e3442" stroke-width="0.8"/>
+      <circle cx="72" cy="80" r="9" fill="#1b1e26" stroke="#2e3442" stroke-width="1"/>
+      <circle cx="96" cy="80" r="9" fill="#f3f4f6" stroke="#2e3442" stroke-width="0.8"/>
+      <text x="164" y="84" text-anchor="end" font-family="'Cascadia Code', 'JetBrains Mono', 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" fill="#9ca3af">#10b981</text>
+      <!-- Label -->
+      <text x="14" y="116" font-family="'Segoe UI', 'Inter', -apple-system, BlinkMacSystemFont, 'Noto Sans Bengali', 'Nirmala UI', 'Kohinoor Bangla', sans-serif" font-size="13.5" font-weight="700" fill="#f3f4f6">Graphite Dark</text>
+      <text x="14" y="133" font-family="'Segoe UI', 'Inter', -apple-system, BlinkMacSystemFont, 'Noto Sans Bengali', 'Nirmala UI', 'Kohinoor Bangla', sans-serif" font-size="11" fill="#9ca3af">Default</text>
+    </g>
+    <g transform="translate(201, 10)">
+      <rect x="0" y="0" width="178" height="146" rx="14" fill="#0b1220" stroke="#28436e" stroke-width="1.5"/>
+      <!-- Mini Window Header -->
+      <rect x="12" y="12" width="154" height="46" rx="9" fill="#13223a" stroke="#28436e" stroke-width="1"/>
+      <rect x="20" y="21" width="52" height="10" rx="5" fill="#3b82f6"/>
+      <circle cx="148" cy="26" r="5" fill="#06b6d4"/>
+      <rect x="20" y="38" width="96" height="7" rx="3.5" fill="#94a3b8" opacity="0.55"/>
+      <!-- Swatch Dots -->
+      <circle cx="24" cy="80" r="9" fill="#3b82f6" stroke="#28436e" stroke-width="0.8"/>
+      <circle cx="48" cy="80" r="9" fill="#06b6d4" stroke="#28436e" stroke-width="0.8"/>
+      <circle cx="72" cy="80" r="9" fill="#13223a" stroke="#28436e" stroke-width="1"/>
+      <circle cx="96" cy="80" r="9" fill="#f1f5f9" stroke="#28436e" stroke-width="0.8"/>
+      <text x="164" y="84" text-anchor="end" font-family="'Cascadia Code', 'JetBrains Mono', 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" fill="#94a3b8">#3b82f6</text>
+      <!-- Label -->
+      <text x="14" y="116" font-family="'Segoe UI', 'Inter', -apple-system, BlinkMacSystemFont, 'Noto Sans Bengali', 'Nirmala UI', 'Kohinoor Bangla', sans-serif" font-size="13.5" font-weight="700" fill="#f1f5f9">Avro Classic Blue</text>
+      <text x="14" y="133" font-family="'Segoe UI', 'Inter', -apple-system, BlinkMacSystemFont, 'Noto Sans Bengali', 'Nirmala UI', 'Kohinoor Bangla', sans-serif" font-size="11" fill="#94a3b8">Classic</text>
+    </g>
+    <g transform="translate(391, 10)">
+      <rect x="0" y="0" width="178" height="146" rx="14" fill="#071713" stroke="#235244" stroke-width="1.5"/>
+      <!-- Mini Window Header -->
+      <rect x="12" y="12" width="154" height="46" rx="9" fill="#102a23" stroke="#235244" stroke-width="1"/>
+      <rect x="20" y="21" width="52" height="10" rx="5" fill="#10b981"/>
+      <circle cx="148" cy="26" r="5" fill="#f43f5e"/>
+      <rect x="20" y="38" width="96" height="7" rx="3.5" fill="#86efac" opacity="0.55"/>
+      <!-- Swatch Dots -->
+      <circle cx="24" cy="80" r="9" fill="#10b981" stroke="#235244" stroke-width="0.8"/>
+      <circle cx="48" cy="80" r="9" fill="#f43f5e" stroke="#235244" stroke-width="0.8"/>
+      <circle cx="72" cy="80" r="9" fill="#102a23" stroke="#235244" stroke-width="1"/>
+      <circle cx="96" cy="80" r="9" fill="#ecfdf5" stroke="#235244" stroke-width="0.8"/>
+      <text x="164" y="84" text-anchor="end" font-family="'Cascadia Code', 'JetBrains Mono', 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" fill="#86efac">#10b981</text>
+      <!-- Label -->
+      <text x="14" y="116" font-family="'Segoe UI', 'Inter', -apple-system, BlinkMacSystemFont, 'Noto Sans Bengali', 'Nirmala UI', 'Kohinoor Bangla', sans-serif" font-size="13.5" font-weight="700" fill="#ecfdf5">Emerald Bangla</text>
+      <text x="14" y="133" font-family="'Segoe UI', 'Inter', -apple-system, BlinkMacSystemFont, 'Noto Sans Bengali', 'Nirmala UI', 'Kohinoor Bangla', sans-serif" font-size="11" fill="#86efac">Heritage</text>
+    </g>
+    <g transform="translate(581, 10)">
+      <rect x="0" y="0" width="178" height="146" rx="14" fill="#f4f6f9" stroke="#cbd5e1" stroke-width="1.5"/>
+      <!-- Mini Window Header -->
+      <rect x="12" y="12" width="154" height="46" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+      <rect x="20" y="21" width="52" height="10" rx="5" fill="#2563eb"/>
+      <circle cx="148" cy="26" r="5" fill="#0d9488"/>
+      <rect x="20" y="38" width="96" height="7" rx="3.5" fill="#475569" opacity="0.55"/>
+      <!-- Swatch Dots -->
+      <circle cx="24" cy="80" r="9" fill="#2563eb" stroke="#cbd5e1" stroke-width="0.8"/>
+      <circle cx="48" cy="80" r="9" fill="#0d9488" stroke="#cbd5e1" stroke-width="0.8"/>
+      <circle cx="72" cy="80" r="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+      <circle cx="96" cy="80" r="9" fill="#0f172a" stroke="#cbd5e1" stroke-width="0.8"/>
+      <text x="164" y="84" text-anchor="end" font-family="'Cascadia Code', 'JetBrains Mono', 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" fill="#475569">#2563eb</text>
+      <!-- Label -->
+      <text x="14" y="116" font-family="'Segoe UI', 'Inter', -apple-system, BlinkMacSystemFont, 'Noto Sans Bengali', 'Nirmala UI', 'Kohinoor Bangla', sans-serif" font-size="13.5" font-weight="700" fill="#0f172a">Daylight Paper</text>
+      <text x="14" y="133" font-family="'Segoe UI', 'Inter', -apple-system, BlinkMacSystemFont, 'Noto Sans Bengali', 'Nirmala UI', 'Kohinoor Bangla', sans-serif" font-size="11" fill="#475569">Light</text>
+    </g>
+    <g transform="translate(771, 10)">
+      <rect x="0" y="0" width="178" height="146" rx="14" fill="#181a20" stroke="#3e4452" stroke-width="1.5"/>
+      <!-- Mini Window Header -->
+      <rect x="12" y="12" width="154" height="46" rx="9" fill="#2c303a" stroke="#3e4452" stroke-width="1"/>
+      <rect x="20" y="21" width="52" height="10" rx="5" fill="#14b8a6"/>
+      <circle cx="148" cy="26" r="5" fill="#6366f1"/>
+      <rect x="20" y="38" width="96" height="7" rx="3.5" fill="#9ca3af" opacity="0.55"/>
+      <!-- Swatch Dots -->
+      <circle cx="24" cy="80" r="9" fill="#14b8a6" stroke="#3e4452" stroke-width="0.8"/>
+      <circle cx="48" cy="80" r="9" fill="#6366f1" stroke="#3e4452" stroke-width="0.8"/>
+      <circle cx="72" cy="80" r="9" fill="#2c303a" stroke="#3e4452" stroke-width="1"/>
+      <circle cx="96" cy="80" r="9" fill="#f3f4f6" stroke="#3e4452" stroke-width="0.8"/>
+      <text x="164" y="84" text-anchor="end" font-family="'Cascadia Code', 'JetBrains Mono', 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" fill="#9ca3af">#14b8a6</text>
+      <!-- Label -->
+      <text x="14" y="116" font-family="'Segoe UI', 'Inter', -apple-system, BlinkMacSystemFont, 'Noto Sans Bengali', 'Nirmala UI', 'Kohinoor Bangla', sans-serif" font-size="13.5" font-weight="700" fill="#f3f4f6">Custom Theme</text>
+      <text x="14" y="133" font-family="'Segoe UI', 'Inter', -apple-system, BlinkMacSystemFont, 'Noto Sans Bengali', 'Nirmala UI', 'Kohinoor Bangla', sans-serif" font-size="11" fill="#9ca3af">Hex Builder</text>
+    </g>
+</svg>

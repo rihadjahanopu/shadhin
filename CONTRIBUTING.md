@@ -1,6 +1,6 @@
-# Contributing to Bangla IME
+# Contributing to Shadhin
 
-Thank you for helping improve **Bangla IME** (`bangla`). This project builds an offline-first, memory-safe Bengali Input Method Engine and zero-external-binary Voice-to-Text engine in Rust.
+Thank you for helping improve **Shadhin**. This project builds an offline-first, memory-safe Bengali Input Method Engine and zero-external-binary Voice-to-Text engine in Rust.
 
 ## Core Architecture & Engineering Rules
 
@@ -39,6 +39,13 @@ If you modify `core/bangla-ffi/include/bangla_core.h`, keep it byte-identical wi
 
 ```bash
 make ffi-header-sync
+```
+
+If you modify `data/bn_words.tsv`, `core/bangla-core/src/conjuncts.rs`, `phonetic/shortcuts.rs`, `phonetic/suffix.rs`, `emoji/data.rs`, `layout/mod.rs`, or `platforms/bangla-gui-support/src/theme.rs`, regenerate and verify the README tables and SVG assets:
+
+```bash
+make docs-sync
+make docs-check
 ```
 
 ## Licensing

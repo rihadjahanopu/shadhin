@@ -1,0 +1,91 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 276" width="960" height="276" role="img" aria-label="Animated preview of Shadhin phonetic typing, non-forcing suggestions, and mode switching">
+  <defs>
+    <style>
+      .tl-row1 { animation: tl-hl1 9s ease-in-out infinite; }
+      .tl-row2 { animation: tl-hl2 9s ease-in-out infinite; }
+      .tl-row3 { animation: tl-hl3 9s ease-in-out infinite; }
+      .tl-bar  { animation: tl-progress 9s linear infinite; transform-origin: 0px 0px; }
+      @keyframes tl-hl1 {
+        0%, 30% { opacity: 1; stroke: #2563eb; stroke-width: 1.8; }
+        35%, 95% { opacity: 0.72; stroke: #cbd5e1; stroke-width: 1.2; }
+        100% { opacity: 1; stroke: #2563eb; stroke-width: 1.8; }
+      }
+      @keyframes tl-hl2 {
+        0%, 30% { opacity: 0.72; stroke: #cbd5e1; stroke-width: 1.2; }
+        34%, 63% { opacity: 1; stroke: #2563eb; stroke-width: 1.8; }
+        68%, 100% { opacity: 0.72; stroke: #cbd5e1; stroke-width: 1.2; }
+      }
+      @keyframes tl-hl3 {
+        0%, 63% { opacity: 0.72; stroke: #cbd5e1; stroke-width: 1.2; }
+        67%, 96% { opacity: 1; stroke: #2563eb; stroke-width: 1.8; }
+        100% { opacity: 0.72; stroke: #cbd5e1; stroke-width: 1.2; }
+      }
+      @keyframes tl-progress {
+        0% { transform: scaleX(0.02); }
+        100% { transform: scaleX(1); }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .tl-row1, .tl-row2, .tl-row3, .tl-bar { animation: none !important; opacity: 1 !important; }
+      }
+    </style>
+  </defs>
+
+  <rect x="1" y="1" width="958" height="274" rx="18" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+  <!-- Window Bar -->
+  <path d="M1 19 Q1 1 19 1 H941 Q959 1 959 19 V44 H1 Z" fill="#eef2f6"/>
+  <line x1="1" y1="44" x2="959" y2="44" stroke="#cbd5e1" stroke-width="1"/>
+  <circle cx="24" cy="23" r="5.5" fill="#ef4444"/>
+  <circle cx="42" cy="23" r="5.5" fill="#f59e0b"/>
+  <circle cx="60" cy="23" r="5.5" fill="#22c55e"/>
+  <text x="480" y="27.5" text-anchor="middle" font-family="'Segoe UI', 'Inter', -apple-system, BlinkMacSystemFont, 'Noto Sans Bengali', 'Nirmala UI', 'Kohinoor Bangla', sans-serif" font-size="12.5" font-weight="600" fill="#475569">Shadhin Interactive Typing Showcase · 100% Offline (No Cloud Calls)</text>
+  <rect class="tl-bar" x="1" y="42.5" width="958" height="2" fill="#2563eb"/>
+
+  <!-- Row 1: Smart Phonetic + Dari -->
+  <g transform="translate(22, 60)">
+    <rect class="tl-row1" x="0" y="0" width="916" height="58" rx="12" fill="#ffffff" stroke="#2563eb" stroke-width="1.8"/>
+    <rect x="14" y="14" width="232" height="30" rx="8" fill="#f1f5f9"/>
+    <text x="26" y="34" font-family="'Cascadia Code', 'JetBrains Mono', 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" fill="#0f172a">amar sOnar bangla.</text>
+    <text x="264" y="35" font-family="'Segoe UI', 'Inter', -apple-system, BlinkMacSystemFont, 'Noto Sans Bengali', 'Nirmala UI', 'Kohinoor Bangla', sans-serif" font-size="18" fill="#2563eb">→</text>
+    <text x="294" y="36" font-family="'Noto Sans Bengali', 'Hind Siliguri', 'Nirmala UI', 'Kohinoor Bangla', 'Segoe UI', sans-serif" font-size="20" font-weight="700" fill="#0f172a">আমার সোনার বাংলা।</text>
+    <rect x="698" y="15" width="202" height="28" rx="14" fill="#2563eb" fill-opacity="0.10"/>
+    <text x="799" y="33.5" text-anchor="middle" font-family="'Segoe UI', 'Inter', -apple-system, BlinkMacSystemFont, 'Noto Sans Bengali', 'Nirmala UI', 'Kohinoor Bangla', sans-serif" font-size="12" font-weight="600" fill="#1d4ed8">Avro Phonetic + Dari</text>
+  </g>
+
+  <!-- Row 2: Non-forcing Literal #1 -->
+  <g transform="translate(22, 130)">
+    <rect class="tl-row2" x="0" y="0" width="916" height="58" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+    <rect x="14" y="14" width="110" height="30" rx="8" fill="#f1f5f9"/>
+    <text x="69" y="34" text-anchor="middle" font-family="'Cascadia Code', 'JetBrains Mono', 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" fill="#0f172a">sonni</text>
+    <text x="142" y="35" font-family="'Segoe UI', 'Inter', -apple-system, BlinkMacSystemFont, 'Noto Sans Bengali', 'Nirmala UI', 'Kohinoor Bangla', sans-serif" font-size="18" fill="#2563eb">→</text>
+    <rect x="172" y="12" width="112" height="34" rx="9" fill="#2563eb"/>
+    <text x="228" y="34.5" text-anchor="middle" font-family="'Noto Sans Bengali', 'Hind Siliguri', 'Nirmala UI', 'Kohinoor Bangla', 'Segoe UI', sans-serif" font-size="16" font-weight="700" fill="#ffffff">1. সন্নি</text>
+    <rect x="296" y="12" width="102" height="34" rx="9" fill="#f1f5f9"/>
+    <text x="347" y="34.5" text-anchor="middle" font-family="'Noto Sans Bengali', 'Hind Siliguri', 'Nirmala UI', 'Kohinoor Bangla', 'Segoe UI', sans-serif" font-size="16" font-weight="600" fill="#0f172a">2. সনি</text>
+    <rect x="410" y="12" width="102" height="34" rx="9" fill="#f1f5f9"/>
+    <text x="461" y="34.5" text-anchor="middle" font-family="'Noto Sans Bengali', 'Hind Siliguri', 'Nirmala UI', 'Kohinoor Bangla', 'Segoe UI', sans-serif" font-size="16" font-weight="600" fill="#0f172a">3. শনি</text>
+    <rect x="524" y="12" width="136" height="34" rx="9" fill="#f1f5f9"/>
+    <text x="592" y="34.5" text-anchor="middle" font-family="'Noto Sans Bengali', 'Hind Siliguri', 'Nirmala UI', 'Kohinoor Bangla', 'Segoe UI', sans-serif" font-size="15.5" font-weight="600" fill="#475569">4. সন্নিবেশিত</text>
+    <rect x="698" y="15" width="202" height="28" rx="14" fill="#2563eb" fill-opacity="0.10"/>
+    <text x="799" y="33.5" text-anchor="middle" font-family="'Segoe UI', 'Inter', -apple-system, BlinkMacSystemFont, 'Noto Sans Bengali', 'Nirmala UI', 'Kohinoor Bangla', sans-serif" font-size="12" font-weight="600" fill="#1d4ed8">Suggest, Never Force</text>
+  </g>
+
+  <!-- Row 3: Color Emoji & Toast -->
+  <g transform="translate(22, 200)">
+    <rect class="tl-row3" x="0" y="0" width="916" height="58" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+    <rect x="14" y="14" width="142" height="30" rx="8" fill="#f1f5f9"/>
+    <text x="85" y="34" text-anchor="middle" font-family="'Cascadia Code', 'JetBrains Mono', 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" fill="#0f172a">bhalobasha</text>
+    <text x="174" y="35" font-family="'Segoe UI', 'Inter', -apple-system, BlinkMacSystemFont, 'Noto Sans Bengali', 'Nirmala UI', 'Kohinoor Bangla', sans-serif" font-size="18" fill="#2563eb">→</text>
+    <rect x="204" y="12" width="136" height="34" rx="9" fill="#2563eb"/>
+    <text x="272" y="34.5" text-anchor="middle" font-family="'Noto Sans Bengali', 'Hind Siliguri', 'Nirmala UI', 'Kohinoor Bangla', 'Segoe UI', sans-serif" font-size="16" font-weight="700" fill="#ffffff">1. ভালোবাসা</text>
+    <rect x="352" y="12" width="76" height="34" rx="9" fill="#f1f5f9"/>
+    <!-- Crisp vector heart badge (renders identically even without emoji fonts) -->
+    <text x="369" y="34.5" font-family="'Segoe UI', 'Inter', -apple-system, BlinkMacSystemFont, 'Noto Sans Bengali', 'Nirmala UI', 'Kohinoor Bangla', sans-serif" font-size="13.5" font-weight="600" fill="#475569">2.</text>
+    <path d="M399 24.5 c-2.3-3.4-7.5-2.6-7.5 1.8 0 3.7 7.5 8.1 7.5 8.1 s7.5-4.4 7.5-8.1 c0-4.4-5.2-5.2-7.5-1.8 Z" fill="#f43f5e"/>
+    <!-- Transient Toast Preview -->
+    <rect x="444" y="13" width="196" height="32" rx="16" fill="#f1f5f9" stroke="#2563eb" stroke-width="1.1"/>
+    <circle cx="464" cy="29" r="4.5" fill="#2563eb"/>
+    <text x="550" y="33.5" text-anchor="middle" font-family="'Noto Sans Bengali', 'Hind Siliguri', 'Nirmala UI', 'Kohinoor Bangla', 'Segoe UI', sans-serif" font-size="12.5" font-weight="700" fill="#0f172a">F12 · বাংলা মোড</text>
+    <rect x="698" y="15" width="202" height="28" rx="14" fill="#2563eb" fill-opacity="0.10"/>
+    <text x="799" y="33.5" text-anchor="middle" font-family="'Segoe UI', 'Inter', -apple-system, BlinkMacSystemFont, 'Noto Sans Bengali', 'Nirmala UI', 'Kohinoor Bangla', sans-serif" font-size="12" font-weight="600" fill="#1d4ed8">Color Emoji + Toast</text>
+  </g>
+</svg>

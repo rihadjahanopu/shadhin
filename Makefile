@@ -1245,6 +1245,14 @@ exe: ## Build Windows release binaries, FST dict & Inno Setup installer ($(WIN_S
 	fi; \
 	$(call log_ok,Created $(WIN_SETUP_EXE))
 
+.PHONY: docs-sync
+docs-sync: ## Regenerate README.md, README.bn.md AUTO blocks and data/assets/*.svg from source catalogs
+	$(Q)$(PYTHON) scripts/sync_readme.py --write
+
+.PHONY: docs-check
+docs-check: ## Verify README.md, README.bn.md, SVG assets, anchors, and source-catalog parity
+	$(Q)$(PYTHON) scripts/sync_readme.py --check
+
 .PHONY: clean-local
 clean-local: ## Clean staged binaries/dicts/dist/CMake builds while keeping Cargo cache
 	$(Q)$(call log_step,Cleaning staged artifacts inside target/...)
