@@ -2,6 +2,32 @@
 
 All notable changes to Shadhin will be documented in this file.
 
+## [0.1.8] - 2026-12-27
+
+### Added
+
+- **Mode, Layout & Numeral Switch Toast (`platforms/bangla-gui/src/toast.rs`)**:
+  - Added a non-activating, click-through translucent bottom-center toast pill (`256×54`, `1200 ms` auto-dismiss, in-place updates without flicker) confirming live Bangla/English mode (`F12`), layout (`Ctrl+Shift+L`), and numeral (`০-৯` / `0-9`) switches triggered from hotkeys, Top Bar, or tray.
+  - Added Win32 `WS_EX_TOPMOST | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE` styling in `platforms/bangla-gui/src/utility_window.rs` (reusing Linux X11 utility/above hints) so the toast never steals focus or appears in the taskbar/Alt+Tab.
+- **Global "Suggest, Never Force" Opt-In Control (`core/bangla-core`, `platforms/bangla-gui`)**:
+  - Added `auto_apply_typo_correction` (`phonetic.auto_apply_typo_correction`, default `false`) in `PhoneticOptions` and Settings → Phonetic alongside clearer Literal-First vs Smart Non-Forcing Dictionary Mode labels.
+
+### Changed
+
+- **Compact Floating Top Bar & Vector Numeral Icons (`platforms/bangla-gui/src/top_bar.rs`)**:
+  - Resized the floating Top Bar from `472×56 px` to a sleek `348×44 px` pill (expanding to `378×44 px` only during exit confirmation) and replaced the wide `১২৩` button with crisp `15×15` pure-vector SVG icons (`ICON_NUMERAL_BN_SVG` / `ICON_NUMERAL_EN_SVG`) inside matching `28×28` drag-friendly slots with status dots and realigned tooltip anchors.
+
+### Fixed
+
+- **Global Anti-Hijack Phonetic Ranking (`core/bangla-core`)**:
+  - Prevented speculative `RomanTypo`, `Fuzzy`, and unpicked `Prefix` suggestions from hijacking literal `#1` / preedit (e.g., `sonni` -> `সন্নি` stays `#1` with `সনি`/`শনি` offered safely at `#2+`; `munni`, `rabbi`, `bappa`, `jannat`, `bnagla`, `kemonn` stay literal until explicitly chosen).
+  - Fixed global `recent_picks` (`+900.0`) cross-word bleed (demoted to a `<= 3.0` tie-breaker), tracked `is_exact_primary` explicitly to eliminate `base_rank > 0` collapse, restricted `user_dict` `+2_000.0` dominance to exact/beam/shortcut matches, protected valid dictionary words against rival `BeamVariant`s unless canonical frequency is `>= 10x`, and differentiated word-final key bounce (`0.32`) vs medial geminate collapse (`0.42`).
+  - Kept `typo::generate_roman_typos` active in Literal-First mode so smart typo suggestions remain accessible at `#2+`.
+- **Full-Color Emoji Rendering in Windows TSF Candidate Popup (`platforms/windows-tsf/src/candidate_ui.rs`)**:
+  - Upgraded the Windows TSF candidate popup from monochrome GDI `DrawTextW` to Direct2D `CreateDCRenderTarget` + DirectWrite (`D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT`) with DirectWrite width measurement and seamless GDI fallback so Windows `COLR`/`CPAL` emojis render in full color alongside Bengali conjuncts.
+- **Release Pipeline Timeout & Build Script Cleanliness**:
+  - Raised Windows/macOS release job timeouts to `90` minutes, avoided duplicate `bangla-core` compilation during Windows `bangla-dict-builder` execution, and silenced harmless non-Unix `build.rs` warnings in `platforms/bangla-gui/build.rs`.
+
 ## [0.1.7] - 2026-12-26
 
 ### Added
