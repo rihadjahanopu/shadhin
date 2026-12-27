@@ -21,6 +21,9 @@ ignore = [
     "RUSTSEC-2026-0370",
     "RUSTSEC-2026-0371",
     "RUSTSEC-2026-0372",
+    # Temporary upstream hold: `zbus 6.x` is patched to `6.9.0`, but `zbus 5.19.0` has no 5.x fix
+    # and is still required by Linux transitive crates (`accesskit_unix`, `atspi`, `ashpd`, `oo7`, `ksni`).
+    "RUSTSEC-2026-0724",
 ]
 
 [licenses]
