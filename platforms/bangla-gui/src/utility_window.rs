@@ -18,6 +18,74 @@ pub fn configure_floating_utility_window(window: &Window, always_on_top: bool) {
     let _ = (window, always_on_top);
 }
 
+/// Configures a transient notification toast so it stays topmost, never steals keyboard focus,
+/// stays hidden from the taskbar/Alt+Tab, and passes mouse clicks straight through to the app below.
+pub fn configure_click_through_toast_window(window: &Window) {
+    #[cfg(target_os = "windows")]
+    apply_windows_click_through_hints(window);
+
+    #[cfg(target_os = "linux")]
+    apply_linux_x11_utility_hints(window, true);
+
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    let _ = window;
+}
+
+#[cfg(target_os = "windows")]
+fn apply_windows_click_through_hints(window: &Window) {
+    const GWL_EXSTYLE: i32 = -20;
+    const WS_EX_TOPMOST: isize = 0x0000_0008;
+    const WS_EX_TRANSPARENT: isize = 0x0000_0020;
+    const WS_EX_TOOLWINDOW: isize = 0x0000_0080;
+    const WS_EX_NOACTIVATE: isize = 0x0800_0000;
+    const HWND_TOPMOST: isize = -1;
+    const SWP_NOSIZE: u32 = 0x0001;
+    const SWP_NOMOVE: u32 = 0x0002;
+    const SWP_NOACTIVATE: u32 = 0x0010;
+    const SWP_FRAMECHANGED: u32 = 0x0020;
+
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn GetWindowLongPtrW(hwnd: isize, index: i32) -> isize;
+        fn SetWindowLongPtrW(hwnd: isize, index: i32, new_long: isize) -> isize;
+        fn SetWindowPos(
+            hwnd: isize,
+            insert_after: isize,
+            x: i32,
+            y: i32,
+            cx: i32,
+            cy: i32,
+            flags: u32,
+        ) -> i32;
+    }
+
+    let Ok(handle) = HasWindowHandle::window_handle(window) else {
+        return;
+    };
+    let RawWindowHandle::Win32(win) = handle.as_raw() else {
+        return;
+    };
+    let hwnd = win.hwnd.get();
+    // SAFETY: `hwnd` is borrowed from the live GPUI `Window` handle. Setting extended window
+    // styles and `HWND_TOPMOST | SWP_NOACTIVATE` does not retain the handle or alter ownership.
+    unsafe {
+        let cur = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        let desired = cur | WS_EX_TOPMOST | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+        if desired != cur {
+            let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, desired);
+        }
+        let _ = SetWindowPos(
+            hwnd,
+            HWND_TOPMOST,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+        );
+    }
+}
+
 /// Starts an OS-managed drag for frameless floating utility windows (`TopBar`, `EmojiPicker`).
 /// `xgpui-windows` leaves `Window::start_window_move` as a no-op, so on Windows we drop capture
 /// and queue `WM_SYSCOMMAND(SC_MOVE | HTCAPTION)` outside the active input callback borrow.

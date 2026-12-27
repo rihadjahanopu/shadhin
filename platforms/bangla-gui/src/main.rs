@@ -9,6 +9,7 @@ mod self_update;
 mod settings_window;
 mod tabs;
 mod text_field;
+mod toast;
 mod top_bar;
 mod ui_widgets;
 mod utility_window;
@@ -147,6 +148,9 @@ fn main() {
                             st.emoji_picker_window = None;
                             should_notify = true;
                         }
+                        if st.toast_window.is_some_and(|h| h.window_id() == window_id) {
+                            st.toast_window = None;
+                        }
                         if sync_tray {
                             st.sync_tray();
                         }
@@ -220,6 +224,7 @@ fn main() {
                     cx.update(|app| state_poll.update(app, |st, cx| st.pump_update_events(cx)));
                     let ui_cmds =
                         cx.update(|app| state_poll.update(app, |st, cx| st.pump_voice_tick(cx)));
+                    cx.update(|app| toast::sync_toast_window(&state_poll, app));
                     for cmd in ui_cmds {
                         match cmd {
                             VoiceInboundCommand::ToggleTopBar => {

@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
+use std::time::{Duration, Instant};
 
 use bangla_core::{
     AppConfig, Dict, EmojiPrefs, Engine, LayoutKind, SkinTone, USER_OVERLAY_FST_FILENAME,
@@ -24,6 +25,7 @@ use crate::emoji_picker::EmojiPickerWindow;
 use crate::layout_viewer::LayoutViewerWindow;
 use crate::self_update::{self, UpdateEvent, UpdateState};
 use crate::settings_window::SettingsWindow;
+use crate::toast::{TOAST_DURATION_MS, ToastPayload, ToastWindow};
 use crate::top_bar::{TopBarTooltipWindow, TopBarWindow};
 use crate::utility_window::{
     OVERLAY_APP_ID, configure_floating_utility_window, sync_macos_activation_policy,
@@ -206,6 +208,11 @@ pub struct AppState {
     pub update_banner_dismissed: bool,
     pub update_rx: Option<mpsc::Receiver<UpdateEvent>>,
     pub auto_update_check_done: bool,
+    pub toast_window: Option<WindowHandle<ToastWindow>>,
+    pub toast_payload: Option<ToastPayload>,
+    pub toast_expires_at: Option<Instant>,
+    pub toast_seq: u64,
+    pub toast_displayed_seq: u64,
 }
 
 impl AppState {
@@ -280,6 +287,11 @@ impl AppState {
             update_banner_dismissed: false,
             update_rx: None,
             auto_update_check_done: false,
+            toast_window: None,
+            toast_payload: None,
+            toast_expires_at: None,
+            toast_seq: 0,
+            toast_displayed_seq: 0,
         }
     }
 
@@ -513,7 +525,14 @@ impl AppState {
         cx.notify();
     }
 
+    pub fn queue_toast(&mut self, payload: ToastPayload) {
+        self.toast_payload = Some(payload);
+        self.toast_expires_at = Some(Instant::now() + Duration::from_millis(TOAST_DURATION_MS));
+        self.toast_seq = self.toast_seq.wrapping_add(1);
+    }
+
     pub fn set_layout_immediate(&mut self, layout: LayoutKind, cx: &mut Context<Self>) {
+        let changed = self.draft.layout != layout || self.saved.layout != layout;
         self.draft.layout = layout;
         self.saved.layout = layout;
         self.playground_engine.set_layout(layout);
@@ -523,6 +542,9 @@ impl AppState {
         sync_platform_preferences(self.bangla_mode, self.last_live_mode_seq, &self.saved);
         if self.bangla_mode {
             sync_linux_im_bangla_active(layout);
+        }
+        if changed {
+            self.queue_toast(ToastPayload::for_layout(layout));
         }
         self.sync_tray();
         cx.notify();
@@ -540,6 +562,7 @@ impl AppState {
         if self.bangla_mode {
             sync_linux_im_bangla_active(self.draft.layout);
         }
+        self.queue_toast(ToastPayload::for_mode(self.bangla_mode, self.draft.layout));
         self.sync_tray();
         cx.notify();
     }
@@ -557,6 +580,7 @@ impl AppState {
             bangla_core::NumeralMode::Bengali => "Numeral Mode: ০-৯ (Bengali digits)".to_owned(),
             bangla_core::NumeralMode::Ascii => "Numeral Mode: 0-9 (English digits)".to_owned(),
         });
+        self.queue_toast(ToastPayload::for_numeral(next));
         self.sync_tray();
         cx.notify();
     }
@@ -768,22 +792,35 @@ impl AppState {
             && seq > self.last_live_mode_seq
         {
             self.last_live_mode_seq = seq;
+            let mut mode_changed = false;
+            let mut layout_changed = false;
+            let mut numeral_changed = false;
             if self.bangla_mode != mode {
                 self.bangla_mode = mode;
                 let _ = self.playground_engine.set_bangla_mode(mode);
+                mode_changed = true;
                 changed = true;
             }
             if self.draft.layout != layout {
                 self.draft.layout = layout;
                 self.saved.layout = layout;
                 self.playground_engine.set_layout(layout);
+                layout_changed = true;
                 changed = true;
             }
             if self.draft.numeral_mode != numeral {
                 self.draft.numeral_mode = numeral;
                 self.saved.numeral_mode = numeral;
                 self.playground_engine.set_numeral_mode(numeral);
+                numeral_changed = true;
                 changed = true;
+            }
+            if mode_changed {
+                self.queue_toast(ToastPayload::for_mode(mode, layout));
+            } else if layout_changed {
+                self.queue_toast(ToastPayload::for_layout(layout));
+            } else if numeral_changed {
+                self.queue_toast(ToastPayload::for_numeral(numeral));
             }
             if changed {
                 self.sync_tray();
