@@ -1,43 +1,32 @@
 # Support
 
-Thanks for using Shadhin. These steps help route questions and reports to the
-right place.
+Thanks for using Shadhin! Follow these steps to find quick answers or route bug reports clearly.
 
-## Before asking for help
+> বাংলায় সংক্ষিপ্ত গাইড ও দ্রুত শুরু দেখতে [README.bn.md](README.bn.md) পড়ুন।
 
-1. Check the [README](README.md), especially Quick Start and Troubleshooting.
-2. Search existing [issues](https://github.com/rihadjahanopu/shadhin/issues) for
-   the same symptom or request.
-3. If relevant, run `shadhin --doctor --json` or `make doctor` and review the
-   output before sharing it.
+## Before Asking for Help
 
-## Report a bug
+1. Check [README.md](README.md) (especially **Quick Start** and **Troubleshooting**) or [README.bn.md](README.bn.md).
+2. Search existing [issues](https://github.com/rihadjahanopu/shadhin/issues) to see if the symptom is already tracked.
+3. Run the relevant diagnostic command below and review its output for private information before sharing it.
 
-Open a GitHub issue and choose the **Bug Report** form. Include:
+## Diagnostic Commands by Platform
 
-- Shadhin version and how it was installed.
-- Operating system version, desktop environment, and active input framework.
-- Steps to reproduce, the affected application, and expected versus actual
-  behavior.
-- Sanitized diagnostic output when it helps reproduce the problem.
+| Scenario | Command |
+| :--- | :--- |
+| General GUI & host environment | `shadhin --doctor --json` *(or `make doctor`)* |
+| Linux input-method activation | `./packaging/activation/linux-activate.sh --doctor` |
+| Windows TSF registration & profile | `powershell -ExecutionPolicy Bypass -File .\windows-activate.ps1 -Doctor` |
+| macOS IMK bundle & permissions | `./packaging/activation/macos-activate.sh --doctor` |
+| Offline voice models & microphone | `bangla_voice_cli doctor` |
 
-For Bengali composition issues, include the selected layout and the Roman input
-or key sequence that reproduces the result. Do not include private text that
-you typed into another application.
+## Choose the Right Form
 
-## Suggest an improvement
+- **Bug Report** — IME glitches, crashes, layout mismatches, voice capture issues, or installer failures. Include Shadhin version, install source, OS/desktop environment, active backend, affected app, steps to reproduce, and sanitized diagnostics. For typing bugs, include the active layout and Roman key sequence.
+- **Feature Request** — Ideas for typing UX, language accuracy, layouts, themes, or platform support. Describe the user problem and affected platforms; discuss large changes before opening a big pull request.
+- **Performance Issue** — Typing latency, voice decoding slowdowns, or unexpected memory usage (include `make bench` metrics and hardware specs).
+- **Security Vulnerability** — Do **not** open a public issue; report privately using [SECURITY.md](SECURITY.md).
 
-Use the **Feature Request** form. Describe the user problem, who benefits, and
-which platforms or input methods are affected. For large changes, start a
-discussion in an issue before submitting a substantial implementation.
+## Protect Your Privacy
 
-## Report a security vulnerability
-
-Do not report vulnerabilities in a public issue. Follow the private disclosure
-instructions in [SECURITY.md](SECURITY.md).
-
-## Protect your privacy
-
-Remove usernames, file paths, document contents, microphone recordings, and
-other personal data from logs or screenshots before posting. Never share
-passwords, access tokens, or private keys.
+Before posting logs or screenshots, remove usernames, private file paths, typed text from other apps, microphone recordings, access tokens, passwords, and private keys.

@@ -11,8 +11,8 @@ body:
     id: version
     attributes:
       label: "Shadhin version and installation source"
-      description: "For example, 0.1.6 installed from a release package or built from source."
-      placeholder: "0.1.6 — Linux .deb / Windows installer / source build"
+      description: "For example, latest 0.1.x release package or a source build."
+      placeholder: "0.1.x — Linux .deb / Windows installer / macOS .pkg / source build"
     validations:
       required: true
   - type: textarea
@@ -64,7 +64,7 @@ body:
     id: diagnostics
     attributes:
       label: "Sanitized diagnostics (optional)"
-      description: "Paste relevant output from `shadhin --doctor --json` or `make doctor`. Remove usernames, private paths, document text, and other personal data."
+      description: "Paste relevant output from `shadhin --doctor --json`, `linux-activate.sh --doctor`, `windows-activate.ps1 -Doctor`, `bangla_voice_cli doctor`, or `make doctor`. Remove usernames, private paths, document text, and other personal data."
     validations:
       required: false
   - type: textarea

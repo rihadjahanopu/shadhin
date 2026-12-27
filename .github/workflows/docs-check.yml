@@ -7,7 +7,16 @@ on:
       - 'README.md'
       - 'README.bn.md'
       - 'CONTRIBUTING.md'
+      - 'ROADMAP.md'
+      - 'CODE_OF_CONDUCT.md'
+      - 'SECURITY.md'
+      - 'SUPPORT.md'
       - 'llms.txt'
+      - 'engine/README.md'
+      - 'platforms/**/README.md'
+      - 'architecture/adr/**/*.md'
+      - '.github/PULL_REQUEST_TEMPLATE.md'
+      - '.github/ISSUE_TEMPLATE/**'
       - 'data/assets/**'
       - 'data/screenshots/**'
       - 'data/bn_words.tsv'
@@ -26,7 +35,16 @@ on:
       - 'README.md'
       - 'README.bn.md'
       - 'CONTRIBUTING.md'
+      - 'ROADMAP.md'
+      - 'CODE_OF_CONDUCT.md'
+      - 'SECURITY.md'
+      - 'SUPPORT.md'
       - 'llms.txt'
+      - 'engine/README.md'
+      - 'platforms/**/README.md'
+      - 'architecture/adr/**/*.md'
+      - '.github/PULL_REQUEST_TEMPLATE.md'
+      - '.github/ISSUE_TEMPLATE/**'
       - 'data/assets/**'
       - 'data/screenshots/**'
       - 'data/bn_words.tsv'
@@ -64,11 +82,19 @@ jobs:
             README.md
             README.bn.md
             CONTRIBUTING.md
+            ROADMAP.md
+            CODE_OF_CONDUCT.md
+            SECURITY.md
+            SUPPORT.md
+            engine/README.md
+            platforms/**/README.md
+            architecture/adr/**/*.md
+            .github/PULL_REQUEST_TEMPLATE.md
           config: .markdownlint.json
 
       - name: Check external links (non-blocking)
         continue-on-error: true
         uses: lycheeverse/lychee-action@v2
         with:
-          args: --verbose --no-progress --max-retries 2 README.md README.bn.md
+          args: --verbose --no-progress --max-retries 2 README.md README.bn.md ROADMAP.md SECURITY.md SUPPORT.md
           fail: false
