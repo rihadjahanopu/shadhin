@@ -14,9 +14,11 @@ mod top_bar;
 mod ui_widgets;
 mod utility_window;
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use bangla_core::{VoiceInboundCommand, migrate_legacy_config_if_needed};
+use bangla_core::{
+    VoiceInboundCommand, default_config_dir, load_config_dir, migrate_legacy_config_if_needed,
+};
 use bangla_gui_support::single_instance::{
     InstanceAcquisition, InstanceCommand, SingleInstanceGuard,
 };
@@ -87,18 +89,31 @@ fn main() {
 
     ensure_linux_im_configured_async(false);
 
+    let log_startup = std::env::var_os("SHADHIN_LOG_STARTUP").is_some_and(|v| v == "1");
+    let t0 = Instant::now();
+    let config_dir =
+        default_config_dir().unwrap_or_else(|| std::env::temp_dir().join("shadhin-config"));
+    let saved = load_config_dir(&config_dir);
+
     application()
         .with_quit_mode(QuitMode::Explicit)
         .run(move |cx: &mut App| {
             cx.set_quit_mode(QuitMode::Explicit);
-            let initial = AppState::bootstrap();
+            // Register the OS system tray FIRST before loading dictionaries, windows, or shaders.
             let tray = TrayController::init(
-                initial.bangla_mode,
-                initial.draft.layout,
-                initial.draft.phonetic.auto_correct,
-                initial.top_bar_visible,
+                saved.start_bangla_mode,
+                saved.layout,
+                saved.phonetic.auto_correct,
+                !saved.start_in_tray,
             );
-            let start_in_tray = initial.draft.start_in_tray;
+            if log_startup {
+                eprintln!("[startup] tray_init={}ms", t0.elapsed().as_millis());
+            }
+            let start_in_tray = saved.start_in_tray;
+            let initial = AppState::bootstrap(config_dir, saved);
+            if log_startup {
+                eprintln!("[startup] bootstrap={}ms", t0.elapsed().as_millis());
+            }
             let state = cx.new(|_| {
                 let mut st = initial;
                 st.tray = Some(tray);
@@ -175,6 +190,9 @@ fn main() {
             }
             if !tray_only && !show_top_bar {
                 open_or_focus_settings(&state, None, cx);
+            }
+            if log_startup {
+                eprintln!("[startup] first_window={}ms", t0.elapsed().as_millis());
             }
 
             // Non-blocking single-instance wakeup + tray + Voice Host + opt-in updater pump.

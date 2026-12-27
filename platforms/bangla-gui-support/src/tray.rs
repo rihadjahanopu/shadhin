@@ -344,7 +344,17 @@ pub fn build_badge_icon(bangla: bool) -> Icon {
 }
 
 pub fn generate_badge_rgba(bangla: bool) -> Vec<u8> {
-    crate::logo::render_shadhin_rgba(32, Some(bangla)).unwrap_or_else(|_| vec![0u8; 32 * 32 * 4])
+    use std::sync::OnceLock;
+    static CACHED_BADGES: OnceLock<[Vec<u8>; 2]> = OnceLock::new();
+    let cache = CACHED_BADGES.get_or_init(|| {
+        [
+            crate::logo::render_shadhin_rgba(32, Some(false))
+                .unwrap_or_else(|_| vec![0u8; 32 * 32 * 4]),
+            crate::logo::render_shadhin_rgba(32, Some(true))
+                .unwrap_or_else(|_| vec![0u8; 32 * 32 * 4]),
+        ]
+    });
+    cache[usize::from(bangla)].clone()
 }
 
 #[cfg(test)]

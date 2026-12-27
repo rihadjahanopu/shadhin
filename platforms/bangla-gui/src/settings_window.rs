@@ -469,6 +469,9 @@ impl gpui::Render for SettingsWindow {
                     .on_click(move |_, _, cx| {
                         st.update(cx, |s, cx| {
                             s.active_tab = tab;
+                            if tab == SettingsTab::Voice {
+                                s.on_voice_tab_opened();
+                            }
                             cx.notify();
                         });
                     })

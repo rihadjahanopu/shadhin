@@ -1,10 +1,10 @@
 use bangla_core::{HotkeyBinding, VoiceStrictness};
 use bangla_voice::commands::SPOKEN_COMMANDS_HELP;
 use bangla_voice::config::default_models_dir;
-use bangla_voice::models::{ModelPackStatus, inspect_all_packs};
+use bangla_voice::models::ModelPackStatus;
 use gpui::{AnyElement, Entity, SharedString, Window, div, prelude::*, px};
 
-use crate::app_state::AppState;
+use crate::app_state::{AppState, VoiceLoadState};
 use crate::text_field::{TextField, render_text_field};
 use crate::ui_widgets::{
     action_button, info_banner, numeric_stepper, pill_chip, radio_row, section_card, toggle_row,
@@ -36,11 +36,8 @@ pub fn render_voice_tab(
         .as_ref()
         .map(|vp| vp.config().models_dir.clone())
         .unwrap_or_else(default_models_dir);
-    let statuses = st
-        .voice_pipeline
-        .as_ref()
-        .map(|vp| vp.model_statuses())
-        .unwrap_or_else(|| inspect_all_packs(&models_dir));
+    let statuses = st.voice_model_statuses.clone();
+    let voice_load_state = st.voice_load_state.clone();
     let stats = st
         .voice_pipeline
         .as_ref()
@@ -48,11 +45,23 @@ pub fn render_voice_tab(
         .unwrap_or_default();
 
     let runtime_banner = {
-        let mut msg = format!(
-            "Neural Runtime: Pure-Rust pure_nn (0 external binaries) | Engine: {}",
-            stats.runtime_note
-        );
-        if !stats.runtime_ready {
+        let mut msg = match &voice_load_state {
+            VoiceLoadState::Unloaded => {
+                "Neural Runtime: Pure-Rust pure_nn (lazy — loads on demand when Voice starts)"
+                    .to_owned()
+            }
+            VoiceLoadState::Loading => {
+                "Neural Runtime: Loading pure_nn offline voice models in background...".to_owned()
+            }
+            VoiceLoadState::Failed(err) => {
+                format!("Neural Runtime: Failed to load voice models ({err})")
+            }
+            VoiceLoadState::Ready => format!(
+                "Neural Runtime: Pure-Rust pure_nn (0 external binaries) | Engine: {}",
+                stats.runtime_note
+            ),
+        };
+        if voice_load_state == VoiceLoadState::Ready && !stats.runtime_ready {
             msg.push_str(&format!(
                 " | Models Dir: `{}` — click '1-Click Offline Voice Setup (~86 MB)' below.",
                 models_dir.display()
@@ -61,7 +70,12 @@ pub fn render_voice_tab(
         if let Some(ref derr) = stats.last_decode_error {
             msg.push_str(&format!(" | Last Decode Err: {derr}"));
         }
-        info_banner(msg, !stats.runtime_ready, palette)
+        info_banner(
+            msg,
+            matches!(voice_load_state, VoiceLoadState::Failed(_))
+                || (voice_load_state == VoiceLoadState::Ready && !stats.runtime_ready),
+            palette,
+        )
     };
 
     let live_card = build_live_control_card(

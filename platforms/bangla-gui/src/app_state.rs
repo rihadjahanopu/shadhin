@@ -6,14 +6,15 @@ use std::time::{Duration, Instant};
 use bangla_core::{
     AppConfig, Dict, EmojiPrefs, Engine, LayoutKind, SkinTone, USER_OVERLAY_FST_FILENAME,
     VoiceInboundCommand, VoiceIpcOp, VoiceIpcPublisher, compile_clean_wordlists_to_fst,
-    current_unix_secs, default_config_dir, load_config_dir, publish_live_ime_status_full,
-    read_live_ime_status_full, save_config_dir,
+    current_unix_secs, publish_live_ime_status_full, read_live_ime_status_full, save_config_dir,
 };
 use bangla_voice::audio::{AudioCaptureHandle, list_input_devices};
 use bangla_voice::commands::VoiceCommand;
 use bangla_voice::eval::{builtin_eval_suite, run_eval_fixtures};
 use bangla_voice::hallucination_guard::{DecoderSource, RawHypothesis};
-use bangla_voice::models::{download_and_install_pack, setup_offline_voice};
+use bangla_voice::models::{
+    ModelPackStatus, download_and_install_pack, inspect_all_packs, setup_offline_voice,
+};
 use bangla_voice::pipeline::{VoicePipeline, VoicePipelineEvent};
 use gpui::{
     App, AppContext, Bounds, ClipboardItem, Context, Entity, WindowBounds, WindowDecorations,
@@ -165,6 +166,16 @@ impl VoiceWorkerHandle {
     }
 }
 
+/// Tracks lazy background loading of the `pure_nn` offline voice pipeline.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum VoiceLoadState {
+    #[default]
+    Unloaded,
+    Loading,
+    Ready,
+    Failed(String),
+}
+
 /// Shared application state synchronized across Settings, Top Bar, Layout Viewer, and Tray.
 pub struct AppState {
     pub config_dir: PathBuf,
@@ -176,9 +187,13 @@ pub struct AppState {
     pub top_bar_visible: bool,
     pub avro_mouse_mode: bool,
     pub status_message: Option<String>,
+    pub cached_dict: Arc<Dict>,
     pub playground_engine: Engine,
     pub shader_surface: Option<ShadhinShaderSurface>,
+    shader_compile_attempted: bool,
     pub gpu_info: WgpuAdapterSummary,
+    gpu_info_rx: Option<mpsc::Receiver<WgpuAdapterSummary>>,
+    gpu_probe_started: bool,
     pub ui_phase: f32,
     pub im_watchdog_ticks: u16,
     pub tray: Option<TrayController>,
@@ -192,6 +207,11 @@ pub struct AppState {
     pub emoji_prefs: EmojiPrefs,
     pub clipboard_history: ClipboardHistory,
     pub voice_pipeline: Option<VoicePipeline>,
+    pub voice_load_state: VoiceLoadState,
+    voice_load_rx: Option<mpsc::Receiver<Result<VoicePipeline, String>>>,
+    pending_voice_start: bool,
+    pub voice_model_statuses: Vec<ModelPackStatus>,
+    voice_model_statuses_loaded: bool,
     pub voice_worker: Option<VoiceWorkerHandle>,
     pub voice_capture: Option<AudioCaptureHandle>,
     pub voice_ipc: Option<VoiceIpcPublisher>,
@@ -204,6 +224,8 @@ pub struct AppState {
     pub voice_download_active: Option<String>,
     pub voice_download_rx: Option<mpsc::Receiver<Result<String, String>>>,
     pub voice_devices: Vec<String>,
+    voice_devices_rx: Option<mpsc::Receiver<Vec<String>>>,
+    voice_devices_loaded: bool,
     pub update_state: UpdateState,
     pub update_banner_dismissed: bool,
     pub update_rx: Option<mpsc::Receiver<UpdateEvent>>,
@@ -216,16 +238,16 @@ pub struct AppState {
 }
 
 impl AppState {
-    pub fn bootstrap() -> Self {
-        let config_dir =
-            default_config_dir().unwrap_or_else(|| std::env::temp_dir().join("shadhin-config"));
-        let saved = load_config_dir(&config_dir);
+    /// Initializes only lightweight state needed right after the OS tray icon is already visible.
+    /// Heavy subsystems (ONNX voice models, `wgpu` adapter probe, mic query, WGSL compile) stay
+    /// lazy/off-thread so startup and `--tray` idle RAM remain minimal.
+    pub fn bootstrap(config_dir: PathBuf, saved: AppConfig) -> Self {
         let draft = saved.clone();
         let bangla_mode = saved.start_bangla_mode;
         let top_bar_visible = !saved.start_in_tray;
 
-        let dict = load_dict_with_overlay(&config_dir);
-        let mut playground_engine = Engine::with_dict(dict.clone(), Default::default());
+        let cached_dict = load_dict_with_overlay(&config_dir);
+        let mut playground_engine = Engine::with_dict(cached_dict.clone(), Default::default());
         playground_engine.apply_config(&saved);
         playground_engine.attach_cache_dir(&config_dir);
         let emoji_prefs = EmojiPrefs::open_in_dir(&config_dir);
@@ -236,13 +258,7 @@ impl AppState {
             publish_live_ime_status_full(bangla_mode, saved.layout, saved.numeral_mode);
         let _ = playground_engine.set_bangla_mode(bangla_mode);
 
-        let voice_pipeline = VoicePipeline::new(&saved, dict).ok();
         let voice_ipc = VoiceIpcPublisher::bind_default();
-        let voice_devices = list_input_devices();
-
-        let shader_surface = ShadhinShaderSurface::compile().ok();
-        let gpu_info = WgpuAdapterSummary::probe();
-
         sync_platform_preferences(bangla_mode, last_live_mode_seq, &saved);
 
         Self {
@@ -255,9 +271,13 @@ impl AppState {
             top_bar_visible,
             avro_mouse_mode: false,
             status_message: None,
+            cached_dict,
             playground_engine,
-            shader_surface,
-            gpu_info,
+            shader_surface: None,
+            shader_compile_attempted: false,
+            gpu_info: WgpuAdapterSummary::pending(),
+            gpu_info_rx: None,
+            gpu_probe_started: false,
             ui_phase: 0.0,
             im_watchdog_ticks: 0,
             tray: None,
@@ -270,7 +290,12 @@ impl AppState {
             emoji_picker_window: None,
             emoji_prefs,
             clipboard_history: ClipboardHistory::new(),
-            voice_pipeline,
+            voice_pipeline: None,
+            voice_load_state: VoiceLoadState::Unloaded,
+            voice_load_rx: None,
+            pending_voice_start: false,
+            voice_model_statuses: Vec::new(),
+            voice_model_statuses_loaded: false,
             voice_worker: None,
             voice_capture: None,
             voice_ipc,
@@ -282,7 +307,9 @@ impl AppState {
             voice_eval_summary: None,
             voice_download_active: None,
             voice_download_rx: None,
-            voice_devices,
+            voice_devices: Vec::new(),
+            voice_devices_rx: None,
+            voice_devices_loaded: false,
             update_state: UpdateState::Idle,
             update_banner_dismissed: false,
             update_rx: None,
@@ -293,6 +320,101 @@ impl AppState {
             toast_seq: 0,
             toast_displayed_seq: 0,
         }
+    }
+
+    /// Lazily compiles the WGSL backdrop shader once when the first visible window opens.
+    pub fn ensure_shader_surface(&mut self) {
+        if self.shader_compile_attempted {
+            return;
+        }
+        self.shader_compile_attempted = true;
+        self.shader_surface = ShadhinShaderSurface::compile().ok();
+    }
+
+    /// Probes the GPU adapter summary off the UI thread once when Settings opens.
+    pub fn ensure_gpu_info_probe(&mut self) {
+        if self.gpu_probe_started {
+            return;
+        }
+        self.gpu_probe_started = true;
+        let (tx, rx) = mpsc::channel();
+        self.gpu_info_rx = Some(rx);
+        let _ = std::thread::Builder::new()
+            .name("shadhin-gpu-probe".to_owned())
+            .spawn(move || {
+                let _ = tx.send(WgpuAdapterSummary::probe());
+            });
+    }
+
+    /// Caches local voice pack inspection results so the Voice tab never stats disk per frame.
+    pub fn ensure_voice_model_statuses(&mut self, force: bool) {
+        if self.voice_model_statuses_loaded && !force {
+            return;
+        }
+        let models_dir = self
+            .voice_pipeline
+            .as_ref()
+            .map(|vp| vp.config().models_dir.clone())
+            .unwrap_or_else(bangla_voice::config::default_models_dir);
+        self.voice_model_statuses = self
+            .voice_pipeline
+            .as_ref()
+            .map(|vp| vp.model_statuses())
+            .unwrap_or_else(|| inspect_all_packs(&models_dir));
+        self.voice_model_statuses_loaded = true;
+    }
+
+    /// Enumerates microphone devices off the UI thread when Voice settings opens or refreshes.
+    pub fn ensure_voice_devices_refresh(&mut self, force: bool) {
+        if self.voice_devices_rx.is_some() || (self.voice_devices_loaded && !force) {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        self.voice_devices_rx = Some(rx);
+        let _ = std::thread::Builder::new()
+            .name("shadhin-mic-probe".to_owned())
+            .spawn(move || {
+                let _ = tx.send(list_input_devices());
+            });
+    }
+
+    /// Lazily loads ONNX voice models on a background thread on first Voice tab open or mic click.
+    pub fn ensure_voice_pipeline_loading(&mut self, start_when_ready: bool) {
+        if self.voice_pipeline.is_some() || self.voice_worker.is_some() {
+            return;
+        }
+        if self.voice_load_rx.is_some() {
+            self.pending_voice_start |= start_when_ready;
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        self.voice_load_rx = Some(rx);
+        self.voice_load_state = VoiceLoadState::Loading;
+        self.pending_voice_start |= start_when_ready;
+        if start_when_ready {
+            self.status_message = Some("ভয়েস মডেল লোড হচ্ছে...".to_owned());
+        }
+        let cfg = self.draft.clone();
+        let dict = self.cached_dict.clone();
+        let spawned = std::thread::Builder::new()
+            .name("shadhin-voice-loader".to_owned())
+            .spawn(move || {
+                let res = VoicePipeline::new(&cfg, dict).map_err(|e| e.to_string());
+                let _ = tx.send(res);
+            });
+        if let Err(err) = spawned {
+            self.voice_load_rx = None;
+            self.pending_voice_start = false;
+            self.voice_load_state = VoiceLoadState::Failed(err.to_string());
+            self.voice_abstain_hint = Some(format!("ভয়েস ইঞ্জিন লোড ব্যর্থ: {err}"));
+        }
+    }
+
+    /// Triggers lazy async warm-up whenever the user enters the Voice settings tab.
+    pub fn on_voice_tab_opened(&mut self) {
+        self.ensure_voice_model_statuses(false);
+        self.ensure_voice_devices_refresh(false);
+        self.ensure_voice_pipeline_loading(false);
     }
 
     pub fn palette(&self) -> ThemePalette {
@@ -689,7 +811,7 @@ impl AppState {
     }
 
     pub fn refresh_voice_devices(&mut self, cx: &mut Context<Self>) {
-        self.voice_devices = list_input_devices();
+        self.ensure_voice_devices_refresh(true);
         cx.notify();
     }
 
@@ -744,14 +866,29 @@ impl AppState {
 
     pub fn toggle_voice_listening(&mut self, cx: &mut Context<Self>) {
         if self.voice_listening {
+            self.pending_voice_start = false;
             self.stop_voice_listening_internal(false);
             self.sync_tray();
             cx.notify();
             return;
         }
 
+        if self.pending_voice_start && self.voice_load_rx.is_some() {
+            self.pending_voice_start = false;
+            self.status_message = None;
+            cx.notify();
+            return;
+        }
+
         if self.voice_worker.is_some() {
             self.voice_abstain_hint = Some("ভয়েস ইঞ্জিন বন্ধ হচ্ছে, এক মুহূর্ত অপেক্ষা করুন...".to_owned());
+            cx.notify();
+            return;
+        }
+
+        if self.voice_pipeline.is_none() {
+            self.ensure_voice_pipeline_loading(true);
+            self.sync_tray();
             cx.notify();
             return;
         }
@@ -845,6 +982,68 @@ impl AppState {
             }
         }
 
+        if let Some(rx) = self.gpu_info_rx.as_ref() {
+            match rx.try_recv() {
+                Ok(info) => {
+                    self.gpu_info = info;
+                    self.gpu_info_rx = None;
+                    changed = true;
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.gpu_info_rx = None;
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
+
+        if let Some(rx) = self.voice_devices_rx.as_ref() {
+            match rx.try_recv() {
+                Ok(devs) => {
+                    self.voice_devices = devs;
+                    self.voice_devices_loaded = true;
+                    self.voice_devices_rx = None;
+                    changed = true;
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.voice_devices_rx = None;
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
+
+        let mut start_after_load = false;
+        if let Some(rx) = self.voice_load_rx.as_ref() {
+            match rx.try_recv() {
+                Ok(Ok(vp)) => {
+                    self.voice_load_rx = None;
+                    self.voice_pipeline = Some(vp);
+                    self.voice_load_state = VoiceLoadState::Ready;
+                    self.ensure_voice_model_statuses(true);
+                    start_after_load = self.pending_voice_start;
+                    self.pending_voice_start = false;
+                    changed = true;
+                }
+                Ok(Err(err)) => {
+                    self.voice_load_rx = None;
+                    self.pending_voice_start = false;
+                    self.voice_load_state = VoiceLoadState::Failed(err.clone());
+                    self.voice_abstain_hint = Some(format!("ভয়েস ইঞ্জিন লোড ব্যর্থ: {err}"));
+                    changed = true;
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.voice_load_rx = None;
+                    self.pending_voice_start = false;
+                    self.voice_load_state =
+                        VoiceLoadState::Failed("Voice loader stopped unexpectedly.".to_owned());
+                    changed = true;
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
+        if start_after_load {
+            self.toggle_voice_listening(cx);
+        }
+
         if let Some(rx) = self.voice_download_rx.as_ref() {
             match rx.try_recv() {
                 Ok(res) => {
@@ -853,9 +1052,11 @@ impl AppState {
                     match res {
                         Ok(msg) => {
                             self.status_message = Some(msg);
-                            let dict = load_dict_with_overlay(&self.config_dir);
+                            self.ensure_voice_model_statuses(true);
                             if self.voice_worker.is_none() {
-                                self.voice_pipeline = VoicePipeline::new(&self.draft, dict).ok();
+                                self.voice_pipeline = None;
+                                self.voice_load_state = VoiceLoadState::Unloaded;
+                                self.ensure_voice_pipeline_loading(false);
                             }
                         }
                         Err(err) => {
@@ -1022,6 +1223,11 @@ impl AppState {
             };
             let evs = vp.evaluate_hypotheses(hyp, None, true, 12);
             self.dispatch_voice_events(evs);
+            cx.notify();
+        } else {
+            self.ensure_voice_pipeline_loading(false);
+            self.voice_abstain_hint =
+                Some("ভয়েস মডেল লোড হচ্ছে, এক মুহূর্ত পরে আবার চেষ্টা করুন।".to_owned());
             cx.notify();
         }
     }
@@ -1397,12 +1603,17 @@ fn sync_linux_im_bangla_active(layout: LayoutKind) {
 /// Opens or activates the main Settings window cleanly.
 pub fn open_or_focus_settings(state: &Entity<AppState>, tab: Option<SettingsTab>, cx: &mut App) {
     sync_macos_activation_policy(true, cx);
-    if let Some(t) = tab {
-        state.update(cx, |st, cx| {
+    state.update(cx, |st, cx| {
+        st.ensure_shader_surface();
+        st.ensure_gpu_info_probe();
+        if let Some(t) = tab {
             st.active_tab = t;
-            cx.notify();
-        });
-    }
+        }
+        if st.active_tab == SettingsTab::Voice {
+            st.on_voice_tab_opened();
+        }
+        cx.notify();
+    });
     let existing = state.read(cx).settings_window;
     if let Some(handle) = existing
         && handle
@@ -1472,6 +1683,7 @@ pub fn toggle_top_bar_window(state: &Entity<AppState>, show_only: bool, cx: &mut
         }
     }
 
+    state.update(cx, |st, _| st.ensure_shader_surface());
     let (always_on_top, x, y) = {
         let st = state.read(cx);
         (
@@ -1531,6 +1743,7 @@ pub fn toggle_top_bar_window(state: &Entity<AppState>, show_only: bool, cx: &mut
 pub fn open_layout_viewer(state: &Entity<AppState>, avro_mouse: bool, cx: &mut App) {
     sync_macos_activation_policy(true, cx);
     state.update(cx, |st, cx| {
+        st.ensure_shader_surface();
         st.avro_mouse_mode = avro_mouse;
         cx.notify();
     });
@@ -1656,5 +1869,26 @@ pub fn handle_tray_actions(state: &Entity<AppState>, actions: Vec<TrayAction>, c
             }
             TrayAction::ExitApp => cx.quit(),
         }
+    }
+}
+
+#[cfg(test)]
+mod startup_tests {
+    use super::*;
+
+    #[test]
+    fn bootstrap_defers_heavy_subsystems_until_needed() {
+        let dir = std::env::temp_dir().join(format!("shadhin-lazy-test-{}", std::process::id()));
+        let cfg = AppConfig::default();
+        let st = AppState::bootstrap(dir, cfg);
+        assert!(st.voice_pipeline.is_none());
+        assert_eq!(st.voice_load_state, VoiceLoadState::Unloaded);
+        assert!(!st.pending_voice_start);
+        assert!(st.voice_devices.is_empty());
+        assert!(!st.voice_devices_loaded);
+        assert!(st.shader_surface.is_none());
+        assert!(!st.shader_compile_attempted);
+        assert_eq!(st.gpu_info.backend, "Pending");
+        assert!(!st.gpu_probe_started);
     }
 }

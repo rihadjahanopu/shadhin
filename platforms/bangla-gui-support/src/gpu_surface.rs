@@ -139,6 +139,15 @@ pub struct WgpuAdapterSummary {
 }
 
 impl WgpuAdapterSummary {
+    /// Non-blocking placeholder used on startup so tray registration never waits on GPU probing.
+    pub fn pending() -> Self {
+        Self {
+            name: "Detecting GPU...".to_owned(),
+            backend: "Pending".to_owned(),
+            device_type: "Unknown".to_owned(),
+        }
+    }
+
     pub fn probe() -> Self {
         let instance = wgpu::Instance::default();
         let adapters =

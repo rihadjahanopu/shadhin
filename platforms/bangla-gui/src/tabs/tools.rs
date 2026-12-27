@@ -30,7 +30,7 @@ pub fn render_tools_tab(
 ) -> AnyElement {
     let st = state.read(cx);
     let ui_font: SharedString = st.draft.ui_font.clone().into();
-    let dict = bangla_core::Dict::embedded();
+    let dict = st.cached_dict.clone();
 
     // 1. Offline Spell Checker
     let spell_src = fields.spell_input.read(cx).text().to_owned();
