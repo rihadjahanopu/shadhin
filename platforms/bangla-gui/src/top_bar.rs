@@ -22,6 +22,10 @@ const ICON_LANG_BANGLA_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" 
 
 const ICON_LANG_EN_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8"/><path d="M3.6 15h16.8"/><path d="M12 3a13 13 0 0 1 0 18"/><path d="M12 3a13 13 0 0 0 0 18"/></svg>"#;
 
+const ICON_NUMERAL_BN_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6.2C4.5 9.5 10.2 10 10.2 14.2C10.2 16.8 8.5 18.2 6.6 18C5.1 17.8 5.1 15.6 6.7 15.6C8.2 15.6 8.2 17.8 6.6 18"/><path d="M14.2 6.2C12.6 6.8 13.2 9.2 15.6 9.2C18.2 9.2 19.4 10.4 19.2 12.2C19 14 16.8 14.5 13.2 14.5C15.4 14.8 17.8 16.1 19.8 18"/></svg>"#;
+
+const ICON_NUMERAL_EN_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.8 8.8C6.1 7.7 7.1 6.8 7.8 6.2V17.5"/><path d="M5 17.5H10.4"/><path d="M12.8 9.2C13 7.2 14.5 6.2 16.4 6.2C18.3 6.2 19.6 7.4 19.6 9.2C19.6 11.2 17.8 12.6 12.8 17.5H19.8"/></svg>"#;
+
 const ICON_LAYOUT_PHONETIC_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9Z"/><path d="M19 16l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8Z"/></svg>"#;
 
 const ICON_LAYOUT_PROBHAT_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 3v2"/><path d="M12 19v2"/><path d="M5.6 5.6l1.4 1.4"/><path d="M17 17l1.4 1.4"/><path d="M3 12h2"/><path d="M19 12h2"/><path d="M5.6 18.4L7 17"/><path d="M17 7l1.4-1.4"/></svg>"#;
@@ -135,6 +139,10 @@ impl gpui::Render for TopBarTooltipWindow {
             )
     }
 }
+
+pub const TOP_BAR_WIDTH_PX: f32 = 348.0;
+pub const TOP_BAR_CONFIRM_WIDTH_PX: f32 = 378.0;
+pub const TOP_BAR_HEIGHT_PX: f32 = 44.0;
 
 /// Floating icon-only Shadhin capsule dock featuring full-color `shadhin.svg` emblem,
 /// drag-anywhere glass handle, live WGSL stadium border & glow, and hover tooltips.
@@ -341,8 +349,8 @@ impl TopBarWindow {
         div()
             .id(slot_id)
             .relative()
-            .w(px(34.))
-            .h(px(34.))
+            .w(px(28.))
+            .h(px(28.))
             .flex_shrink_0()
             .rounded_full()
             .cursor_pointer()
@@ -393,15 +401,15 @@ impl TopBarWindow {
                 this.clear_all_tooltips(cx);
                 on_click(ev, window, cx);
             }))
-            .child(svg().data(icon_bytes).w(px(17.)).h(px(17.)).text_color(fg))
+            .child(svg().data(icon_bytes).w(px(15.)).h(px(15.)).text_color(fg))
             .when_some(dot_color, |el, col| {
                 el.child(
                     div()
                         .absolute()
-                        .right(px(4.))
-                        .bottom(px(4.))
-                        .w(px(6.))
-                        .h(px(6.))
+                        .right(px(2.5))
+                        .bottom(px(2.5))
+                        .w(px(5.))
+                        .h(px(5.))
                         .rounded_full()
                         .bg(col)
                         .border_1()
@@ -414,7 +422,7 @@ impl TopBarWindow {
 fn render_divider(palette: &ThemePalette) -> AnyElement {
     div()
         .w(px(1.))
-        .h(px(18.))
+        .h(px(15.))
         .mx(px(2.))
         .flex_shrink_0()
         .bg(palette.border)
@@ -507,8 +515,6 @@ impl gpui::Render for TopBarWindow {
         let st_numeral = self.state.clone();
         let st_cycle = self.state.clone();
         let is_ascii_num = st.draft.numeral_mode == bangla_core::NumeralMode::Ascii;
-        let numeral_btn_label = if is_ascii_num { "123" } else { "১২৩" };
-        let ui_font_tb: SharedString = st.draft.ui_font.clone().into();
         let (settings_title, settings_dot): (SharedString, Option<gpui::Rgba>) =
             match &st.update_state {
                 crate::self_update::UpdateState::ReadyToRestart { update, .. } => (
@@ -521,64 +527,34 @@ impl gpui::Render for TopBarWindow {
                 ),
                 _ => ("Shadhin Settings".into(), None),
             };
-        let numeral_btn = div()
-            .id("tb-numeral-toggle")
-            .h(px(30.))
-            .px(px(8.))
-            .rounded_full()
-            .cursor_pointer()
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(if is_ascii_num {
-                palette.accent_soft
-            } else {
-                palette.bg_elevated
-            })
-            .border_1()
-            .border_color(if is_ascii_num {
-                palette.accent
-            } else {
-                palette.border
-            })
-            .hover(|s| s.border_color(palette.accent))
-            .font_family(ui_font_tb)
-            .text_xs()
-            .font_weight(gpui::FontWeight::BOLD)
-            .text_color(if is_ascii_num {
-                palette.accent
-            } else {
-                palette.text_primary
-            })
-            .on_hover(cx.listener(move |this, entered, window, cx| {
-                if *entered {
-                    this.show_tooltip(
-                        TooltipSpec {
-                            id: "tb-numeral-toggle",
-                            title: if is_ascii_num {
-                                "Numerals: 0-9 (Click for ০-৯)".into()
-                            } else {
-                                "Numerals: ০-৯ (Click for 0-9)".into()
-                            },
-                            shortcut: "",
-                            anchor_x: 152.0,
-                            anchor_w: 44.0,
-                        },
-                        window,
-                        cx,
-                    );
+        let numeral_btn = self.render_dock_icon(
+            TooltipSpec {
+                id: "tb-numeral-toggle",
+                title: if is_ascii_num {
+                    "Numerals: 0-9 (Click for ০-৯)".into()
                 } else {
-                    this.hide_tooltip_if("tb-numeral-toggle", cx);
-                }
-            }))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                cx.stop_propagation();
-            })
-            .on_click(move |_, _, cx| {
-                st_numeral.update(cx, |s, cx| s.toggle_numeral_mode(cx));
-            })
-            .child(numeral_btn_label);
+                    "Numerals: ০-৯ (Click for 0-9)".into()
+                },
+                shortcut: "",
+                anchor_x: 121.0,
+                anchor_w: 28.0,
+            },
+            if is_ascii_num {
+                ICON_NUMERAL_EN_SVG
+            } else {
+                ICON_NUMERAL_BN_SVG
+            },
+            false,
+            if is_ascii_num {
+                Some(palette.accent)
+            } else {
+                Some(palette.warning)
+            },
+            false,
+            &palette,
+            move |_, _, cx| st_numeral.update(cx, |s, cx| s.toggle_numeral_mode(cx)),
+            cx,
+        );
         let st_voice = self.state.clone();
         let st_viewer = self.state.clone();
         let st_mouse = self.state.clone();
@@ -597,8 +573,8 @@ impl gpui::Render for TopBarWindow {
                     "English Mode (Click for বাংলা)".into()
                 },
                 shortcut: "F12",
-                anchor_x: 77.0,
-                anchor_w: 34.0,
+                anchor_x: 61.0,
+                anchor_w: 28.0,
             },
             if bangla {
                 ICON_LANG_BANGLA_SVG
@@ -622,8 +598,8 @@ impl gpui::Render for TopBarWindow {
                 id: "tb-layout-cycle",
                 title: layout_label.into(),
                 shortcut: "Ctrl+Shift+L",
-                anchor_x: 115.0,
-                anchor_w: 34.0,
+                anchor_x: 91.0,
+                anchor_w: 28.0,
             },
             layout_icon,
             false,
@@ -639,8 +615,8 @@ impl gpui::Render for TopBarWindow {
                 id: "tb-voice-toggle",
                 title: voice_title,
                 shortcut: "F7",
-                anchor_x: 153.0,
-                anchor_w: 34.0,
+                anchor_x: 151.0,
+                anchor_w: 28.0,
             },
             ICON_MIC_SVG,
             voice_listening,
@@ -660,8 +636,8 @@ impl gpui::Render for TopBarWindow {
                 id: "tb-layout-viewer",
                 title: "Keyboard Layout Viewer".into(),
                 shortcut: "",
-                anchor_x: 191.0,
-                anchor_w: 34.0,
+                anchor_x: 181.0,
+                anchor_w: 28.0,
             },
             ICON_KEYBOARD_SVG,
             false,
@@ -677,8 +653,8 @@ impl gpui::Render for TopBarWindow {
                 id: "tb-avro-mouse",
                 title: "Virtual Keypad (Click to Type)".into(),
                 shortcut: "",
-                anchor_x: 229.0,
-                anchor_w: 34.0,
+                anchor_x: 211.0,
+                anchor_w: 28.0,
             },
             ICON_TOUCH_PAD_SVG,
             avro_mouse,
@@ -694,8 +670,8 @@ impl gpui::Render for TopBarWindow {
                 id: "tb-emoji-picker",
                 title: "Emoji Picker (EN / বাংলা / Banglish)".into(),
                 shortcut: emoji_shortcut,
-                anchor_x: 267.0,
-                anchor_w: 34.0,
+                anchor_x: 241.0,
+                anchor_w: 28.0,
             },
             ICON_EMOJI_SVG,
             false,
@@ -711,8 +687,8 @@ impl gpui::Render for TopBarWindow {
                 id: "tb-settings",
                 title: settings_title,
                 shortcut: "",
-                anchor_x: 305.0,
-                anchor_w: 34.0,
+                anchor_x: 271.0,
+                anchor_w: 28.0,
             },
             ICON_SETTINGS_SVG,
             false,
@@ -732,8 +708,8 @@ impl gpui::Render for TopBarWindow {
                     id: "tb-confirm-exit-yes",
                     title: "Confirm Exit Shadhin".into(),
                     shortcut: "",
-                    anchor_x: 344.0,
-                    anchor_w: 30.0,
+                    anchor_x: 310.0,
+                    anchor_w: 28.0,
                 },
                 ICON_CHECK_SVG,
                 true,
@@ -748,15 +724,16 @@ impl gpui::Render for TopBarWindow {
                     id: "tb-confirm-exit-no",
                     title: "Cancel".into(),
                     shortcut: "",
-                    anchor_x: 378.0,
-                    anchor_w: 30.0,
+                    anchor_x: 340.0,
+                    anchor_w: 28.0,
                 },
                 ICON_CLOSE_SVG,
                 false,
                 None,
                 false,
                 &palette,
-                move |_, _, cx| {
+                move |_, window, cx| {
+                    window.resize(size(px(TOP_BAR_WIDTH_PX), px(TOP_BAR_HEIGHT_PX)));
                     let view = top_view_no.clone();
                     cx.defer(move |cx| {
                         let _ = view.update(cx, |this, cx| {
@@ -771,7 +748,7 @@ impl gpui::Render for TopBarWindow {
                 .flex_shrink_0()
                 .flex()
                 .items_center()
-                .gap(px(4.))
+                .gap(px(2.))
                 .child(yes_btn)
                 .child(no_btn)
                 .into_any_element()
@@ -785,8 +762,8 @@ impl gpui::Render for TopBarWindow {
                         "Hide to System Tray".into()
                     },
                     shortcut: "",
-                    anchor_x: 372.0,
-                    anchor_w: 34.0,
+                    anchor_x: 310.0,
+                    anchor_w: 28.0,
                 },
                 if close_action == CloseAction::Exit {
                     ICON_EXIT_SVG
@@ -797,9 +774,11 @@ impl gpui::Render for TopBarWindow {
                 None,
                 close_action == CloseAction::Exit,
                 &palette,
-                move |_, _, cx| {
+                move |_, window, cx| {
                     if close_action == CloseAction::Exit {
                         if confirm_exit {
+                            window
+                                .resize(size(px(TOP_BAR_CONFIRM_WIDTH_PX), px(TOP_BAR_HEIGHT_PX)));
                             let view = top_view_close.clone();
                             cx.defer(move |cx| {
                                 let _ = view.update(cx, |this, cx| {
@@ -825,7 +804,7 @@ impl gpui::Render for TopBarWindow {
         div()
             .id("top-bar-outer")
             .size_full()
-            .p(px(6.))
+            .p(px(4.))
             .on_hover(cx.listener(|this, entered, _, cx| {
                 this.hovered = *entered;
                 if !*entered {
@@ -848,7 +827,7 @@ impl gpui::Render for TopBarWindow {
                         &palette,
                         self.hover_glow,
                         shader_glow,
-                        22.0,
+                        18.0,
                         Some(alpha),
                         ui_phase,
                         voice_pulse,
@@ -857,12 +836,12 @@ impl gpui::Render for TopBarWindow {
                         div()
                             .id("shadhin-top-bar")
                             .size_full()
-                            .px(px(10.))
+                            .px(px(8.))
                             .rounded_full()
                             .cursor_grab()
                             .flex()
                             .items_center()
-                            .gap(px(4.))
+                            .gap(px(2.))
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(|this, _, window, cx| {
@@ -875,16 +854,16 @@ impl gpui::Render for TopBarWindow {
                                 div()
                                     .id("tb-brand-drag")
                                     .window_control_area(gpui::WindowControlArea::Drag)
-                                    .w(px(48.))
-                                    .h(px(34.))
-                                    .px(px(6.))
+                                    .w(px(38.))
+                                    .h(px(28.))
+                                    .px(px(4.))
                                     .rounded_full()
                                     .cursor_grab()
                                     .flex_shrink_0()
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .gap(px(5.))
+                                    .gap(px(4.))
                                     .bg(if brand_hovered {
                                         palette.bg_elevated
                                     } else {
@@ -897,8 +876,8 @@ impl gpui::Render for TopBarWindow {
                                                     id: "tb-brand-drag",
                                                     title: "Shadhin · Drag to Move".into(),
                                                     shortcut: "",
-                                                    anchor_x: 16.0,
-                                                    anchor_w: 48.0,
+                                                    anchor_x: 12.0,
+                                                    anchor_w: 38.0,
                                                 },
                                                 window,
                                                 cx,
@@ -916,7 +895,7 @@ impl gpui::Render for TopBarWindow {
                                         }),
                                     )
                                     .child(
-                                        svg().data(ICON_GRIP_SVG).w(px(10.)).h(px(16.)).text_color(
+                                        svg().data(ICON_GRIP_SVG).w(px(8.)).h(px(14.)).text_color(
                                             if brand_hovered {
                                                 palette.text_primary
                                             } else {
@@ -924,14 +903,14 @@ impl gpui::Render for TopBarWindow {
                                             },
                                         ),
                                     )
-                                    .child(shadhin_svg_logo(22.0)),
+                                    .child(shadhin_svg_logo(18.0)),
                             )
                             .child(render_divider(&palette))
                             .child(
                                 div()
                                     .flex()
                                     .items_center()
-                                    .gap(px(4.))
+                                    .gap(px(2.))
                                     .child(mode_btn)
                                     .child(layout_btn)
                                     .child(numeral_btn)
@@ -940,13 +919,6 @@ impl gpui::Render for TopBarWindow {
                                     .child(mouse_btn)
                                     .child(emoji_btn)
                                     .child(settings_btn),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .h_full()
-                                    .cursor_grab()
-                                    .window_control_area(gpui::WindowControlArea::Drag),
                             )
                             .child(render_divider(&palette))
                             .child(tail_controls),

@@ -1480,13 +1480,14 @@ pub fn toggle_top_bar_window(state: &Entity<AppState>, show_only: bool, cx: &mut
             st.draft.top_bar_y,
         )
     };
+    let tb_size = size(
+        px(crate::top_bar::TOP_BAR_WIDTH_PX),
+        px(crate::top_bar::TOP_BAR_HEIGHT_PX),
+    );
     let bounds = if x >= 0 && y >= 0 {
-        Bounds::new(
-            gpui::point(px(x as f32), px(y as f32)),
-            size(px(472.), px(56.)),
-        )
+        Bounds::new(gpui::point(px(x as f32), px(y as f32)), tb_size)
     } else {
-        Bounds::new(gpui::point(px(280.), px(14.)), size(px(472.), px(56.)))
+        Bounds::new(gpui::point(px(280.), px(14.)), tb_size)
     };
 
     let state_clone = state.clone();
