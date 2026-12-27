@@ -13,11 +13,27 @@ use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{
     COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM,
 };
+use windows::Win32::Graphics::Direct2D::Common::{
+    D2D1_ALPHA_MODE_IGNORE, D2D1_COLOR_F, D2D1_PIXEL_FORMAT, D2D_RECT_F,
+};
+use windows::Win32::Graphics::Direct2D::{
+    D2D1CreateFactory, ID2D1Factory, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
+    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_FEATURE_LEVEL_DEFAULT, D2D1_RENDER_TARGET_PROPERTIES,
+    D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_RENDER_TARGET_USAGE_NONE, D2D1_ROUNDED_RECT,
+};
+use windows::Win32::Graphics::DirectWrite::{
+    DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, DWRITE_FACTORY_TYPE_SHARED,
+    DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_NORMAL,
+    DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+    DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_METRICS,
+    DWRITE_WORD_WRAPPING_NO_WRAP,
+};
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, CreateFontW, CreatePen, CreateRoundRectRgn, CreateSolidBrush, DeleteObject,
     DrawTextW, EndPaint, FillRect, GetDC, GetMonitorInfoW, GetTextExtentPoint32W, InvalidateRect,
     MonitorFromPoint, ReleaseDC, RoundRect, SelectObject, SetBkMode, SetTextColor, SetWindowRgn,
-    DT_CENTER, DT_LEFT, DT_NOCLIP, DT_SINGLELINE, DT_VCENTER, FW_NORMAL, FW_SEMIBOLD, HBRUSH,
+    DT_CENTER, DT_LEFT, DT_NOCLIP, DT_SINGLELINE, DT_VCENTER, FW_NORMAL, FW_SEMIBOLD, HBRUSH, HDC,
     HFONT, HPEN, MONITORINFO, MONITOR_DEFAULTTONEAREST, PAINTSTRUCT, PS_SOLID, TRANSPARENT,
 };
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
@@ -369,6 +385,70 @@ impl Drop for CandidateWindow {
     }
 }
 
+fn colorref_to_d2d(c: u32) -> D2D1_COLOR_F {
+    D2D1_COLOR_F {
+        r: (c & 0xFF) as f32 / 255.0,
+        g: ((c >> 8) & 0xFF) as f32 / 255.0,
+        b: ((c >> 16) & 0xFF) as f32 / 255.0,
+        a: 1.0,
+    }
+}
+
+fn measure_with_dwrite(labels: &[String], raw_buf: &str, font_px: f32) -> Option<(Vec<i32>, i32)> {
+    unsafe {
+        let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).ok()?;
+        let fmt: IDWriteTextFormat = dwrite
+            .CreateTextFormat(
+                w!("Nirmala UI"),
+                None,
+                DWRITE_FONT_WEIGHT_NORMAL,
+                DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL,
+                font_px.max(10.0),
+                w!("bn-BD"),
+            )
+            .ok()?;
+        let _ = fmt.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+
+        let measure_one = |s: &str| -> Option<i32> {
+            let u16s: Vec<u16> = s.encode_utf16().collect();
+            let layout = dwrite.CreateTextLayout(&u16s, &fmt, 2000.0, 200.0).ok()?;
+            let mut metrics = DWRITE_TEXT_METRICS::default();
+            layout.GetMetrics(&mut metrics).ok()?;
+            Some(metrics.widthIncludingTrailingWhitespace.ceil() as i32)
+        };
+
+        let mut widths = Vec::with_capacity(labels.len());
+        for lbl in labels {
+            widths.push(measure_one(lbl)?);
+        }
+        let header_text_w = if raw_buf.is_empty() {
+            0
+        } else {
+            let hdr_fmt: IDWriteTextFormat = dwrite
+                .CreateTextFormat(
+                    w!("Segoe UI"),
+                    None,
+                    DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                    DWRITE_FONT_STYLE_NORMAL,
+                    DWRITE_FONT_STRETCH_NORMAL,
+                    (font_px * 11.0 / 15.0).max(9.0),
+                    w!("en-US"),
+                )
+                .ok()?;
+            let _ = hdr_fmt.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+            let u16s: Vec<u16> = raw_buf.encode_utf16().collect();
+            let layout = dwrite
+                .CreateTextLayout(&u16s, &hdr_fmt, 2000.0, 100.0)
+                .ok()?;
+            let mut metrics = DWRITE_TEXT_METRICS::default();
+            layout.GetMetrics(&mut metrics).ok()?;
+            metrics.widthIncludingTrailingWhitespace.ceil() as i32
+        };
+        Some((widths, header_text_w))
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn measure_layout(
     hwnd: HWND,
@@ -383,83 +463,282 @@ fn measure_layout(
     let mut rects = Vec::with_capacity(candidates.len());
     let chip_pad_x = ((10 * eff_dpi) / 96) as i32;
     let chip_gap = ((4 * eff_dpi) / 96) as i32;
-    let font_h = -(((15 * eff_dpi) / 96) as i32);
+    let font_px = (15.0 * eff_dpi as f32) / 96.0;
+    let labels: Vec<String> = candidates
+        .iter()
+        .enumerate()
+        .map(|(idx, item)| format!("{}. {item}", idx + 1))
+        .collect();
 
+    let (item_widths, header_text_w) =
+        if let Some((dw_widths, dw_hdr)) = measure_with_dwrite(&labels, raw_buf, font_px) {
+            (dw_widths, dw_hdr)
+        } else {
+            let font_h = -(((15 * eff_dpi) / 96) as i32);
+            unsafe {
+                let hdc = GetDC(Some(hwnd));
+                let font: HFONT = CreateFontW(
+                    font_h,
+                    0,
+                    0,
+                    0,
+                    FW_NORMAL.0 as i32,
+                    0,
+                    0,
+                    0,
+                    Default::default(),
+                    Default::default(),
+                    Default::default(),
+                    Default::default(),
+                    Default::default(),
+                    w!("Nirmala UI"),
+                );
+                let old_font = SelectObject(hdc, font.into());
+                let measure_u16 = |s: &str| -> i32 {
+                    let u16s: Vec<u16> = s.encode_utf16().collect();
+                    let mut sz = SIZE::default();
+                    let _ = GetTextExtentPoint32W(hdc, &u16s, &mut sz);
+                    sz.cx
+                };
+                let widths = labels.iter().map(|lbl| measure_u16(lbl)).collect();
+                let hdr_w = if raw_buf.is_empty() {
+                    0
+                } else {
+                    measure_u16(raw_buf)
+                };
+                SelectObject(hdc, old_font);
+                let _ = DeleteObject(font.into());
+                ReleaseDC(Some(hwnd), hdc);
+                (widths, hdr_w)
+            }
+        };
+
+    let header_w = if raw_buf.is_empty() {
+        0
+    } else {
+        header_text_w + chip_pad_x * 2
+    };
+
+    let (total_w, total_h) = if style.horizontal {
+        let mut x = pad;
+        let top = pad + header_h;
+        for item_w in item_widths {
+            let w = item_w + chip_pad_x * 2;
+            rects.push(RECT {
+                left: x,
+                top,
+                right: x + w,
+                bottom: top + row_h,
+            });
+            x += w + chip_gap;
+        }
+        let w = (x - chip_gap + pad).max(header_w + pad * 2).max(120);
+        let h = top + row_h + pad;
+        (w, h)
+    } else {
+        let mut max_w = header_w.max(((180 * eff_dpi) / 96) as i32);
+        for item_w in item_widths {
+            max_w = max_w.max(item_w + chip_pad_x * 2);
+        }
+        let w = max_w + pad * 2;
+        let top = pad + header_h;
+        for idx in 0..candidates.len() {
+            let y = top + (idx as i32) * row_h;
+            rects.push(RECT {
+                left: pad,
+                top: y,
+                right: w - pad,
+                bottom: y + row_h,
+            });
+        }
+        let h = top + (candidates.len() as i32) * row_h + pad;
+        (w, h)
+    };
+    (total_w, total_h, rects)
+}
+
+/// Renders the candidate popup with Direct2D + DirectWrite (`ENABLE_COLOR_FONT`) so
+/// Windows `COLR`/`CPAL` emojis (`❤️`, `😊`, `🌙`, `🕌`, skin tones) display in full color
+/// alongside crisp Bengali shaping.
+fn paint_popup_d2d(hdc: HDC, client_rc: &RECT, guard: &PopupState) -> bool {
+    let width = client_rc.right - client_rc.left;
+    let height = client_rc.bottom - client_rc.top;
+    if width <= 0 || height <= 0 {
+        return true;
+    }
     unsafe {
-        let hdc = GetDC(Some(hwnd));
-        let font: HFONT = CreateFontW(
-            font_h,
-            0,
-            0,
-            0,
-            FW_NORMAL.0 as i32,
-            0,
-            0,
-            0,
-            Default::default(),
-            Default::default(),
-            Default::default(),
-            Default::default(),
-            Default::default(),
+        let Ok(d2d_factory): Result<ID2D1Factory, _> =
+            D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)
+        else {
+            return false;
+        };
+        let Ok(dwrite): Result<IDWriteFactory, _> = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)
+        else {
+            return false;
+        };
+        let props = D2D1_RENDER_TARGET_PROPERTIES {
+            r#type: D2D1_RENDER_TARGET_TYPE_DEFAULT,
+            pixelFormat: D2D1_PIXEL_FORMAT {
+                format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                alphaMode: D2D1_ALPHA_MODE_IGNORE,
+            },
+            dpiX: 96.0,
+            dpiY: 96.0,
+            usage: D2D1_RENDER_TARGET_USAGE_NONE,
+            minLevel: D2D1_FEATURE_LEVEL_DEFAULT,
+        };
+        let Ok(rt) = d2d_factory.CreateDCRenderTarget(&props) else {
+            return false;
+        };
+        let bind_rc = RECT {
+            left: 0,
+            top: 0,
+            right: width,
+            bottom: height,
+        };
+        if rt.BindDC(hdc, &bind_rc).is_err() {
+            return false;
+        }
+
+        let st = guard.style;
+        let eff_dpi = ((guard.dpi.max(96) * st.scale_pct) / 100) as f32;
+        let font_px = (15.0 * eff_dpi) / 96.0;
+        let hdr_px = (11.0 * eff_dpi) / 96.0;
+        let pad = (6.0 * eff_dpi) / 96.0;
+        let radius = (8.0 * eff_dpi) / 96.0;
+        let outer_radius = (10.0 * eff_dpi) / 96.0;
+
+        let Ok(bg_brush) = rt.CreateSolidColorBrush(&colorref_to_d2d(st.bg), None) else {
+            return false;
+        };
+        let Ok(border_brush) = rt.CreateSolidColorBrush(&colorref_to_d2d(st.border), None) else {
+            return false;
+        };
+        let Ok(sel_brush) = rt.CreateSolidColorBrush(&colorref_to_d2d(st.sel_bg), None) else {
+            return false;
+        };
+        let Ok(hov_brush) = rt.CreateSolidColorBrush(&colorref_to_d2d(st.hover_bg), None) else {
+            return false;
+        };
+        let Ok(text_brush) = rt.CreateSolidColorBrush(&colorref_to_d2d(st.text), None) else {
+            return false;
+        };
+        let Ok(sel_text_brush) = rt.CreateSolidColorBrush(&colorref_to_d2d(st.sel_text), None)
+        else {
+            return false;
+        };
+        let Ok(muted_brush) = rt.CreateSolidColorBrush(&colorref_to_d2d(st.muted), None) else {
+            return false;
+        };
+
+        let Ok(body_fmt): Result<IDWriteTextFormat, _> = dwrite.CreateTextFormat(
             w!("Nirmala UI"),
-        );
-        let old_font = SelectObject(hdc, font.into());
-
-        let measure_u16 = |s: &str| -> i32 {
-            let u16s: Vec<u16> = s.encode_utf16().collect();
-            let mut sz = SIZE::default();
-            let _ = GetTextExtentPoint32W(hdc, &u16s, &mut sz);
-            sz.cx
+            None,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_FONT_STYLE_NORMAL,
+            DWRITE_FONT_STRETCH_NORMAL,
+            font_px.max(10.0),
+            w!("bn-BD"),
+        ) else {
+            return false;
         };
-
-        let header_w = if raw_buf.is_empty() {
-            0
+        let _ = body_fmt.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+        let _ = body_fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        let _ = body_fmt.SetTextAlignment(if st.horizontal {
+            DWRITE_TEXT_ALIGNMENT_CENTER
         } else {
-            measure_u16(raw_buf) + chip_pad_x * 2
-        };
+            DWRITE_TEXT_ALIGNMENT_LEADING
+        });
 
-        let (total_w, total_h) = if style.horizontal {
-            let mut x = pad;
-            let top = pad + header_h;
-            for (idx, item) in candidates.iter().enumerate() {
-                let label = format!("{}. {item}", idx + 1);
-                let w = measure_u16(&label) + chip_pad_x * 2;
-                rects.push(RECT {
-                    left: x,
-                    top,
-                    right: x + w,
-                    bottom: top + row_h,
-                });
-                x += w + chip_gap;
-            }
-            let w = (x - chip_gap + pad).max(header_w + pad * 2).max(120);
-            let h = top + row_h + pad;
-            (w, h)
-        } else {
-            let mut max_w = header_w.max(((180 * eff_dpi) / 96) as i32);
-            for (idx, item) in candidates.iter().enumerate() {
-                let label = format!("{}. {item}", idx + 1);
-                max_w = max_w.max(measure_u16(&label) + chip_pad_x * 2);
-            }
-            let w = max_w + pad * 2;
-            let top = pad + header_h;
-            for idx in 0..candidates.len() {
-                let y = top + (idx as i32) * row_h;
-                rects.push(RECT {
-                    left: pad,
-                    top: y,
-                    right: w - pad,
-                    bottom: y + row_h,
-                });
-            }
-            let h = top + (candidates.len() as i32) * row_h + pad;
-            (w, h)
-        };
+        rt.BeginDraw();
+        rt.Clear(Some(&colorref_to_d2d(st.bg)));
 
-        SelectObject(hdc, old_font);
-        let _ = DeleteObject(font.into());
-        ReleaseDC(Some(hwnd), hdc);
-        (total_w, total_h, rects)
+        let outer_rr = D2D1_ROUNDED_RECT {
+            rect: D2D_RECT_F {
+                left: 0.5,
+                top: 0.5,
+                right: width as f32 - 0.5,
+                bottom: height as f32 - 0.5,
+            },
+            radiusX: outer_radius,
+            radiusY: outer_radius,
+        };
+        rt.FillRoundedRectangle(&outer_rr, &bg_brush);
+        rt.DrawRoundedRectangle(&outer_rr, &border_brush, 1.0, None);
+
+        if !guard.raw_buffer.is_empty() {
+            if let Ok(hdr_fmt) = dwrite.CreateTextFormat(
+                w!("Segoe UI"),
+                None,
+                DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL,
+                hdr_px.max(9.0),
+                w!("en-US"),
+            ) {
+                let _ = hdr_fmt.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+                let _ = hdr_fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+                let _ = hdr_fmt.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+                let raw_u16: Vec<u16> = guard.raw_buffer.encode_utf16().collect();
+                let hrc = D2D_RECT_F {
+                    left: pad + 4.0,
+                    top: pad,
+                    right: (width as f32 - pad).max(pad + 4.0),
+                    bottom: pad + (18.0 * eff_dpi) / 96.0,
+                };
+                rt.DrawText(
+                    &raw_u16,
+                    &hdr_fmt,
+                    &hrc,
+                    &muted_brush,
+                    D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
+                    DWRITE_MEASURING_MODE_NATURAL,
+                );
+            }
+        }
+
+        for (idx, item) in guard.candidates.iter().enumerate() {
+            let Some(&rc) = guard.item_rects.get(idx) else {
+                continue;
+            };
+            let chip_rr = D2D1_ROUNDED_RECT {
+                rect: D2D_RECT_F {
+                    left: rc.left as f32,
+                    top: rc.top as f32,
+                    right: rc.right as f32,
+                    bottom: rc.bottom as f32,
+                },
+                radiusX: radius,
+                radiusY: radius,
+            };
+            let brush = if idx == guard.selected {
+                rt.FillRoundedRectangle(&chip_rr, &sel_brush);
+                rt.DrawRoundedRectangle(&chip_rr, &border_brush, 1.0, None);
+                &sel_text_brush
+            } else {
+                if guard.hovered == Some(idx) {
+                    rt.FillRoundedRectangle(&chip_rr, &hov_brush);
+                }
+                &text_brush
+            };
+            let text_rc = D2D_RECT_F {
+                left: rc.left as f32 + 4.0,
+                top: rc.top as f32,
+                right: (rc.right as f32 - 4.0).max(rc.left as f32 + 4.0),
+                bottom: rc.bottom as f32,
+            };
+            let label: Vec<u16> = format!("{}. {item}", idx + 1).encode_utf16().collect();
+            rt.DrawText(
+                &label,
+                &body_fmt,
+                &text_rc,
+                brush,
+                D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
+                DWRITE_MEASURING_MODE_NATURAL,
+            );
+        }
+
+        rt.EndDraw(None, None).is_ok()
     }
 }
 
@@ -514,6 +793,13 @@ unsafe extern "system" fn wnd_proc(
             let mut ps = PAINTSTRUCT::default();
             let hdc = BeginPaint(hwnd, &mut ps);
             if let Ok(guard) = (*state_ptr).try_borrow() {
+                let mut client_rc = RECT::default();
+                let _ =
+                    windows::Win32::UI::WindowsAndMessaging::GetClientRect(hwnd, &mut client_rc);
+                if paint_popup_d2d(hdc, &client_rc, &guard) {
+                    let _ = EndPaint(hwnd, &ps);
+                    return LRESULT(0);
+                }
                 let st = guard.style;
                 let bg: HBRUSH = CreateSolidBrush(COLORREF(st.bg));
                 let border_pen: HPEN = CreatePen(PS_SOLID, 1, COLORREF(st.border));
