@@ -12,7 +12,7 @@
 
 # স্বাধীন (Shadhin)
 
-**Linux, Windows ও macOS-এর জন্য দ্রুত, নিরাপদ এবং ১০০% অফলাইন বাংলা কিবোর্ড ও ভয়েস টাইপিং ইঞ্জিন।**
+<p><strong>Linux, Windows ও macOS-এর জন্য দ্রুত, নিরাপদ এবং ১০০% অফলাইন বাংলা কিবোর্ড ও ভয়েস টাইপিং ইঞ্জিন।</strong></p>
 
 <p>
   <a href="https://github.com/rihadjahanopu/shadhin/actions/workflows/ci.yml"><img src="https://github.com/rihadjahanopu/shadhin/actions/workflows/ci.yml/badge.svg" alt="CI Status"></a>
@@ -157,7 +157,7 @@ ARM64 (`aarch64`) লিংক, `SHA256SUMS.txt` যাচাইকরণ এব
 | `ami` / `bangla` | `আমি` / `বাংলা` | সহজ ফোনেটিক ও `ng` → `ং` |
 | `Omor` / `nodi` / `dUr` | `ওমর` / `নদী` / `দূর` | `O`, `I`/`ee`, `U` কার |
 | `raZb` / `brZanD` | `র‍্যাব` / `ব্র্যান্ড` | জোরপূর্বক জ-ফলা `Z` |
-| `` t`` `` / `ca^d` / `du:kh` | `ৎ` / `চাঁদ` / `দুঃখ` | বিশেষ চিহ্ন |
+| <code>t&#96;&#96;</code> / `ca^d` / `du:kh` | `ৎ` / `চাঁদ` / `দুঃখ` | বিশেষ চিহ্ন |
 | `` am`ra `` / `deb,,jani` | `আমরা` / `দেব্জানি` | ব্যাকটিক (`` ` ``) ভাঙা ও `,,` হসন্ত |
 | `:smile` / `bhalobasha` | 😊 / `ভালোবাসা` ❤️ | ইনলাইন ইমোজি সার্চ ও হিন্ট |
 

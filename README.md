@@ -184,6 +184,7 @@ Shadhin is a native Bengali Input Method Engine (IME) and offline voice-dictatio
 
 > [!TIP]
 > **Verify integrity (SHA-256):** Every release ships `SHA256SUMS.txt` and per-file `.sha256` checksums on the [latest release page](https://github.com/rihadjahanopu/shadhin/releases/latest).
+>
 > - **Linux / macOS:** `sha256sum -c SHA256SUMS.txt --ignore-missing`
 > - **Windows PowerShell:** `Get-FileHash .\shadhin-windows-x64-setup.exe -Algorithm SHA256`
 
@@ -289,7 +290,7 @@ Shadhin is a native Bengali Input Method Engine (IME) and offline voice-dictatio
 
 | Familiar Workflow | How Shadhin Handles It |
 | --- | --- |
-| **Avro Keyboard** | Full Avro Phonetic rules (`o`/`O`, `r`/`R`, `Z`, `,,`, `` ` ``, `` t`` ``, `38` shortcuts, `238` conjuncts) + live **Playground** inside Settings |
+| **Avro Keyboard** | Full Avro Phonetic rules (`o`/`O`, `r`/`R`, `Z`, `,,`, `` ` ``, <code>t&#96;&#96;</code>, `38` shortcuts, `238` conjuncts) + live **Playground** inside Settings |
 | **Bijoy / ANSI** | Use **UniJoy** layout for familiar finger positions + built-in **Unicode NFC ↔ Legacy Bijoy ANSI** converter under **Settings → Tools** |
 | **Ridmik Keyboard** | One-click **`১২`/`12`** numeral toggle right on the compact floating Top Bar + inline emoji hints without hijacking `#1` |
 | **Custom Typing Feel** | Non-forcing `#1` literal protection by default; toggle typo auto-replace or literal-first mode in **Settings → Phonetic** |
@@ -427,14 +428,14 @@ At the start of a word or right after another vowel, a vowel emits its **indepen
 | --- | :---: | --- |
 | `` ` `` | *(join breaker)* | Stops auto-conjunct or kar merge: `` am`ra `` → `আমরা`, `` ek`Ta `` → `একটা`, `` sof`t`OyZar `` → `সফটওয়্যার` |
 | `,,` | `্` | Explicit Hasanta (`হসন্ত`): `k,,S` → `ক্ষ`, `l,,f` → `ল্ফ`, `deb,,jani` → `দেব্জানি` |
-| `` t`` `` | `ৎ` | Khanda-Ta (`খণ্ড ত`): `` t`` `` → `ৎ` *(single quote `t'` commits literal `ত'`)* |
+| <code>t&#96;&#96;</code> | `ৎ` | Khanda-Ta (`খণ্ড ত`): <code>t&#96;&#96;</code> → `ৎ` *(single quote `t'` commits literal `ত'`)* |
 | `^` | `ঁ` | Chandrabindu (`চন্দ্রবিন্দু`): `ca^d` → `চাঁদ` |
 | `:` | `ঃ` | Visarga (`বিসর্গ`): `du:kh` → `দুঃখ` |
 | `` :` `` | `:` | Literal ASCII colon |
 | `.` | `।` | Bengali Dari (`দাঁড়ি`) |
 | `..` or `` .` `` | `.` | Literal ASCII period |
 | `...` | `…` | Ellipsis |
-| `|` | `.` | Period shortcut *(when `pipe_to_dot` is enabled)* |
+| `\|` | `.` | Period shortcut *(when `pipe_to_dot` is enabled)* |
 | `$` | `৳` | Bangladeshi Taka symbol |
 | `0`–`9` | `০`–`৯` / `0`–`9` | Instant one-click switch from the Top Bar **`১২`/`12`** SVG button |
 
@@ -457,7 +458,7 @@ At the start of a word or right after another vowel, a vowel emits its **indepen
 | Keep `আমরা` unjoined | `amra` can auto-join `ম্র` | Insert backtick: `` am`ra `` | `আমরা` |
 | Write `র‍্যাব` (not Reph `র্য`) | `ryab` | Use forced **`Z`**: `raZb` | `র‍্যাব` |
 | Keep `দেব্জানি` literal (not `দেবযানী`) | `debjani` (dict match) | Explicit hasanta: `deb,,jani` | `দেব্জানি` |
-| Type `ৎ` (not `ত'`) | `t'` flushes `ত'` | Double backtick: `` t`` `` | `ৎ` |
+| Type `ৎ` (not `ত'`) | `t'` flushes `ত'` | Double backtick: <code>t&#96;&#96;</code> | `ৎ` |
 | Keep `সন্নি` (not `সনি`) | Worrying typo auto-fix hijacks `#1` | Just press <kbd>Space</kbd>! Shadhin never forces typos over `#1` | `সন্নি` |
 
 ### Step 7 — Smart Non-Forcing Suggestions & Dynamic Snippets
@@ -522,7 +523,7 @@ These everyday spellings resolve automatically in **Smart Non-Forcing Dictionary
 | `porikkha` | `পরীক্ষা` | `rishi` | `ঋষি` | `rritu` | `ঋতু` |
 | `sathe` | `সাথে` | `shathe` | `সাথে` | `shikkha` | `শিক্ষা` |
 | `shongbidhan` | `সংবিধান` | `sir` | `স্যার` | `uddog` | `উদ্যোগ` |
-| `udyog` | `উদ্যোগ` | `upodesh` | `উপদেশ` |  |  |
+| `udyog` | `উদ্যোগ` | `upodesh` | `উপদেশ` | — | — |
 <!-- AUTO:SHORTCUTS:END -->
 
 </details>

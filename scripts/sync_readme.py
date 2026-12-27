@@ -591,7 +591,7 @@ def build_shortcuts_table(shortcuts: list[tuple[str, list[str]]]) -> str:
             rendered = " / ".join(_fmt_code(t) for t in targets)
             cells.append(f"{_fmt_code(k)} | {rendered}")
         while len(cells) < 3:
-            cells.append(" | ")
+            cells.append("— | —")
         lines.append("| " + " | ".join(cells) + " |")
     return "\n".join(lines)
 
