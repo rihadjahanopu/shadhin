@@ -75,11 +75,25 @@ pub(crate) fn write_bytes_atomic_unique(
         let _ = fs::remove_file(&tmp_path);
         return Err(err);
     }
-    if let Err(err) = fs::rename(&tmp_path, path) {
-        let _ = fs::remove_file(&tmp_path);
-        return Err(err);
+    // Retry briefly on transient Windows AV / indexer / in-proc reader sharing violations.
+    let mut last_err = None;
+    for attempt in 0..3 {
+        match fs::rename(&tmp_path, path) {
+            Ok(()) => return Ok(()),
+            Err(err) => {
+                let transient = err.kind() == io::ErrorKind::PermissionDenied
+                    || matches!(err.raw_os_error(), Some(5 | 32 | 33));
+                last_err = Some(err);
+                if transient && attempt < 2 {
+                    std::thread::sleep(std::time::Duration::from_millis(5 * (attempt as u64 + 1)));
+                    continue;
+                }
+                break;
+            }
+        }
     }
-    Ok(())
+    let _ = fs::remove_file(&tmp_path);
+    Err(last_err.unwrap_or_else(|| io::Error::other("atomic rename failed")))
 }
 
 /// Atomically writes `data` to `path`, snapshotting the previous valid file into `backup_path`

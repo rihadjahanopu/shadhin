@@ -60,9 +60,25 @@ pub fn render_general_tab(
 
     let startup_card = section_card(
         "Startup & System Integration",
-        Some("Controls Shadhin startup, tray minimization, and background update preferences."),
+        Some("Controls live settings sync, startup, tray minimization, and background update preferences."),
         palette,
     )
+    .child(toggle_row(
+        "gen-auto-apply",
+        "Instant Auto-Apply (live across all apps)",
+        "Saves & broadcasts setting changes within ~180 ms without restarting Shadhin; Cancel reverts session changes.",
+        draft.auto_apply_settings,
+        palette,
+        {
+            let st = state.clone();
+            move |_, _, cx| {
+                st.update(cx, |s, cx| {
+                    s.draft.auto_apply_settings = !s.draft.auto_apply_settings;
+                    cx.notify();
+                })
+            }
+        },
+    ))
     .child(toggle_row(
         "gen-run-startup",
         "Run Shadhin at OS startup",

@@ -4,12 +4,14 @@ use std::os::raw::c_char;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 use std::ptr;
-use std::time::SystemTime;
+use std::time::{Duration, Instant};
 
 use bangla_core::{
-    AppConfig, Engine, EngineAction, KeyCode, KeyEvent, LayoutKind, Modifiers, VoiceInboundCommand,
-    VoiceIpcFrame, VoiceIpcSubscriber, MAX_CONFIG_BYTES,
+    AppConfig, ConfigRevision, Engine, EngineAction, KeyCode, KeyEvent, LayoutKind, Modifiers,
+    VoiceInboundCommand, VoiceIpcFrame, VoiceIpcSubscriber, MAX_CONFIG_BYTES,
 };
+
+const FFI_RELOAD_DEBOUNCE: Duration = Duration::from_millis(120);
 
 pub const BANGLA_OK: i32 = 0;
 pub const BANGLA_ERR_NULL: i32 = -1;
@@ -70,7 +72,8 @@ impl Default for BanglaOutput {
 /// Opaque FFI handle owning a `bangla_core::Engine` and reusable output buffers.
 pub struct BanglaEngine {
     inner: Engine,
-    last_config_mtime: Option<SystemTime>,
+    last_config_rev: Option<ConfigRevision>,
+    last_reload_check: Option<Instant>,
     preedit_buf: Vec<u8>,
     commit_buf: Vec<u8>,
     candidate_arena: Vec<u8>,
@@ -79,11 +82,12 @@ pub struct BanglaEngine {
 
 impl BanglaEngine {
     fn from_engine(mut inner: Engine) -> Self {
-        let mut last_config_mtime = None;
-        inner.reload_default_config_if_changed(&mut last_config_mtime);
+        let mut last_config_rev = None;
+        let _ = inner.reload_default_config_if_revision_changed(&mut last_config_rev);
         Self {
             inner,
-            last_config_mtime,
+            last_config_rev,
+            last_reload_check: Some(Instant::now()),
             preedit_buf: Vec::with_capacity(128),
             commit_buf: Vec::with_capacity(128),
             candidate_arena: Vec::with_capacity(512),
@@ -694,7 +698,8 @@ pub unsafe extern "C" fn bangla_engine_cache_stats(
     .unwrap_or(BANGLA_ERR_PANIC)
 }
 
-/// Cheaply checks user config directory mtime and reloads shared settings when modified.
+/// Cheaply checks user config directory revision (`config_epoch.seq` + file fingerprint)
+/// and reloads shared settings when modified.
 ///
 /// # Safety
 /// `engine` must be a valid non-null pointer to `BanglaEngine`.
@@ -706,9 +711,19 @@ pub unsafe extern "C" fn bangla_engine_reload_default_config(engine: *mut Bangla
         }
         // SAFETY: Caller guarantees unique mutable access to non-null `engine`.
         let handle = unsafe { &mut *engine };
-        let _ = handle
-            .inner
-            .reload_default_config_if_changed(&mut handle.last_config_mtime);
+        let now = Instant::now();
+        if !handle.inner.is_composing()
+            && handle
+                .last_reload_check
+                .is_none_or(|prev| now.duration_since(prev) >= FFI_RELOAD_DEBOUNCE)
+        {
+            handle.last_reload_check = Some(now);
+            let _ = handle
+                .inner
+                .reload_default_config_if_revision_changed(&mut handle.last_config_rev);
+        } else {
+            handle.inner.sync_live_mode_if_changed();
+        }
         BANGLA_OK
     }))
     .unwrap_or(BANGLA_ERR_PANIC)

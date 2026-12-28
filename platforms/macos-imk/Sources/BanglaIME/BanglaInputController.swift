@@ -46,7 +46,7 @@ final class BanglaInputController: IMKInputController {
 
         let resolvedClient = resolvedClient(sender)
         let session = BanglaSessionPool.shared.adopt(controller: self, client: resolvedClient)
-        BanglaSessionPool.shared.syncLiveOverrides(session: session)
+        BanglaSessionPool.shared.syncConfigThrottled(session: session)
 
         let hostCmd = session.bridge.matchHostCommand(banglaEvent)
         if hostCmd != Int32(BANGLA_CMD_NONE.rawValue) {

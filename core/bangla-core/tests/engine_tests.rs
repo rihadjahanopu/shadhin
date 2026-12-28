@@ -1315,3 +1315,62 @@ fn codemix_passthrough_works_live_in_default_literal_first_mode() {
     eng.reset();
     assert_ne!(type_str(&mut eng, "API "), "API ");
 }
+
+#[test]
+fn config_revision_reload_and_mid_word_recompute_preserve_buffer() {
+    use bangla_core::{config_dir_revision, save_config_dir_with_revision, NumeralMode};
+
+    let dir = std::env::temp_dir().join(format!("shadhin_live_reload_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("mkdir");
+
+    let mut cfg = AppConfig::default();
+    let rev1 = save_config_dir_with_revision(&dir, &cfg).expect("save1");
+    let mut engine = Engine::new();
+    let mut last_rev = None;
+
+    // Initial load picks up rev1 cleanly.
+    assert!(engine
+        .reload_from_dir_if_revision_changed(&dir, &mut last_rev)
+        .is_some());
+    assert_eq!(last_rev, Some(rev1));
+    // Unchanged revision skips re-reading disk.
+    assert!(engine
+        .reload_from_dir_if_revision_changed(&dir, &mut last_rev)
+        .is_none());
+
+    // Type a partial phonetic buffer (`bristi`) under default Literal-First mode.
+    for ch in "bristi".chars() {
+        engine.process_key(press_char(ch));
+    }
+    assert_eq!(engine.preedit(), "ব্রিস্তি");
+
+    // Flip to Smart Dictionary Mode immediately (same tick) and reload mid-word!
+    cfg.phonetic.character_mode_default = false;
+    cfg.autocorrect_rules
+        .push(("shdn".to_owned(), "স্বাধীন".to_owned()));
+    let rev2 = save_config_dir_with_revision(&dir, &cfg).expect("save2");
+    assert_ne!(rev1, rev2);
+    let reloaded = engine
+        .reload_from_dir_if_revision_changed(&dir, &mut last_rev)
+        .expect("must reload rev2 even on same timestamp tick");
+    assert!(!reloaded.phonetic.character_mode_default);
+    assert_eq!(engine.raw_buffer(), "bristi");
+    assert_eq!(engine.preedit(), "বৃষ্টি");
+
+    // External edit to settings.ini without bumping config_epoch.seq still triggers reload.
+    let mut raw_ini = cfg.to_ini();
+    raw_ini = raw_ini.replace("numeral_mode=bengali", "numeral_mode=ascii");
+    std::fs::write(dir.join("settings.ini"), raw_ini.as_bytes()).expect("external edit");
+    assert_ne!(config_dir_revision(&dir), Some(rev2));
+    let ext = engine
+        .reload_from_dir_if_revision_changed(&dir, &mut last_rev)
+        .expect("must detect external edit via fingerprint");
+    assert_eq!(ext.numeral_mode, NumeralMode::Ascii);
+
+    // Committing after reload honors newly loaded AutoCorrect rule immediately.
+    engine.reset();
+    assert_eq!(type_str(&mut engine, "shdn "), "স্বাধীন ");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

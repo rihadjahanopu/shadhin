@@ -614,6 +614,7 @@ pub struct AppConfig {
     // General
     pub layout: LayoutKind,
     pub max_candidates: usize,
+    pub auto_apply_settings: bool,
     pub start_bangla_mode: bool,
     pub run_at_startup: bool,
     pub show_splash: bool,
@@ -672,6 +673,7 @@ impl Default for AppConfig {
             activation: ActivationConfig::default(),
             layout: LayoutKind::Phonetic,
             max_candidates: MAX_CANDIDATES,
+            auto_apply_settings: true,
             start_bangla_mode: false,
             run_at_startup: false,
             show_splash: false,
@@ -744,6 +746,10 @@ impl AppConfig {
         out.push_str(&format!(
             "max_candidates={}\n",
             self.max_candidates.clamp(1, MAX_CANDIDATES)
+        ));
+        out.push_str(&format!(
+            "auto_apply_settings={}\n",
+            self.auto_apply_settings
         ));
         out.push_str(&format!("start_bangla_mode={}\n", self.start_bangla_mode));
         out.push_str(&format!("run_at_startup={}\n", self.run_at_startup));
@@ -1013,6 +1019,9 @@ impl AppConfig {
                     if let Ok(n) = val.parse::<usize>() {
                         cfg.max_candidates = n.clamp(1, MAX_CANDIDATES);
                     }
+                }
+                "auto_apply_settings" => {
+                    cfg.auto_apply_settings = parse_bool(val, cfg.auto_apply_settings)
                 }
                 "start_bangla_mode" => {
                     cfg.start_bangla_mode = parse_bool(val, cfg.start_bangla_mode)
@@ -1468,6 +1477,65 @@ pub fn migrate_legacy_config_if_needed() {
     }
 }
 
+/// Commit-barrier sidecar written last by [`save_config_dir_with_revision`].
+pub const CONFIG_EPOCH_FILENAME: &str = "config_epoch.seq";
+
+/// Dual-signal revision combining a monotonic save counter (`config_epoch.seq`) with a
+/// `(mtime, byte_len)` fingerprint across config files so both same-tick rapid saves and
+/// external manual edits trigger reliable zero-restart reloads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ConfigRevision {
+    pub epoch_seq: Option<u64>,
+    pub file_fingerprint: u64,
+}
+
+fn fnv1a_u64(hash: &mut u64, value: u64) {
+    for b in value.to_le_bytes() {
+        *hash ^= u64::from(b);
+        *hash = hash.wrapping_mul(0x0000_0100_0000_01B3);
+    }
+}
+
+fn read_config_epoch(dir: &Path) -> Option<u64> {
+    let raw =
+        crate::fs_util::read_bounded_regular_string(&dir.join(CONFIG_EPOCH_FILENAME), 64).ok()?;
+    raw.trim().parse::<u64>().ok()
+}
+
+/// Returns the combined `(epoch_seq, file_fingerprint)` revision for `dir`, if any config file exists.
+pub fn config_dir_revision(dir: &Path) -> Option<ConfigRevision> {
+    let epoch_seq = read_config_epoch(dir);
+    let mut hash = 0xCBF2_9CE4_8422_2325u64;
+    let mut found_any = epoch_seq.is_some();
+    for (idx, file) in [
+        "settings.ini",
+        "config.ini",
+        "autocorrect.tsv",
+        "user_words.tsv",
+        crate::dict::USER_OVERLAY_FST_FILENAME,
+    ]
+    .iter()
+    .enumerate()
+    {
+        if let Ok(meta) = fs::metadata(dir.join(file)) {
+            found_any = true;
+            fnv1a_u64(&mut hash, idx as u64 + 1);
+            fnv1a_u64(&mut hash, meta.len());
+            let nanos = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
+                .map(|d| d.as_nanos() as u64)
+                .unwrap_or(0);
+            fnv1a_u64(&mut hash, nanos);
+        }
+    }
+    found_any.then_some(ConfigRevision {
+        epoch_seq,
+        file_fingerprint: hash,
+    })
+}
+
 /// Returns newest modification timestamp across config files in `dir`, if any exist.
 pub fn config_dir_mtime(dir: &Path) -> Option<SystemTime> {
     let mut latest: Option<SystemTime> = None;
@@ -1574,8 +1642,12 @@ pub fn load_config_dir(dir: &Path) -> AppConfig {
     load_config_dir_with_report(dir).config
 }
 
-/// Persists `AppConfig` atomically (`sync_all` + rename) inside `dir`, retaining `settings.ini.bak`.
-pub fn save_config_dir(dir: &Path, cfg: &AppConfig) -> std::io::Result<()> {
+/// Persists `AppConfig` atomically (`sync_all` + rename) inside `dir`, retaining `settings.ini.bak`,
+/// and advances `config_epoch.seq` last as a cross-process commit barrier.
+pub fn save_config_dir_with_revision(
+    dir: &Path,
+    cfg: &AppConfig,
+) -> std::io::Result<ConfigRevision> {
     fs::create_dir_all(dir)?;
     crate::fs_util::write_bytes_atomic_with_backup(
         &dir.join("settings.ini"),
@@ -1592,6 +1664,18 @@ pub fn save_config_dir(dir: &Path, cfg: &AppConfig) -> std::io::Result<()> {
         &dir.join("user_words.tsv"),
         user_words_to_tsv(&cfg.user_words).as_bytes(),
     )?;
+    let next_epoch = read_config_epoch(dir).unwrap_or(0).saturating_add(1);
+    let epoch_bytes = format!("{next_epoch}\n");
+    atomic_write(&dir.join(CONFIG_EPOCH_FILENAME), epoch_bytes.as_bytes())?;
+    Ok(config_dir_revision(dir).unwrap_or(ConfigRevision {
+        epoch_seq: Some(next_epoch),
+        file_fingerprint: 0,
+    }))
+}
+
+/// Persists `AppConfig` atomically (`sync_all` + rename) inside `dir`, retaining `settings.ini.bak`.
+pub fn save_config_dir(dir: &Path, cfg: &AppConfig) -> std::io::Result<()> {
+    let _ = save_config_dir_with_revision(dir, cfg)?;
     Ok(())
 }
 
@@ -1673,6 +1757,42 @@ mod tests {
             report.config.activation.override_for("keepassxc.exe"),
             Some(AppOverrideMode::ForceEnglish)
         );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn config_epoch_advances_on_same_tick_saves_and_external_edit_triggers_fingerprint() {
+        let dir = std::env::temp_dir().join(format!("shadhin_cfg_rev_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("mkdir");
+
+        let mut cfg = AppConfig::default();
+        let rev1 = save_config_dir_with_revision(&dir, &cfg).expect("save 1");
+        assert_eq!(rev1.epoch_seq, Some(1));
+
+        // Second immediate save (same clock tick on coarse filesystems) strictly advances epoch.
+        cfg.phonetic.character_mode_default = false;
+        let rev2 = save_config_dir_with_revision(&dir, &cfg).expect("save 2");
+        assert_eq!(rev2.epoch_seq, Some(2));
+        assert_ne!(rev1, rev2);
+
+        // External manual edit without bumping config_epoch.seq still flips file_fingerprint.
+        let mut edited = cfg.to_ini();
+        edited.push_str("\n# external edit\n");
+        fs::write(dir.join("settings.ini"), edited.as_bytes()).expect("external edit");
+        let rev3 = config_dir_revision(&dir).expect("rev3");
+        assert_eq!(rev3.epoch_seq, Some(2));
+        assert_ne!(rev3.file_fingerprint, rev2.file_fingerprint);
+        assert_ne!(rev3, rev2);
+
+        // auto_apply_settings round-trips cleanly and defaults to true.
+        assert!(AppConfig::default().auto_apply_settings);
+        let loaded = load_config_dir(&dir);
+        assert!(loaded.auto_apply_settings);
+        cfg.auto_apply_settings = false;
+        save_config_dir(&dir, &cfg).expect("save auto_apply false");
+        assert!(!load_config_dir(&dir).auto_apply_settings);
 
         let _ = fs::remove_dir_all(&dir);
     }

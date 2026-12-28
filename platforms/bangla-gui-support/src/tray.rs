@@ -20,6 +20,7 @@ pub enum TrayAction {
     OpenOutputConverterTab,
     OpenVoiceTab,
     ToggleTopBar,
+    ReloadSettings,
     OpenSettings,
     CheckForUpdates,
     OpenAboutTab,
@@ -53,6 +54,7 @@ pub struct TrayController {
     id_converter: MenuId,
     id_open_voice: MenuId,
     id_toggle_topbar: MenuId,
+    id_reload_settings: MenuId,
     id_settings: MenuId,
     id_update: MenuId,
     id_about: MenuId,
@@ -116,6 +118,7 @@ impl TrayController {
         let converter_item = MenuItem::new("Unicode <-> Bijoy/ANSI Converter...", true, None);
         let voice_tab_item = MenuItem::new("Voice Typing & Anti-Hallucination...", true, None);
         let topbar_toggle_item = MenuItem::new(format_topbar_label(top_bar_visible), true, None);
+        let reload_settings_item = MenuItem::new("Reload Settings Now", true, None);
         let settings_item = MenuItem::new("Options / Settings...", true, None);
         let update_item = MenuItem::new("Check for Updates...", true, None);
         let about_item = MenuItem::new("About Shadhin...", true, None);
@@ -138,6 +141,7 @@ impl TrayController {
         let _ = menu.append(&voice_tab_item);
         let _ = menu.append(&PredefinedMenuItem::separator());
         let _ = menu.append(&topbar_toggle_item);
+        let _ = menu.append(&reload_settings_item);
         let _ = menu.append(&settings_item);
         let _ = menu.append(&update_item);
         let _ = menu.append(&about_item);
@@ -159,6 +163,7 @@ impl TrayController {
         let id_converter = converter_item.id().clone();
         let id_open_voice = voice_tab_item.id().clone();
         let id_toggle_topbar = topbar_toggle_item.id().clone();
+        let id_reload_settings = reload_settings_item.id().clone();
         let id_settings = settings_item.id().clone();
         let id_update = update_item.id().clone();
         let id_about = about_item.id().clone();
@@ -199,6 +204,7 @@ impl TrayController {
             id_converter,
             id_open_voice,
             id_toggle_topbar,
+            id_reload_settings,
             id_settings,
             id_update,
             id_about,
@@ -301,6 +307,8 @@ impl TrayController {
                 out.push(TrayAction::OpenVoiceTab);
             } else if id == &self.id_toggle_topbar {
                 out.push(TrayAction::ToggleTopBar);
+            } else if id == &self.id_reload_settings {
+                out.push(TrayAction::ReloadSettings);
             } else if id == &self.id_settings {
                 out.push(TrayAction::OpenSettings);
             } else if id == &self.id_update {

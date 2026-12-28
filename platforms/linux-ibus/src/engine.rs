@@ -7,11 +7,13 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::SystemTime;
+use std::time::{Duration, Instant};
 
 use bangla_core::{
-    Engine, EngineAction, LayoutKind, VoiceIpcFrame, VoiceIpcOp, VoiceIpcSubscriber,
+    ConfigRevision, Engine, EngineAction, LayoutKind, VoiceIpcFrame, VoiceIpcOp, VoiceIpcSubscriber,
 };
+
+const IBUS_CONFIG_POLL_DEBOUNCE: Duration = Duration::from_millis(250);
 use zbus::zvariant::{
     Array, Dict, OwnedObjectPath, OwnedValue, Signature, StructureBuilder, Value,
 };
@@ -56,7 +58,8 @@ pub enum IbusCommand {
 #[derive(Debug)]
 pub struct IbusSessionState {
     engine: Engine,
-    last_config_mtime: Option<SystemTime>,
+    last_config_rev: Option<ConfigRevision>,
+    last_config_check: Option<Instant>,
     pinned_layout: Option<LayoutKind>,
     capabilities: u32,
     preedit_visible: bool,
@@ -87,10 +90,11 @@ impl IbusSessionState {
         let engine = Engine::with_os_adapter_defaults();
         #[cfg(test)]
         let engine = Engine::new();
-        let last_config_mtime = None;
+        let last_config_rev = None;
         Self {
             engine,
-            last_config_mtime,
+            last_config_rev,
+            last_config_check: None,
             pinned_layout: None,
             capabilities: IBUS_CAP_PREEDIT_TEXT | IBUS_CAP_FOCUS,
             preedit_visible: false,
@@ -107,9 +111,35 @@ impl IbusSessionState {
         self.focused = true;
         self.focus_epoch = self.focus_epoch.saturating_add(1);
         self.voice_sub.sync_baseline();
+        self.last_config_check = Some(Instant::now());
         if self
             .engine
-            .reload_default_config_if_changed(&mut self.last_config_mtime)
+            .reload_default_config_if_revision_changed(&mut self.last_config_rev)
+            .is_some()
+        {
+            if let Some(layout) = self.pinned_layout {
+                self.engine.set_layout(layout);
+            }
+        }
+    }
+
+    fn sync_config_throttled(&mut self) {
+        if self.engine.is_composing() {
+            self.engine.sync_live_mode_if_changed();
+            return;
+        }
+        let now = Instant::now();
+        if self
+            .last_config_check
+            .is_some_and(|prev| now.duration_since(prev) < IBUS_CONFIG_POLL_DEBOUNCE)
+        {
+            return;
+        }
+        self.last_config_check = Some(now);
+        if self
+            .engine
+            .reload_default_config_if_revision_changed(&mut self.last_config_rev)
+            .is_some()
         {
             if let Some(layout) = self.pinned_layout {
                 self.engine.set_layout(layout);
@@ -162,6 +192,7 @@ impl IbusSessionState {
         if self.secure_input && self.engine.config().respect_secure_fields {
             return (false, Vec::new());
         }
+        self.sync_config_throttled();
         let Some(ev) = translate_ibus_key(keyval, state) else {
             return (false, Vec::new());
         };

@@ -4,10 +4,11 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use bangla_core::{
-    ActivationMachine, ActivationPolicy, AppConfig, Dict, EmojiPrefs, Engine, LayoutKind, SkinTone,
-    USER_OVERLAY_FST_FILENAME, VoiceInboundCommand, VoiceIpcOp, VoiceIpcPublisher,
-    compile_clean_wordlists_to_fst, current_unix_secs, publish_live_ime_status_full,
-    read_live_ime_status_full, save_config_dir,
+    ActivationMachine, ActivationPolicy, AppConfig, ConfigRevision, Dict, EmojiPrefs, Engine,
+    LayoutKind, SkinTone, USER_OVERLAY_FST_FILENAME, VoiceInboundCommand, VoiceIpcOp,
+    VoiceIpcPublisher, compile_clean_wordlists_to_fst, config_dir_revision, current_unix_secs,
+    load_config_dir_with_report, publish_live_ime_status_full, read_live_ime_status_full,
+    save_config_dir_with_revision,
 };
 use bangla_voice::audio::{AudioCaptureHandle, list_input_devices};
 use bangla_voice::commands::VoiceCommand;
@@ -185,6 +186,11 @@ pub struct AppState {
     pub config_dir: PathBuf,
     pub saved: AppConfig,
     pub draft: AppConfig,
+    pub session_backup: Option<AppConfig>,
+    last_config_rev: Option<ConfigRevision>,
+    pub auto_apply_due: Option<Instant>,
+    pub last_synced_at: Option<Instant>,
+    last_reload_check: Option<Instant>,
     pub active_tab: SettingsTab,
     pub bangla_mode: bool,
     pub last_live_mode_seq: u64,
@@ -267,11 +273,17 @@ impl AppState {
         let voice_ipc = VoiceIpcPublisher::bind_default();
         sync_platform_preferences(bangla_mode, last_live_mode_seq, &saved);
         let activation_machine = ActivationMachine::new(ActivationPolicy::from(&saved.activation));
+        let last_config_rev = config_dir_revision(&config_dir);
 
         Self {
             config_dir,
             saved,
             draft,
+            session_backup: None,
+            last_config_rev,
+            auto_apply_due: None,
+            last_synced_at: Some(Instant::now()),
+            last_reload_check: Some(Instant::now()),
             active_tab: SettingsTab::General,
             bangla_mode,
             last_live_mode_seq,
@@ -608,7 +620,14 @@ impl AppState {
         cx.notify();
     }
 
+    pub fn begin_settings_session(&mut self) {
+        if self.settings_window.is_none() {
+            self.session_backup = Some(self.saved.clone());
+        }
+    }
+
     pub fn apply_changes(&mut self, cx: &mut Context<Self>) {
+        self.auto_apply_due = None;
         let prev_startup = self.saved.run_at_startup;
         self.saved = self.draft.clone();
         self.playground_engine.apply_config(&self.saved);
@@ -622,14 +641,19 @@ impl AppState {
                 .try_send(VoiceWorkerCmd::ApplyConfig(Box::new(self.saved.clone())));
         }
 
-        if let Err(err) = save_config_dir(&self.config_dir, &self.saved) {
-            self.status_message = Some(format!("Failed saving config: {err}"));
-        } else {
-            sync_platform_preferences(self.bangla_mode, self.last_live_mode_seq, &self.saved);
-            self.status_message = Some(format!(
-                "Applied & synced settings to {}",
-                self.config_dir.display()
-            ));
+        match save_config_dir_with_revision(&self.config_dir, &self.saved) {
+            Ok(rev) => {
+                self.last_config_rev = Some(rev);
+                self.last_synced_at = Some(Instant::now());
+                sync_platform_preferences(self.bangla_mode, self.last_live_mode_seq, &self.saved);
+                self.status_message = Some(format!(
+                    "Synced live across Shadhin ({})",
+                    self.config_dir.display()
+                ));
+            }
+            Err(err) => {
+                self.status_message = Some(format!("Failed saving config: {err}"));
+            }
         }
 
         if prev_startup != self.saved.run_at_startup
@@ -641,7 +665,65 @@ impl AppState {
         cx.notify();
     }
 
+    /// Checks `config_dir` for external edits (`config_epoch.seq` + file fingerprint) and reloads
+    /// cleanly without clobbering active unsaved `draft` edits unless `force == true`.
+    pub fn reload_config_from_disk(&mut self, force: bool, cx: &mut Context<Self>) -> bool {
+        let current = config_dir_revision(&self.config_dir);
+        let changed_on_disk = current.is_some() && current != self.last_config_rev;
+        if !force && !changed_on_disk {
+            return false;
+        }
+        if !force && self.is_dirty() {
+            self.status_message =
+                Some("External config change detected — click Reload to load.".to_owned());
+            cx.notify();
+            return false;
+        }
+        let report = load_config_dir_with_report(&self.config_dir);
+        let cfg = report.config;
+        let prev_startup = self.saved.run_at_startup;
+        self.saved = cfg.clone();
+        self.draft = cfg;
+        self.session_backup = Some(self.saved.clone());
+        self.auto_apply_due = None;
+        self.last_config_rev = current;
+        self.last_synced_at = Some(Instant::now());
+        self.playground_engine.apply_config(&self.saved);
+        self.activation_machine
+            .update_policy(ActivationPolicy::from(&self.saved.activation));
+        if let Some(vp) = self.voice_pipeline.as_mut() {
+            vp.apply_app_config(&self.saved);
+        } else if let Some(worker) = self.voice_worker.as_ref() {
+            let _ = worker
+                .tx
+                .try_send(VoiceWorkerCmd::ApplyConfig(Box::new(self.saved.clone())));
+        }
+        sync_platform_preferences(self.bangla_mode, self.last_live_mode_seq, &self.saved);
+        if prev_startup != self.saved.run_at_startup {
+            let _ = apply_run_at_startup(self.saved.run_at_startup);
+        }
+        self.status_message = Some(if report.recovered_from_backup {
+            "Reloaded recovered settings from settings.ini.bak.".to_owned()
+        } else {
+            "Reloaded settings from disk.".to_owned()
+        });
+        self.sync_tray();
+        cx.notify();
+        true
+    }
+
     pub fn revert_draft(&mut self, cx: &mut Context<Self>) {
+        self.auto_apply_due = None;
+        if self.saved.auto_apply_settings
+            && let Some(backup) = self.session_backup.take()
+            && backup != self.saved
+        {
+            self.draft = backup;
+            self.apply_changes(cx);
+            self.status_message = Some("Reverted session changes across all apps.".to_owned());
+            return;
+        }
+        self.session_backup = None;
         self.draft = self.saved.clone();
         self.playground_engine.apply_config(&self.draft);
         self.status_message = Some("Reverted unsaved changes.".to_owned());
@@ -671,7 +753,9 @@ impl AppState {
         self.playground_engine.set_layout(layout);
         self.last_live_mode_seq =
             publish_live_ime_status_full(self.bangla_mode, layout, self.draft.numeral_mode);
-        let _ = save_config_dir(&self.config_dir, &self.saved);
+        if let Ok(rev) = save_config_dir_with_revision(&self.config_dir, &self.saved) {
+            self.last_config_rev = Some(rev);
+        }
         sync_platform_preferences(self.bangla_mode, self.last_live_mode_seq, &self.saved);
         if self.bangla_mode {
             sync_linux_im_bangla_active(layout);
@@ -714,7 +798,9 @@ impl AppState {
         self.playground_engine.set_numeral_mode(next);
         self.last_live_mode_seq =
             publish_live_ime_status_full(self.bangla_mode, self.draft.layout, next);
-        let _ = save_config_dir(&self.config_dir, &self.saved);
+        if let Ok(rev) = save_config_dir_with_revision(&self.config_dir, &self.saved) {
+            self.last_config_rev = Some(rev);
+        }
         sync_platform_preferences(self.bangla_mode, self.last_live_mode_seq, &self.saved);
         self.status_message = Some(match next {
             bangla_core::NumeralMode::Bengali => "Numeral Mode: ০-৯ (Bengali digits)".to_owned(),
@@ -750,9 +836,11 @@ impl AppState {
             }
         }
         self.playground_engine.apply_config(&self.draft);
-        self.status_message = Some(format!(
-            "Applied `{preset}` starter preset — click Apply to save."
-        ));
+        self.status_message = Some(if self.saved.auto_apply_settings {
+            format!("Applied `{preset}` starter preset — syncing live...")
+        } else {
+            format!("Applied `{preset}` starter preset — click Apply to save.")
+        });
         cx.notify();
     }
 
@@ -762,7 +850,9 @@ impl AppState {
         self.saved.phonetic.auto_correct = next;
         self.playground_engine
             .set_phonetic_options(self.saved.phonetic);
-        let _ = save_config_dir(&self.config_dir, &self.saved);
+        if let Ok(rev) = save_config_dir_with_revision(&self.config_dir, &self.saved) {
+            self.last_config_rev = Some(rev);
+        }
         sync_platform_preferences(self.bangla_mode, self.last_live_mode_seq, &self.saved);
         self.sync_tray();
         cx.notify();
@@ -773,7 +863,9 @@ impl AppState {
         let _ = std::fs::remove_file(self.config_dir.join(bangla_core::SMART_CACHE_FILENAME));
         self.draft.user_words.clear();
         self.saved.user_words.clear();
-        let _ = save_config_dir(&self.config_dir, &self.saved);
+        if let Ok(rev) = save_config_dir_with_revision(&self.config_dir, &self.saved) {
+            self.last_config_rev = Some(rev);
+        }
         self.status_message = Some(
             "Cleared persistent learned word cache (learned_cache.bin), bigrams, and user words."
                 .to_owned(),
@@ -1172,11 +1264,35 @@ impl AppState {
             }
         }
 
+        if self.saved.auto_apply_settings && self.is_dirty() {
+            match self.auto_apply_due {
+                None => {
+                    self.auto_apply_due = Some(now + Duration::from_millis(180));
+                }
+                Some(due) if now >= due => {
+                    self.apply_changes(cx);
+                }
+                Some(_) => {}
+            }
+        } else if !self.is_dirty() {
+            self.auto_apply_due = None;
+        }
+
+        if self
+            .last_reload_check
+            .is_none_or(|prev| now.duration_since(prev) >= Duration::from_millis(500))
+        {
+            self.last_reload_check = Some(now);
+            let _ = self.reload_config_from_disk(false, cx);
+        }
+
         if self.top_bar_pos_dirty && self.top_bar_pos_save_due.is_some_and(|due| now >= due) {
             self.top_bar_pos_dirty = false;
             self.top_bar_pos_save_due = None;
-            if self.saved.remember_top_bar_pos {
-                let _ = save_config_dir(&self.config_dir, &self.saved);
+            if self.saved.remember_top_bar_pos
+                && let Ok(rev) = save_config_dir_with_revision(&self.config_dir, &self.saved)
+            {
+                self.last_config_rev = Some(rev);
             }
         }
 
@@ -1190,6 +1306,8 @@ impl AppState {
     /// a `30 ms` pump interval; otherwise the tray loop sleeps `200 ms` to stay near `0%` idle CPU.
     pub fn needs_fast_poll(&self) -> bool {
         self.voice_listening
+            || self.auto_apply_due.is_some()
+            || (self.saved.auto_apply_settings && self.is_dirty())
             || self.toast_window.is_some()
             || self.toast_expires_at.is_some()
             || self.top_bar_pos_dirty
@@ -1658,6 +1776,7 @@ fn sync_linux_im_bangla_active(layout: LayoutKind) {
 pub fn open_or_focus_settings(state: &Entity<AppState>, tab: Option<SettingsTab>, cx: &mut App) {
     sync_macos_activation_policy(true, cx);
     state.update(cx, |st, cx| {
+        st.begin_settings_session();
         st.ensure_shader_surface();
         st.ensure_gpu_info_probe();
         if let Some(t) = tab {
@@ -1797,6 +1916,7 @@ pub fn toggle_top_bar_window(state: &Entity<AppState>, show_only: bool, cx: &mut
 pub fn open_layout_viewer(state: &Entity<AppState>, avro_mouse: bool, cx: &mut App) {
     sync_macos_activation_policy(true, cx);
     state.update(cx, |st, cx| {
+        st.begin_settings_session();
         st.ensure_shader_surface();
         st.avro_mouse_mode = avro_mouse;
         cx.notify();
@@ -1905,6 +2025,11 @@ pub fn handle_tray_actions(state: &Entity<AppState>, actions: Vec<TrayAction>, c
                 open_or_focus_settings(state, Some(SettingsTab::Voice), cx);
             }
             TrayAction::ToggleTopBar => toggle_top_bar_window(state, false, cx),
+            TrayAction::ReloadSettings => {
+                state.update(cx, |st, cx| {
+                    let _ = st.reload_config_from_disk(true, cx);
+                });
+            }
             TrayAction::OpenSettings => open_or_focus_settings(state, None, cx),
             TrayAction::CheckForUpdates => {
                 let already_actionable = matches!(
@@ -1947,6 +2072,12 @@ mod startup_tests {
         assert!(!st.needs_fast_poll());
 
         st.top_bar_pos_dirty = true;
+        assert!(st.needs_fast_poll());
+
+        st.top_bar_pos_dirty = false;
+        assert!(!st.needs_fast_poll());
+        st.draft.phonetic.auto_correct = !st.saved.phonetic.auto_correct;
+        assert!(st.is_dirty());
         assert!(st.needs_fast_poll());
     }
 }

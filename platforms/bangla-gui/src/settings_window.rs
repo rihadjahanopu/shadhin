@@ -772,9 +772,13 @@ impl gpui::Render for SettingsWindow {
             );
 
         let st_def = self.state.clone();
+        let st_reload = self.state.clone();
         let st_cancel = self.state.clone();
         let st_apply = self.state.clone();
         let st_ok = self.state.clone();
+        let auto_apply_on = self.state.read(cx).saved.auto_apply_settings;
+        let syncing_now =
+            self.state.read(cx).auto_apply_due.is_some() || (auto_apply_on && is_dirty);
 
         let footer = div()
             .w_full()
@@ -794,19 +798,27 @@ impl gpui::Render for SettingsWindow {
                     .flex_1()
                     .min_w(px(180.))
                     .text_xs()
-                    .text_color(if is_dirty {
+                    .text_color(if syncing_now || is_dirty {
                         palette.warning
+                    } else if auto_apply_on {
+                        palette.success
                     } else {
                         palette.text_secondary
                     })
-                    .child(status_msg.unwrap_or_else(|| {
-                        if is_dirty {
-                            "Unsaved changes — click Apply or OK to save across OS IME adapters."
-                                .to_owned()
-                        } else {
-                            "All settings synced cleanly.".to_owned()
-                        }
-                    })),
+                    .child(if syncing_now {
+                        "Syncing live across Shadhin...".to_owned()
+                    } else {
+                        status_msg.unwrap_or_else(|| {
+                            if is_dirty {
+                                "Unsaved changes — click Apply or OK to save across OS IME adapters."
+                                    .to_owned()
+                            } else if auto_apply_on {
+                                "Synced live across all apps.".to_owned()
+                            } else {
+                                "All settings synced cleanly.".to_owned()
+                            }
+                        })
+                    }),
             )
             .child(
                 div()
@@ -815,6 +827,17 @@ impl gpui::Render for SettingsWindow {
                     .items_center()
                     .gap_2()
                     .flex_shrink_0()
+                    .child(action_button(
+                        "btn-reload",
+                        "Reload",
+                        false,
+                        &palette,
+                        move |_, _, cx| {
+                            st_reload.update(cx, |s, cx| {
+                                let _ = s.reload_config_from_disk(true, cx);
+                            });
+                        },
+                    ))
                     .child(action_button(
                         "btn-defaults",
                         "Defaults",
@@ -845,7 +868,10 @@ impl gpui::Render for SettingsWindow {
                         true,
                         &palette,
                         move |_, window, cx| {
-                            st_ok.update(cx, |s, cx| s.apply_changes(cx));
+                            st_ok.update(cx, |s, cx| {
+                                s.session_backup = None;
+                                s.apply_changes(cx);
+                            });
                             window.remove_window();
                         },
                     )),

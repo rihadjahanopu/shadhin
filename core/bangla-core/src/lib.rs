@@ -22,12 +22,13 @@ pub use activation::{
     ActivationState, ActivationTier, AppOverrideMode, TierResult, MAX_APP_OVERRIDES,
 };
 pub use config::{
-    autocorrect_from_tsv, autocorrect_to_tsv, config_dir_mtime, default_config_dir, layout_to_str,
-    legacy_config_dir, load_config_dir, load_config_dir_with_report,
-    migrate_legacy_config_if_needed, sanitize_hex_color, save_config_dir, str_to_layout,
-    user_words_from_tsv, user_words_to_tsv, AppConfig, CandidateScale, CloseAction,
-    ConfigLoadReport, FixedLayoutOptions, HotkeyBinding, LocaleVariant, NumeralMode,
-    OutputEncoding, PhoneticOptions, ThemeKind, UiLanguage, VoiceOptions, VoiceStrictness,
+    autocorrect_from_tsv, autocorrect_to_tsv, config_dir_mtime, config_dir_revision,
+    default_config_dir, layout_to_str, legacy_config_dir, load_config_dir,
+    load_config_dir_with_report, migrate_legacy_config_if_needed, sanitize_hex_color,
+    save_config_dir, save_config_dir_with_revision, str_to_layout, user_words_from_tsv,
+    user_words_to_tsv, AppConfig, CandidateScale, CloseAction, ConfigLoadReport, ConfigRevision,
+    FixedLayoutOptions, HotkeyBinding, LocaleVariant, NumeralMode, OutputEncoding, PhoneticOptions,
+    ThemeKind, UiLanguage, VoiceOptions, VoiceStrictness, CONFIG_EPOCH_FILENAME,
     CONFIG_SCHEMA_VERSION, MAX_AUTOCORRECT_RULES, MAX_CONFIG_BYTES,
 };
 pub use conjuncts::{search_conjuncts, ConjunctEntry, CONJUNCT_CATALOG};

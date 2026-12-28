@@ -27,6 +27,7 @@ final class BanglaSessionPool {
     private var hasUserLayoutOverride = false
     private var lastAppliedSuiteIni: String = ""
     private var lastAppliedLiveSeq: Int = 0
+    private var lastConfigSyncTime: CFAbsoluteTime = 0
     private let voiceBridge = VoiceBridge()
     private weak var activeController: BanglaInputController?
     private var voiceTimer: Timer?
@@ -147,7 +148,21 @@ final class BanglaSessionPool {
         currentLayout
     }
 
+    func syncConfigThrottled(session: BanglaSession) {
+        if !session.activePreedit.isEmpty {
+            syncLiveOverrides(session: session)
+            return
+        }
+        let now = CFAbsoluteTimeGetCurrent()
+        if now - lastConfigSyncTime >= 0.25 {
+            syncConfig(session: session)
+        } else {
+            syncLiveOverrides(session: session)
+        }
+    }
+
     func syncConfig(session: BanglaSession) {
+        lastConfigSyncTime = CFAbsoluteTimeGetCurrent()
         session.bridge.reloadDefaultConfig()
         let bundleId = Bundle.main.bundleIdentifier ?? "dev.shadhin.inputmethod.Shadhin"
         if let defaults = UserDefaults(suiteName: bundleId) {

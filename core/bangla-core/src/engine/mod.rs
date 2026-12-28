@@ -8,9 +8,9 @@ use bitflags::bitflags;
 use unicode_normalization::UnicodeNormalization;
 
 use crate::config::{
-    config_dir_mtime, default_config_dir, load_config_dir, migrate_legacy_config_if_needed,
-    AppConfig, FixedLayoutOptions, HotkeyBinding, LocaleVariant, NumeralMode, PhoneticOptions,
-    MAX_AUTOCORRECT_RULES,
+    config_dir_mtime, config_dir_revision, default_config_dir, load_config_dir,
+    migrate_legacy_config_if_needed, AppConfig, ConfigRevision, FixedLayoutOptions, HotkeyBinding,
+    LocaleVariant, NumeralMode, PhoneticOptions, MAX_AUTOCORRECT_RULES,
 };
 use crate::dict::{
     fold_bengali_key, BigramModel, Dict, BIGRAM_FILENAME, USER_OVERLAY_FST_FILENAME,
@@ -527,10 +527,14 @@ impl Engine {
 
     /// Applies an `AppConfig` snapshot cleanly without resetting unrelated dictionary state.
     pub fn apply_config(&mut self, cfg: &AppConfig) {
-        if self.config.layout != cfg.layout {
+        let layout_changed = self.config.layout != cfg.layout;
+        if layout_changed {
             self.reset();
             self.config.layout = cfg.layout;
         }
+        let recompute_active = !layout_changed
+            && self.config.layout == LayoutKind::Phonetic
+            && !self.raw_buffer.is_empty();
         self.config.max_candidates = cfg.max_candidates.clamp(1, MAX_CANDIDATES);
         self.config.phonetic = cfg.phonetic;
         if cfg.fixed.modern_kar_reorder {
@@ -564,6 +568,10 @@ impl Engine {
         self.user_dict.clear();
         for (word, freq) in cfg.user_words.iter().take(MAX_USER_WORDS) {
             self.add_user_word(word, *freq);
+        }
+
+        if recompute_active {
+            self.recompute_phonetic();
         }
     }
 
@@ -674,6 +682,40 @@ impl Engine {
         self.smart_cache.maybe_flush(now);
     }
 
+    /// Checks `dir`'s dual-signal [`ConfigRevision`] (`config_epoch.seq` + `(mtime, len)`
+    /// fingerprint) and reloads config + custom rules only when modified. Returns the loaded
+    /// [`AppConfig`] so platform adapters (e.g. Windows TSF popup style) never double-read disk.
+    pub fn reload_from_dir_if_revision_changed(
+        &mut self,
+        dir: &Path,
+        last_rev: &mut Option<ConfigRevision>,
+    ) -> Option<AppConfig> {
+        let current = config_dir_revision(dir);
+        let reloaded_cfg = if current.is_some() && current != *last_rev {
+            let cfg = load_config_dir(dir);
+            self.apply_config(&cfg);
+            *last_rev = current;
+            Some(cfg)
+        } else {
+            None
+        };
+        if self.config.phonetic.smart_cache_enabled {
+            if self.smart_cache.disk_path().is_none() {
+                self.attach_cache_dir(dir);
+            } else {
+                let _ = self.smart_cache.reload_if_changed();
+            }
+        }
+        if !self.emoji_prefs.has_disk_path() {
+            self.emoji_prefs = EmojiPrefs::open_in_dir(dir);
+        } else {
+            self.emoji_prefs.reload_if_changed();
+        }
+        self.sync_overlay_from_dir(dir);
+        self.sync_bigram_from_dir(dir);
+        reloaded_cfg
+    }
+
     /// Cheaply checks `dir` mtime and reloads config + custom rules only when changed.
     pub fn reload_from_dir_if_changed(
         &mut self,
@@ -756,6 +798,21 @@ impl Engine {
         } else if self.dict.overlay_len() > 0 || self.overlay_mtime.is_some() {
             self.clear_overlay_fst();
         }
+    }
+
+    /// Convenience helper reloading from `default_config_dir()` using [`ConfigRevision`].
+    pub fn reload_default_config_if_revision_changed(
+        &mut self,
+        last_rev: &mut Option<ConfigRevision>,
+    ) -> Option<AppConfig> {
+        if cfg!(test) {
+            return None;
+        }
+        crate::snippets::sync_unix_local_timezone_offset();
+        let reloaded = default_config_dir()
+            .and_then(|dir| self.reload_from_dir_if_revision_changed(&dir, last_rev));
+        self.sync_live_mode_if_changed();
+        reloaded
     }
 
     /// Convenience helper reloading from `default_config_dir()` if present and modified.

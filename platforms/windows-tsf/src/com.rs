@@ -8,9 +8,11 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
-use bangla_core::{Engine, EngineAction, LayoutKind, VoiceIpcOp, VoiceIpcSubscriber};
+use bangla_core::{
+    ConfigRevision, Engine, EngineAction, LayoutKind, VoiceIpcOp, VoiceIpcSubscriber,
+};
 use windows::core::{implement, IUnknownImpl, Interface, Ref, Result, BOOL, BSTR, GUID};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Foundation::{
@@ -59,7 +61,7 @@ pub const GUID_BANGLA_DISPLAY_ATTR: GUID = GUID::from_values(
 struct TextServiceState {
     hinstance: HINSTANCE,
     engine: Engine,
-    last_config_mtime: Option<SystemTime>,
+    last_config_rev: Option<ConfigRevision>,
     last_config_reload: Option<Instant>,
     popup_style_loaded: bool,
     focus_epoch: u64,
@@ -126,6 +128,7 @@ unsafe extern "system" fn voice_poll_timer_proc(
     });
     if let Some(addr) = target {
         let svc = unsafe { &*(addr as *const BanglaTextService_Impl) };
+        svc.poll_config_reload_if_focused();
         svc.flush_voice_events_to_focused();
     }
 }
@@ -151,11 +154,11 @@ impl TextServiceState {
         let engine = Engine::with_os_adapter_defaults();
         #[cfg(test)]
         let engine = Engine::new();
-        let last_config_mtime = None;
+        let last_config_rev = None;
         Self {
             hinstance,
             engine,
-            last_config_mtime,
+            last_config_rev,
             last_config_reload: None,
             popup_style_loaded: false,
             focus_epoch: 0,
@@ -173,19 +176,31 @@ impl TextServiceState {
 
     fn reload_config_readonly(&mut self, force: bool) {
         let now = Instant::now();
-        if !force
-            && self
+        if !force {
+            if self.engine.is_composing() {
+                self.engine.sync_live_mode_if_changed();
+                return;
+            }
+            if self
                 .last_config_reload
                 .is_some_and(|prev| now.duration_since(prev) < FOCUS_CONFIG_DEBOUNCE)
-        {
-            return;
+            {
+                return;
+            }
         }
         self.last_config_reload = Some(now);
         sync_local_timezone_offset();
-        let reloaded = self
+        let reloaded_cfg = self
             .engine
-            .reload_default_config_if_changed(&mut self.last_config_mtime);
-        if (reloaded || !self.popup_style_loaded) && self.popup.is_some() {
+            .reload_default_config_if_revision_changed(&mut self.last_config_rev);
+        if let Some(cfg) = reloaded_cfg {
+            if let Some(popup) = &self.popup {
+                popup.set_style(CandidateStyle::from_config(&cfg));
+                self.popup_style_loaded = true;
+            } else {
+                self.popup_style_loaded = false;
+            }
+        } else if !self.popup_style_loaded && self.popup.is_some() {
             let style = bangla_core::default_config_dir()
                 .map(|dir| bangla_core::load_config_dir(&dir))
                 .map(|cfg| CandidateStyle::from_config(&cfg))
@@ -266,6 +281,22 @@ fn request_edit_session(context: &ITfContext, client_id: u32, session: &ITfEditS
 }
 
 impl BanglaTextService_Impl {
+    fn poll_config_reload_if_focused(&self) {
+        let tm_opt = match self.inner.try_borrow() {
+            Ok(st) => st.thread_mgr.clone(),
+            Err(_) => return,
+        };
+        let Some(tm) = tm_opt else {
+            return;
+        };
+        if acquire_focus_document_mgr(&tm).is_none() {
+            return;
+        }
+        if let Ok(mut st) = self.inner.try_borrow_mut() {
+            st.reload_config_readonly(false);
+        }
+    }
+
     fn flush_voice_events_to_focused(&self) {
         let (tm_opt, client_id, tracker) = {
             let Ok(st) = self.inner.try_borrow() else {
@@ -493,7 +524,7 @@ impl ITfKeyEventSink_Impl for BanglaTextService_Impl {
         if fforeground.as_bool() {
             if let Ok(mut st) = self.inner.try_borrow_mut() {
                 st.focus_epoch = st.focus_epoch.saturating_add(1);
-                st.reload_config_readonly(false);
+                st.reload_config_readonly(true);
                 st.voice_sub.sync_baseline();
             }
         } else {
@@ -509,6 +540,7 @@ impl ITfKeyEventSink_Impl for BanglaTextService_Impl {
         let Ok(mut st) = self.inner.try_borrow_mut() else {
             return Ok(BOOL(0));
         };
+        st.reload_config_readonly(false);
         st.engine.sync_live_mode_if_changed();
         let vk = wparam.0 as u32;
         let (shift, ctrl, alt, win, caps) = TextServiceState::key_modifiers_snapshot();

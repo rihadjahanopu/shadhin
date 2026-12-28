@@ -10,9 +10,13 @@
 pub mod keymap;
 
 use std::collections::HashSet;
-use std::time::SystemTime;
+use std::time::{Duration, Instant};
 
-use bangla_core::{Engine, EngineAction, VoiceIpcFrame, VoiceIpcOp, VoiceIpcSubscriber};
+use bangla_core::{
+    ConfigRevision, Engine, EngineAction, VoiceIpcFrame, VoiceIpcOp, VoiceIpcSubscriber,
+};
+
+const WAYLAND_CONFIG_POLL_DEBOUNCE: Duration = Duration::from_millis(250);
 
 use crate::keymap::evdev_to_key_event;
 
@@ -44,7 +48,8 @@ pub enum WaylandCommand {
 #[derive(Debug)]
 pub struct WaylandImeState {
     engine: Engine,
-    last_config_mtime: Option<SystemTime>,
+    last_config_rev: Option<ConfigRevision>,
+    last_config_check: Option<Instant>,
     active: bool,
     pending_active: Option<bool>,
     surrounding_supported: bool,
@@ -76,10 +81,11 @@ impl WaylandImeState {
         let engine = Engine::with_os_adapter_defaults();
         #[cfg(test)]
         let engine = Engine::new();
-        let last_config_mtime = None;
+        let last_config_rev = None;
         Self {
             engine,
-            last_config_mtime,
+            last_config_rev,
+            last_config_check: None,
             active: false,
             pending_active: None,
             surrounding_supported: false,
@@ -144,8 +150,10 @@ impl WaylandImeState {
                 self.surrounding_supported = self.pending_surrounding_seen;
                 self.secure_input = self.pending_secure_input;
                 self.voice_sub.sync_baseline();
-                self.engine
-                    .reload_default_config_if_changed(&mut self.last_config_mtime);
+                self.last_config_check = Some(Instant::now());
+                let _ = self
+                    .engine
+                    .reload_default_config_if_revision_changed(&mut self.last_config_rev);
             } else {
                 self.secure_input = false;
             }
@@ -208,6 +216,19 @@ impl WaylandImeState {
                 key,
                 pressed: true,
             }];
+        }
+
+        if !self.engine.is_composing() {
+            let now = Instant::now();
+            if self
+                .last_config_check
+                .is_none_or(|prev| now.duration_since(prev) >= WAYLAND_CONFIG_POLL_DEBOUNCE)
+            {
+                self.last_config_check = Some(now);
+                let _ = self
+                    .engine
+                    .reload_default_config_if_revision_changed(&mut self.last_config_rev);
+            }
         }
 
         let mods = crate::keymap::xkb_mods_to_modifiers(
