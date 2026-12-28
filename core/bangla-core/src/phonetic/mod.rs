@@ -947,7 +947,10 @@ impl PhoneticTransliterator {
         let mut emitted: HashSet<String> = HashSet::with_capacity(limit * 2);
 
         // Check Banglish/English code-mix pass-through before Bengali ranking.
-        let codemix = if opts.smart_english_passthrough && !opts.character_mode_default {
+        // Honor the dedicated `smart_english_passthrough` toggle independently of
+        // `character_mode_default` so URLs, emails, identifiers, and acronyms keep
+        // working in the default Literal-First mode (and users can toggle it off anytime).
+        let codemix = if opts.smart_english_passthrough {
             codemix::classify_codemix(input)
         } else {
             None
@@ -1656,6 +1659,22 @@ fn is_pure_conjunct_stem(word: &str) -> bool {
 mod tests {
     use super::*;
 
+    fn smart_dict_opts() -> PhoneticOptions {
+        PhoneticOptions {
+            character_mode_default: false,
+            ..PhoneticOptions::default()
+        }
+    }
+
+    fn dict_cands(
+        tr: &PhoneticTransliterator,
+        input: &str,
+        dict: &Dict,
+        limit: usize,
+    ) -> Vec<String> {
+        tr.candidates_with_options(input, dict, limit, smart_dict_opts())
+    }
+
     #[test]
     fn transliterates_common_bengali_phrases() {
         let tr = PhoneticTransliterator;
@@ -1686,53 +1705,55 @@ mod tests {
     fn dictionary_ranking_lifts_authentic_spelling() {
         let tr = PhoneticTransliterator;
         let dict = Dict::embedded();
-        let suru_cands = tr.candidates("suru", &dict, 5);
+        let suru_cands = dict_cands(&tr, "suru", &dict, 5);
         assert_eq!(suru_cands.first().map(String::as_str), Some("শুরু"));
-        let hothat_cands = tr.candidates("hothat", &dict, 5);
+        let hothat_cands = dict_cands(&tr, "hothat", &dict, 5);
         assert_eq!(hothat_cands.first().map(String::as_str), Some("হঠাৎ"));
-        let bhasha_cands = tr.candidates("bhasha", &dict, 5);
+        let bhasha_cands = dict_cands(&tr, "bhasha", &dict, 5);
         assert_eq!(bhasha_cands.first().map(String::as_str), Some("ভাষা"));
-        let sonar_cands = tr.candidates("sonar", &dict, 5);
+        let sonar_cands = dict_cands(&tr, "sonar", &dict, 5);
         assert_eq!(sonar_cands.first().map(String::as_str), Some("সোনার"));
 
         // IndicCorp V2 (CC-0) expanded vocabulary & equivalence variants:
         assert_eq!(
-            tr.candidates("dukkho", &dict, 5)
+            dict_cands(&tr, "dukkho", &dict, 5)
                 .first()
                 .map(String::as_str),
             Some("দুঃখ")
         );
         assert_eq!(
-            tr.candidates("shadhinota", &dict, 5)
+            dict_cands(&tr, "shadhinota", &dict, 5)
                 .first()
                 .map(String::as_str),
             Some("স্বাধীনতা")
         );
         assert_eq!(
-            tr.candidates("shokti", &dict, 5)
+            dict_cands(&tr, "shokti", &dict, 5)
                 .first()
                 .map(String::as_str),
             Some("শক্তি")
         );
         assert_eq!(
-            tr.candidates("lalrong", &dict, 5)
+            dict_cands(&tr, "lalrong", &dict, 5)
                 .first()
                 .map(String::as_str),
             Some("লালরং")
         );
         assert_eq!(
-            tr.candidates("ongshocched", &dict, 5)
+            dict_cands(&tr, "ongshocched", &dict, 5)
                 .first()
                 .map(String::as_str),
             Some("অংশচ্ছেদ")
         );
         assert_eq!(
-            tr.candidates("baRi", &dict, 5).first().map(String::as_str),
+            dict_cands(&tr, "baRi", &dict, 5)
+                .first()
+                .map(String::as_str),
             Some("বাড\u{09BC}ি")
         );
 
         // Auto-conjunct unjoin runs before equivalence/vowel expansion so `debjani` finds `দেবযানী`.
-        let debjani_cands = tr.candidates("debjani", &dict, 9);
+        let debjani_cands = dict_cands(&tr, "debjani", &dict, 9);
         assert!(
             debjani_cands.iter().any(|c| c == "দেবযানী"),
             "expected দেবযানী in debjani candidates: {debjani_cands:?}"
@@ -1742,14 +1763,16 @@ mod tests {
             "expected দেব্জানি preserved in debjani candidates: {debjani_cands:?}"
         );
         assert_eq!(
-            tr.candidates("sobji", &dict, 5).first().map(String::as_str),
+            dict_cands(&tr, "sobji", &dict, 5)
+                .first()
+                .map(String::as_str),
             Some("সবজি")
         );
-        let kobja_cands = tr.candidates("kobja", &dict, 5);
+        let kobja_cands = dict_cands(&tr, "kobja", &dict, 5);
         assert!(kobja_cands.iter().any(|c| c == "কব্জা"));
         assert!(kobja_cands.iter().any(|c| c == "কবজা"));
         assert_eq!(
-            tr.candidates("deb,,jani", &dict, 5)
+            dict_cands(&tr, "deb,,jani", &dict, 5)
                 .first()
                 .map(String::as_str),
             Some("দেব্জানি")
@@ -1777,50 +1800,52 @@ mod tests {
 
         // Casual lowercase `boishakh`/`nouka` still lift `বৈশাখ`/`নৌকা` via dictionary variants
         assert_eq!(
-            tr.candidates("boishakh", &dict, 5)
+            dict_cands(&tr, "boishakh", &dict, 5)
                 .first()
                 .map(String::as_str),
             Some("বৈশাখ")
         );
         assert_eq!(
-            tr.candidates("nouka", &dict, 5).first().map(String::as_str),
+            dict_cands(&tr, "nouka", &dict, 5)
+                .first()
+                .map(String::as_str),
             Some("নৌকা")
         );
         assert_eq!(
-            tr.candidates("boi", &dict, 5).first().map(String::as_str),
+            dict_cands(&tr, "boi", &dict, 5).first().map(String::as_str),
             Some("বই")
         );
         assert_eq!(
-            tr.candidates("bou", &dict, 5).first().map(String::as_str),
+            dict_cands(&tr, "bou", &dict, 5).first().map(String::as_str),
             Some("বউ")
         );
 
         // Multi-site Reph + shortcuts + productive suffix synthesis
         assert_eq!(
-            tr.candidates("kormokorta", &dict, 5)
+            dict_cands(&tr, "kormokorta", &dict, 5)
                 .first()
                 .map(String::as_str),
             Some("কর্মকর্তা")
         );
         assert_eq!(
-            tr.candidates("durniti", &dict, 5)
+            dict_cands(&tr, "durniti", &dict, 5)
                 .first()
                 .map(String::as_str),
             Some("দুর্নীতি")
         );
         assert_eq!(
-            tr.candidates("gyan", &dict, 5).first().map(String::as_str),
+            dict_cands(&tr, "gyan", &dict, 5)
+                .first()
+                .map(String::as_str),
             Some("জ্ঞান")
         );
         assert_eq!(
-            tr.candidates("byakoron", &dict, 5)
+            dict_cands(&tr, "byakoron", &dict, 5)
                 .first()
                 .map(String::as_str),
             Some("ব্যাকরণ")
         );
-        assert!(tr
-            .candidates("somossagulo", &dict, 5)
-            .contains(&"সমস্যাগুলো".to_owned()));
+        assert!(dict_cands(&tr, "somossagulo", &dict, 5).contains(&"সমস্যাগুলো".to_owned()));
     }
 
     #[test]
@@ -1857,26 +1882,26 @@ mod tests {
         assert_eq!(tr.transliterate("Khulna"), "খুলনা");
         assert_eq!(tr.transliterate("Kolkata"), "কল\u{09CD}কাতা");
         assert_eq!(
-            tr.candidates("Kolkata", &Dict::embedded(), 5)
+            dict_cands(&tr, "Kolkata", &Dict::embedded(), 5)
                 .first()
                 .map(String::as_str),
             Some("কলকাতা")
         );
         assert_eq!(tr.transliterate("Feni Pabna GOpal"), "ফেনি পাবনা গোপাল");
         assert_eq!(
-            tr.candidates("Gopal", &Dict::embedded(), 5)
+            dict_cands(&tr, "Gopal", &Dict::embedded(), 5)
                 .first()
                 .map(String::as_str),
             Some("গোপাল")
         );
         assert_eq!(
-            tr.candidates("kinte", &Dict::embedded(), 5)
+            dict_cands(&tr, "kinte", &Dict::embedded(), 5)
                 .first()
                 .map(String::as_str),
             Some("কিনতে")
         );
         assert_eq!(
-            tr.candidates("ekTa", &Dict::embedded(), 5)
+            dict_cands(&tr, "ekTa", &Dict::embedded(), 5)
                 .first()
                 .map(String::as_str),
             Some("একটা")
@@ -2267,26 +2292,28 @@ mod tests {
         // Dictionary ranking on non-greedy ng* inputs & clean-room `sir` shortcut
         let dict = Dict::embedded();
         assert_eq!(
-            tr.candidates("songkha", &dict, 5)
+            dict_cands(&tr, "songkha", &dict, 5)
                 .first()
                 .map(String::as_str),
             Some("সংখ্যা")
         );
         assert_eq!(
-            tr.candidates("songkhyok", &dict, 5)
+            dict_cands(&tr, "songkhyok", &dict, 5)
                 .first()
                 .map(String::as_str),
             Some("সংখ্যক")
         );
-        let ongko = tr.candidates("ongko", &dict, 5);
+        let ongko = dict_cands(&tr, "ongko", &dict, 5);
         assert!(ongko.iter().any(|c| c == "অঙ্ক"), "got {ongko:?}");
         assert!(ongko.iter().any(|c| c == "অংক"), "got {ongko:?}");
         assert_eq!(
-            tr.candidates("bongo", &dict, 5).first().map(String::as_str),
+            dict_cands(&tr, "bongo", &dict, 5)
+                .first()
+                .map(String::as_str),
             Some("বঙ্গ")
         );
         assert_eq!(
-            tr.candidates("sir", &dict, 5).first().map(String::as_str),
+            dict_cands(&tr, "sir", &dict, 5).first().map(String::as_str),
             Some("স্যার")
         );
         assert_eq!(
@@ -2296,28 +2323,30 @@ mod tests {
             Some("সির")
         );
         // `ল্ফ` stays out of auto-conjunct (protects `ডলফিন`/`নীলফামারী`) but beam surfaces `উল্ফ`/`শেল্ফ`.
-        let ulf = tr.candidates("ulf", &dict, 5);
+        let ulf = dict_cands(&tr, "ulf", &dict, 5);
         assert!(ulf.iter().any(|c| c == "উল্ফ"), "got {ulf:?}");
-        let shelf = tr.candidates("shelf", &dict, 5);
+        let shelf = dict_cands(&tr, "shelf", &dict, 5);
         assert!(shelf.iter().any(|c| c == "শেল্ফ"), "got {shelf:?}");
         assert_eq!(
-            tr.candidates("ekdin", &dict, 5).first().map(String::as_str),
+            dict_cands(&tr, "ekdin", &dict, 5)
+                .first()
+                .map(String::as_str),
             Some("একদিন")
         );
         assert_eq!(
-            tr.candidates("dolfin", &dict, 5)
+            dict_cands(&tr, "dolfin", &dict, 5)
                 .first()
                 .map(String::as_str),
             Some("ডলফিন")
         );
         assert_eq!(
-            tr.candidates("brZanD", &dict, 5)
+            dict_cands(&tr, "brZanD", &dict, 5)
                 .first()
                 .map(String::as_str),
             Some("ব্র্যান্ড")
         );
         assert_eq!(
-            tr.candidates("daridryo", &dict, 5)
+            dict_cands(&tr, "daridryo", &dict, 5)
                 .first()
                 .map(String::as_str),
             Some("দারিদ্র্য")

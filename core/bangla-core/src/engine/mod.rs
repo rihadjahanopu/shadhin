@@ -1448,6 +1448,14 @@ impl Engine {
             return self.flush_phonetic_with_suffix(".", true);
         }
 
+        // Keep active URLs (`https://...`, `google.com/...`) and emails (`user@...`)
+        // intact while typing instead of splitting on `.`, `/`, `:`, or `_`.
+        if (self.is_active_url_buffer() || self.is_active_email_buffer())
+            && self.allows_codemix_char(ch)
+        {
+            return self.push_phonetic_char(ch);
+        }
+
         // Preserve explicitly picked non-default candidate when typing trailing `.` or `,`.
         if self.selected_candidate > 0 && matches!(ch, '.' | ',') && !self.raw_buffer.is_empty() {
             let prefix = self.flush_phonetic_with_suffix("", false).commit;
@@ -1458,9 +1466,12 @@ impl Engine {
             return next;
         }
 
-        // Handle pending trailing `.` (`।` vs `.` vs `...`) cleanly in preedit.
+        // Handle pending trailing `.` (`।` vs `.` vs `...` vs live domain like `google.com`).
         if self.raw_buffer.ends_with('.') {
             if matches!(ch, '`' | '.') {
+                return self.push_phonetic_char(ch);
+            }
+            if self.allows_domain_continuation(ch) {
                 return self.push_phonetic_char(ch);
             }
             let prefix_commit = self.flush_phonetic_with_suffix("", true).commit;
@@ -1487,6 +1498,10 @@ impl Engine {
                 next.consume = true;
             }
             return next;
+        }
+
+        if self.allows_codemix_char(ch) {
+            return self.push_phonetic_char(ch);
         }
 
         if is_phonetic_composition_char(ch) {
@@ -1605,10 +1620,21 @@ impl Engine {
         // rank/predict using the clean word stem and re-attach the punctuation suffix cleanly.
         let mut stem_buf = std::mem::take(&mut self.scratch.stem_buf);
         stem_buf.clear();
-        let punct_tail: &'static str = if let Some(stem) = self.raw_buffer.strip_suffix('.') {
+        let active_url_or_email = self.is_active_url_buffer() || self.is_active_email_buffer();
+        let punct_tail: &'static str = if active_url_or_email {
+            stem_buf.push_str(&self.raw_buffer);
+            ""
+        } else if let Some(stem) = self.raw_buffer.strip_suffix('.') {
             if !stem.ends_with('.') && !stem.is_empty() {
                 stem_buf.push_str(stem);
-                "।"
+                if self.codemix_live_enabled()
+                    && crate::phonetic::classify_codemix(stem)
+                        == Some(crate::phonetic::CodeMixKind::Primary)
+                {
+                    "."
+                } else {
+                    "।"
+                }
             } else {
                 stem_buf.push_str(&self.raw_buffer);
                 ""
@@ -1632,30 +1658,72 @@ impl Engine {
             eff_opts.dictionary_prediction = false;
         }
 
-        let (mut cands, autocorrect_hit) = if !stem_buf.is_empty() {
-            self.compute_ranked_candidates_for(&stem_buf, max_cands, eff_opts)
+        // Split non-codemix dot-joined tokens (e.g. forgotten space in `ami.tumi`, or intermediate
+        // `google.c` before `.com` finishes) so Bengali prose always keeps `।` between words.
+        let mut seg_prefix = String::new();
+        let mut rank_stem = stem_buf.as_str();
+        if self.codemix_live_enabled()
+            && eff_opts.show_preview
+            && !active_url_or_email
+            && stem_buf.contains('.')
+            && !stem_buf.contains("..")
+            && !stem_buf.contains('`')
+            && !stem_buf.contains(",,")
+            && crate::phonetic::classify_codemix(&stem_buf)
+                != Some(crate::phonetic::CodeMixKind::Primary)
+        {
+            if let Some((left, right)) = stem_buf.rsplit_once('.') {
+                if !left.is_empty() && !right.is_empty() {
+                    for seg in left.split('.') {
+                        if seg.is_empty() {
+                            seg_prefix.push('।');
+                        } else if crate::phonetic::classify_codemix(seg)
+                            == Some(crate::phonetic::CodeMixKind::Primary)
+                        {
+                            seg_prefix.push_str(seg);
+                            seg_prefix.push('.');
+                        } else {
+                            seg_prefix.push_str(
+                                &self
+                                    .transliterator
+                                    .transliterate_with_options(seg, eff_opts),
+                            );
+                            seg_prefix.push('।');
+                        }
+                    }
+                    rank_stem = right;
+                }
+            }
+        }
+
+        let (mut cands, autocorrect_hit) = if !rank_stem.is_empty() {
+            self.compute_ranked_candidates_for(rank_stem, max_cands, eff_opts)
         } else {
             (Vec::new(), None)
         };
-        let preserved_ac = autocorrect_hit.map(|hit| {
-            if punct_tail.is_empty() {
-                hit
-            } else {
-                format!("{hit}{punct_tail}")
-            }
-        });
-        if !punct_tail.is_empty() {
+        let preserved_ac = autocorrect_hit.map(|hit| format!("{seg_prefix}{hit}{punct_tail}"));
+        if !seg_prefix.is_empty() || !punct_tail.is_empty() {
             if cands.is_empty() {
                 cands.push(
                     self.transliterator
-                        .transliterate_with_options(&stem_buf, eff_opts),
+                        .transliterate_with_options(rank_stem, eff_opts),
                 );
             }
             for c in &mut cands {
-                c.push_str(punct_tail);
+                if !seg_prefix.is_empty() {
+                    c.insert_str(0, &seg_prefix);
+                }
+                if !punct_tail.is_empty() {
+                    c.push_str(punct_tail);
+                }
             }
         }
-        if self.smart_emoji_inline_active() && eff_opts.show_preview && punct_tail.is_empty() {
+        if self.smart_emoji_inline_active()
+            && eff_opts.show_preview
+            && punct_tail.is_empty()
+            && seg_prefix.is_empty()
+            && !active_url_or_email
+        {
             if let Some(primary) = cands.first().cloned() {
                 if let Some(emoji) = suggest_context_emojis(None, &primary, &self.emoji_prefs, 1)
                     .into_iter()
@@ -1873,6 +1941,106 @@ impl Engine {
             && self.raw_buffer.as_bytes()[1].is_ascii_alphanumeric()
     }
 
+    fn codemix_live_enabled(&self) -> bool {
+        self.config.phonetic.smart_english_passthrough && self.config.phonetic.show_preview
+    }
+
+    fn is_active_url_buffer(&self) -> bool {
+        if !self.codemix_live_enabled() {
+            return false;
+        }
+        if self.raw_buffer.contains("://") {
+            return true;
+        }
+        if let Some((host, _)) = self.raw_buffer.split_once('/') {
+            return host.contains('.')
+                && crate::phonetic::classify_codemix(host)
+                    == Some(crate::phonetic::CodeMixKind::Primary);
+        }
+        false
+    }
+
+    fn is_active_email_buffer(&self) -> bool {
+        if !self.codemix_live_enabled() {
+            return false;
+        }
+        if let Some((local, _)) = self.raw_buffer.split_once('@') {
+            return !local.is_empty()
+                && local
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'+'));
+        }
+        false
+    }
+
+    fn allows_domain_continuation(&self, ch: char) -> bool {
+        if !self.codemix_live_enabled() || !ch.is_ascii_alphabetic() {
+            return false;
+        }
+        let bytes = self.raw_buffer.as_bytes();
+        if bytes.len() < 2
+            || bytes[bytes.len() - 1] != b'.'
+            || !bytes[bytes.len() - 2].is_ascii_alphanumeric()
+            || !bytes.iter().any(|b| b.is_ascii_alphabetic())
+        {
+            return false;
+        }
+        !bytes.iter().any(|b| matches!(b, b'`' | b'^' | b','))
+    }
+
+    fn allows_codemix_char(&self, ch: char) -> bool {
+        if !self.codemix_live_enabled() || self.raw_buffer.is_empty() {
+            return false;
+        }
+        if self.raw_buffer.contains('`')
+            || self.raw_buffer.contains(",,")
+            || self.raw_buffer.contains('^')
+        {
+            return false;
+        }
+        if self.is_active_url_buffer() {
+            return ch.is_ascii_alphanumeric()
+                || matches!(
+                    ch,
+                    '.' | '_' | '-' | ':' | '/' | '?' | '=' | '&' | '%' | '#' | '+' | '~'
+                );
+        }
+        if self.is_active_email_buffer() {
+            return ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-' | '+');
+        }
+        if ch == '/' {
+            let lower = self.raw_buffer.to_ascii_lowercase();
+            if matches!(
+                lower.as_str(),
+                "http:" | "https:" | "ftp:" | "http:/" | "https:/" | "ftp:/"
+            ) {
+                return true;
+            }
+            return self.raw_buffer.contains('.')
+                && crate::phonetic::classify_codemix(&self.raw_buffer)
+                    == Some(crate::phonetic::CodeMixKind::Primary);
+        }
+        if ch == '@' {
+            return self
+                .raw_buffer
+                .bytes()
+                .last()
+                .is_some_and(|b| b.is_ascii_alphanumeric())
+                && self
+                    .raw_buffer
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'+'));
+        }
+        if ch == '_' {
+            return self
+                .raw_buffer
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                && self.raw_buffer.bytes().any(|b| b.is_ascii_alphanumeric());
+        }
+        false
+    }
+
     fn smart_emoji_standby_active(&self) -> bool {
         self.config.phonetic.smart_emoji_enabled && self.config.phonetic.smart_emoji_standby
     }
@@ -1893,12 +2061,23 @@ impl Engine {
         let raw_copy = self.raw_buffer.clone();
         if !raw_copy.is_empty() && !raw_copy.starts_with(':') {
             let clean_raw = raw_copy.trim_end_matches('.').trim_end_matches(',');
-            let raw_render = self
-                .transliterator
-                .transliterate_with_options(clean_raw, self.config.phonetic);
             let clean_tok = token
                 .trim()
                 .trim_end_matches(['।', '.', ',', ':', ';', '!', '?']);
+            let is_codemix_primary = self.codemix_live_enabled()
+                && crate::phonetic::classify_codemix(clean_raw)
+                    == Some(crate::phonetic::CodeMixKind::Primary)
+                && clean_tok == clean_raw;
+            if is_codemix_primary {
+                // Keep URLs, emails, identifiers, and acronyms out of Bengali learning/bigrams.
+                self.prev_committed_word.clear();
+                self.prev2_committed_word.clear();
+                self.last_commit_info = None;
+                return;
+            }
+            let raw_render = self
+                .transliterator
+                .transliterate_with_options(clean_raw, self.config.phonetic);
             let auto_replaced = clean_tok != raw_render;
             self.last_commit_info = Some(LastCommitInfo {
                 raw_ascii: clean_raw.to_owned(),
@@ -1909,6 +2088,7 @@ impl Engine {
             if self.config.phonetic.smart_cache_enabled
                 && self.config.phonetic.learn_roman_picks
                 && !clean_raw.is_empty()
+                && !clean_raw.contains('.')
             {
                 if let Some((prev_raw, rejected, ts)) = self.pending_correction_from.take() {
                     if prev_raw == clean_raw && now.saturating_sub(ts) <= 15 {

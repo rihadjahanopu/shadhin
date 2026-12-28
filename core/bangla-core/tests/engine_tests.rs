@@ -50,16 +50,57 @@ fn type_str(engine: &mut Engine, s: &str) -> String {
     committed
 }
 
+fn smart_dict_engine() -> Engine {
+    let mut engine = Engine::new();
+    let mut cfg = AppConfig::default();
+    cfg.phonetic.character_mode_default = false;
+    engine.apply_config(&cfg);
+    engine
+}
+
+#[test]
+fn default_mode_is_literal_first_and_keeps_suggestions_at_slot_two_plus() {
+    assert!(AppConfig::default().phonetic.character_mode_default);
+    assert!(PhoneticOptions::default().character_mode_default);
+
+    let mut engine = Engine::new();
+    for (roman, literal, suggestion) in [
+        ("sonni", "সন্নি", "সনি"),
+        ("bristi", "ব্রিস্তি", "বৃষ্টি"),
+        ("suru", "সুরু", "শুরু"),
+        ("kosto", "কস্ত", "কষ্ট"),
+        ("dhonnobad", "ধন্নবাদ", "ধন্যবাদ"),
+    ] {
+        engine.reset();
+        for ch in roman.chars() {
+            engine.process_key(press_char(ch));
+        }
+        assert_eq!(engine.preedit(), literal, "literal preedit for `{roman}`");
+        assert_eq!(
+            engine.candidates().first().map(String::as_str),
+            Some(literal),
+            "literal #1 for `{roman}`"
+        );
+        assert!(
+            engine.candidates().iter().skip(1).any(|c| c == suggestion),
+            "expected `{suggestion}` at #2+ for `{roman}`, got {:?}",
+            engine.candidates()
+        );
+        let sp = engine.process_key(press_code(KeyCode::Space));
+        assert_eq!(sp.commit, format!("{literal} "));
+    }
+}
+
 #[test]
 fn types_full_bengali_sentence_with_dictionary_ranking() {
-    let mut engine = Engine::new();
+    let mut engine = smart_dict_engine();
     let out = type_str(&mut engine, "kaj ki suru korte pari.");
     assert_eq!(out, "কাজ কি শুরু করতে পারি।");
 }
 
 #[test]
 fn candidate_cycling_and_alt_selection_work() {
-    let mut engine = Engine::new();
+    let mut engine = smart_dict_engine();
     for ch in "korte".chars() {
         engine.process_key(press_char(ch));
     }
@@ -206,7 +247,7 @@ fn canonical_bengali_key_folding_matches_nukta_and_khanda_ta() {
 
 #[test]
 fn session_recency_boosts_explicitly_selected_candidate() {
-    let mut engine = Engine::new();
+    let mut engine = smart_dict_engine();
     for ch in "suru".chars() {
         engine.process_key(press_char(ch));
     }
@@ -224,7 +265,7 @@ fn session_recency_boosts_explicitly_selected_candidate() {
 
 #[test]
 fn user_overlay_dictionary_and_session_bigrams_work() {
-    let mut engine = Engine::new();
+    let mut engine = smart_dict_engine();
     assert!(engine.add_user_word("কোটলিন", 10_000_000));
 
     for ch in "koTlin".chars() {
@@ -455,7 +496,7 @@ fn smart_cache_persists_frecency_prefix_and_clears_disk_file() {
     fs::create_dir_all(&dir).expect("mkdir");
 
     {
-        let mut engine = Engine::new();
+        let mut engine = smart_dict_engine();
         engine.attach_cache_dir(&dir);
         assert!(engine.add_user_word("কোটলিন", 900_000));
         for _ in 0..4 {
@@ -471,7 +512,7 @@ fn smart_cache_persists_frecency_prefix_and_clears_disk_file() {
     }
 
     // Fresh Engine in a new session reloads persisted cache and autocompletes `koTl`.
-    let mut reloaded = Engine::new();
+    let mut reloaded = smart_dict_engine();
     reloaded.attach_cache_dir(&dir);
     assert!(reloaded.cache_stats().unigrams >= 1);
     for ch in "koTl".chars() {
@@ -579,7 +620,7 @@ fn fixed_layout_probhat_learns_words_completes_suffixes_and_predicts_next_word()
 
 #[test]
 fn voice_external_sentence_trains_smart_word_cache() {
-    let mut engine = Engine::new();
+    let mut engine = smart_dict_engine();
     engine.record_external_sentence("আমার প্রিয় শহর চট্টগ্রাম।");
     for ch in "sohor".chars() {
         engine.process_key(press_char(ch));
@@ -688,7 +729,7 @@ fn trailing_dot_and_comma_preserve_explicit_candidate_pick() {
 
 #[test]
 fn single_keys_case_sensitive_kars_and_rikar_never_get_hijacked() {
-    let mut engine = Engine::new();
+    let mut engine = smart_dict_engine();
     for (roman, expected) in [
         ("v", "ভ"),
         ("V", "ভ"),
@@ -749,8 +790,8 @@ fn avro_pdf_bare_conjuncts_omor_byakti_and_preview_modes_work() {
     use std::fs;
     use std::time::SystemTime;
 
-    // 1. Dictionary First mode (default): preserves bare conjuncts, lowercase-o `অমর`, and Avro shortcuts.
-    let mut dict_eng = Engine::new();
+    // 1. Smart Non-Forcing Dictionary mode: preserves bare conjuncts, lowercase-o `অমর`, and Avro shortcuts.
+    let mut dict_eng = smart_dict_engine();
     for (roman, expected) in [
         ("omor", "অমর"),
         ("Omor", "ওমর"),
@@ -879,7 +920,7 @@ fn avro_pdf_bare_conjuncts_omor_byakti_and_preview_modes_work() {
 
 #[test]
 fn smart_emoji_shortcode_standby_inline_and_settings_disable_work() {
-    let mut engine = Engine::new();
+    let mut engine = smart_dict_engine();
 
     // 1. Shortcode mode: `:bd:` and `:smile ` commit emojis cleanly while preserving `: `, `:`+`` ` ``, and `du:kho`.
     assert_eq!(type_str(&mut engine, ":bd:"), "🇧🇩");
@@ -999,7 +1040,7 @@ fn smart_emoji_shortcode_standby_inline_and_settings_disable_work() {
 
 #[test]
 fn speculative_typos_prefixes_recent_picks_and_user_dict_never_hijack_literal_input() {
-    let mut engine = Engine::new();
+    let mut engine = smart_dict_engine();
 
     // 1. Default non-forcing mode: geminate names & absent words stay exact at #1 / preedit,
     //    while `Space` commits exactly what the user typed (smart guesses stay at #2+).
@@ -1064,7 +1105,7 @@ fn speculative_typos_prefixes_recent_picks_and_user_dict_never_hijack_literal_in
     engine.reset();
 
     // 3. `user_dict` leak guard: custom word matching via RomanTypo/Prefix must NEVER hijack #1.
-    let mut u_eng = Engine::new();
+    let mut u_eng = smart_dict_engine();
     assert!(u_eng.add_user_word("সনি", 1_000_000));
     assert!(u_eng.add_user_word("সন্নিবেশিত", 1_000_000));
     for ch in "sonni".chars() {
@@ -1079,7 +1120,7 @@ fn speculative_typos_prefixes_recent_picks_and_user_dict_never_hijack_literal_in
     u_eng.reset();
 
     // 4. Exact same `(raw, chosen)` habit STILL promotes deliberately when picked for `sonni`.
-    let mut habit_eng = Engine::new();
+    let mut habit_eng = smart_dict_engine();
     for ch in "sonni".chars() {
         habit_eng.process_key(press_char(ch));
     }
@@ -1101,6 +1142,7 @@ fn speculative_typos_prefixes_recent_picks_and_user_dict_never_hijack_literal_in
 
     // 5. Opt-in `auto_apply_typo_correction = true` restores aggressive #1 typo replacement.
     let mut opt_cfg = AppConfig::default();
+    opt_cfg.phonetic.character_mode_default = false;
     opt_cfg.phonetic.auto_apply_typo_correction = true;
     let mut opt_eng = Engine::new();
     opt_eng.apply_config(&opt_cfg);
@@ -1185,4 +1227,91 @@ fn autocorrect_dynamic_snippets_preserve_bengali_digits_under_ascii_numeral_mode
         format!("{expected_tmbn}, "),
         "trailing punctuation must still preserve Bengali digits for AutoCorrect hit"
     );
+}
+
+#[test]
+fn codemix_passthrough_works_live_in_default_literal_first_mode() {
+    let mut eng = Engine::new();
+    assert!(AppConfig::default().phonetic.character_mode_default);
+    assert!(AppConfig::default().phonetic.smart_english_passthrough);
+
+    // 1. Live URLs, domains, emails, identifiers, and acronyms stay English at #1 in default mode.
+    for token in [
+        "google.com",
+        "google.com.",
+        "google.co.uk",
+        "google.com/search?q=bangla",
+        "https://shadhin.dev/docs",
+        "http://localhost:8080/api",
+        "user@gmail.com",
+        "rihad.jahan@shadhin.dev",
+        "snake_case",
+        "myFunction",
+        "API",
+        "PDF",
+    ] {
+        eng.reset();
+        let typed = format!("{token} ");
+        let out = type_str(&mut eng, &typed);
+        assert_eq!(
+            out, typed,
+            "default Literal-First mode must pass through `{token}` cleanly"
+        );
+    }
+
+    // 2. Backspace while typing a domain remains fully reversible.
+    eng.reset();
+    for ch in "google.com".chars() {
+        eng.process_key(press_char(ch));
+    }
+    assert_eq!(eng.preedit(), "google.com");
+    assert!(eng.candidates().len() >= 2);
+    eng.process_key(press_code(KeyCode::Backspace));
+    assert_eq!(eng.preedit(), "google.co");
+    eng.process_key(press_code(KeyCode::Backspace));
+    eng.process_key(press_code(KeyCode::Backspace));
+    assert!(
+        eng.preedit().ends_with('।'),
+        "expected pending danda after backspacing to `google.`, got {:?}",
+        eng.preedit()
+    );
+    eng.process_key(press_code(KeyCode::Backspace));
+    assert!(!eng.preedit().ends_with('।'));
+
+    // 3. Lowercase tech words stay #2+ and never hijack Bengali literal #1.
+    for word in ["git", "wifi"] {
+        eng.reset();
+        for ch in word.chars() {
+            eng.process_key(press_char(ch));
+        }
+        assert_ne!(
+            eng.candidates().first().map(String::as_str),
+            Some(word),
+            "lowercase tech word `{word}` must not hijack Bengali #1"
+        );
+        assert!(
+            eng.candidates().iter().skip(1).any(|c| c == word),
+            "lowercase tech word `{word}` should stay selectable at #2+, got {:?}",
+            eng.candidates()
+        );
+    }
+
+    // 4. Normal Bengali sentence-ending `.` and forgotten space (`ami.tumi`) keep `।`.
+    eng.reset();
+    assert_eq!(type_str(&mut eng, "ami. "), "আমি। ");
+    eng.reset();
+    assert_eq!(type_str(&mut eng, "ami.tumi "), "আমি।তুমি ");
+    eng.reset();
+    assert_eq!(type_str(&mut eng, "ami.tumi. "), "আমি।তুমি। ");
+    eng.reset();
+    assert_eq!(type_str(&mut eng, "ami... "), "আমি… ");
+
+    // 5. Turning off `smart_english_passthrough` disables pass-through cleanly.
+    let mut off_cfg = AppConfig::default();
+    off_cfg.phonetic.smart_english_passthrough = false;
+    eng.apply_config(&off_cfg);
+    eng.reset();
+    assert_ne!(type_str(&mut eng, "google.com "), "google.com ");
+    eng.reset();
+    assert_ne!(type_str(&mut eng, "API "), "API ");
 }

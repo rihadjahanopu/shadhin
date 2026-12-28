@@ -83,8 +83,26 @@ pub fn render_phonetic_tab(
         palette,
     )
     .child(radio_row(
+        "ph-mode-char",
+        "Literal-First / Suggest Only (Recommended)",
+        "Always keeps raw transliteration (e.g. সন্নি, ব্রিস্তি) at #1; all dictionary & typo suggestions appear safely at #2+ (pick with Tab or 2-9).",
+        mode_char_first,
+        palette,
+        {
+            let st = state.clone();
+            move |_, _, cx| {
+                st.update(cx, |s, cx| {
+                    s.draft.phonetic.show_preview = true;
+                    s.draft.phonetic.dictionary_prediction = true;
+                    s.draft.phonetic.character_mode_default = true;
+                    cx.notify();
+                })
+            }
+        },
+    ))
+    .child(radio_row(
         "ph-mode-dict",
-        "Smart Non-Forcing Dictionary Mode (Recommended)",
+        "Smart Non-Forcing Dictionary Mode",
         "Normalizes unknown phonetic spellings (bristi -> বৃষ্টি, dhonnobad -> ধন্যবাদ); valid words, typos & prefixes never hijack #1.",
         mode_dict_first,
         palette,
@@ -95,24 +113,6 @@ pub fn render_phonetic_tab(
                     s.draft.phonetic.show_preview = true;
                     s.draft.phonetic.dictionary_prediction = true;
                     s.draft.phonetic.character_mode_default = false;
-                    cx.notify();
-                })
-            }
-        },
-    ))
-    .child(radio_row(
-        "ph-mode-char",
-        "Literal-First / Suggest Only (Zero Auto-Normalize)",
-        "Always keeps raw transliteration (e.g. সন্নি, ব্রিস্তি) at #1; all dictionary & typo suggestions appear safely at #2+.",
-        mode_char_first,
-        palette,
-        {
-            let st = state.clone();
-            move |_, _, cx| {
-                st.update(cx, |s, cx| {
-                    s.draft.phonetic.show_preview = true;
-                    s.draft.phonetic.dictionary_prediction = true;
-                    s.draft.phonetic.character_mode_default = true;
                     cx.notify();
                 })
             }

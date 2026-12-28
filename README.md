@@ -469,8 +469,8 @@ Shadhin's ranking engine follows a strict **"Suggest, Never Force"** rule:
 - **Literal `#1` protection:** When you type a word with no exact dictionary match—like `sonni`, `munni`, `rabbi`, `bappa`, `bnagla`, or `kemonn`—your literal phonetic output stays at **`#1`** and in the preedit (`1. সন্নি  2. সনি  3. শনি  4. সন্নিবেশিত`). Pressing <kbd>Space</kbd> commits **`সন্নি`**, while <kbd>2</kbd> or <kbd>Tab</kbd> picks a suggestion effortlessly.
 - **No cross-word hijack:** Picking `সনি` while typing `soni` **never** bleeds into `sonni`; habit learning is keyed strictly to the exact `(Banglish → বাংলা)` pair in your local privacy-filtered cache (`learned_cache.bin`, `BNWC0003`).
 - **Two clear typing modes** (in **Settings → Phonetic**):
-  - **Smart Non-Forcing Dictionary Mode** *(default)*: Normalizes unknown phonetic spellings (`bristi` → `বৃষ্টি`, `debjani` → `দেবযানী`, `dhonnobad` → `ধন্যবাদ`) while keeping valid dictionary words, typos, and prefixes safe.
-  - **Literal-First / Suggest Only**: Keeps 100% raw transliteration at `#1` with all dictionary and typo guesses shown at `#2+`.
+  - **Literal-First / Suggest Only** *(default)*: Keeps 100% raw transliteration at `#1` (e.g. `সন্নি`, `ব্রিস্তি`, `মাসে`) with all dictionary and typo suggestions shown safely at `#2+` — pick with <kbd>Tab</kbd> or <kbd>2</kbd>–<kbd>9</kbd>.
+  - **Smart Non-Forcing Dictionary Mode**: Optional mode that normalizes unknown phonetic spellings (`bristi` → `বৃষ্টি`, `debjani` → `দেবযানী`, `dhonnobad` → `ধন্যবাদ`) while keeping valid dictionary words, typos, and prefixes safe.
   - Optional opt-in toggle: **`Auto-replace literal typing with typo corrections (#1)`** (default **OFF**).
 - **Dynamic AutoCorrect snippet placeholders:** Add these placeholders inside **Settings → AutoCorrect** templates (or click the 5 built-in one-click presets below, then press **Apply** / **OK**), then type the short Roman trigger (e.g. `tm` + <kbd>Space</kbd>) in Bangla mode — never type `{time}` directly. Local OS timezone is synced automatically across Windows, Linux, and macOS, and `{date_bn}` / `{time_bn}` preserve Bengali digits even under ASCII numeral mode:
 

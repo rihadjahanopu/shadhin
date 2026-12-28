@@ -136,9 +136,17 @@ impl ScoreCard {
     }
 }
 
+fn smart_dict_engine() -> Engine {
+    let mut eng = Engine::new();
+    let mut cfg = bangla_core::AppConfig::default();
+    cfg.phonetic.character_mode_default = false;
+    eng.apply_config(&cfg);
+    eng
+}
+
 #[test]
 fn golden_intelligence_evaluation_report() {
-    let mut engine = Engine::new();
+    let mut engine = smart_dict_engine();
 
     // 1. Ambiguous & long Banglish words.
     let ambig_cases: &[(&str, &str)] = &[
@@ -235,7 +243,7 @@ fn golden_intelligence_evaluation_report() {
     }
 
     // 4. Inflected & custom-stem words.
-    let mut inflect_engine = Engine::new();
+    let mut inflect_engine = smart_dict_engine();
     inflect_engine.add_user_word("রিয়াদ", 50_000);
     inflect_engine.add_user_word("স্বাধীন", 50_000);
     let inflect_cases: &[(&str, &str)] = &[
@@ -265,7 +273,7 @@ fn golden_intelligence_evaluation_report() {
     ];
     let mut next_word = ScoreCard::new("next_word_cold");
     for &(prefix, expected) in nw_cases {
-        let mut cold = Engine::new();
+        let mut cold = smart_dict_engine();
         let cands = next_word_candidates(&mut cold, prefix);
         next_word.record(&prefix.join(" "), expected, &cands);
     }

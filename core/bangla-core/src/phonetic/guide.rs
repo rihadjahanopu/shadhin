@@ -894,6 +894,9 @@ mod tests {
 
         let dict = Dict::embedded();
         let mut eng = Engine::with_dict(std::sync::Arc::new(dict), Default::default());
+        let mut dict_cfg = crate::config::AppConfig::default();
+        dict_cfg.phonetic.character_mode_default = false;
+        eng.apply_config(&dict_cfg);
         eng.set_layout(LayoutKind::Phonetic);
 
         for item in STARTER_WORDS {

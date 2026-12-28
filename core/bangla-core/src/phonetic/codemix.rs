@@ -420,50 +420,20 @@ pub fn classify_codemix(raw_ascii: &str) -> Option<CodeMixKind> {
     }
     let lower = trimmed.to_ascii_lowercase();
 
-    // 1. URLs, domains, emails, and file extensions.
+    // 1. URLs, domains (with optional `:port` / `/path`), emails, and file extensions.
     if lower.starts_with("http://")
         || lower.starts_with("https://")
+        || lower.starts_with("ftp://")
         || lower.starts_with("www.")
         || lower.contains("://")
-        || (lower.contains('@') && lower.len() >= 5)
     {
         return Some(CodeMixKind::Primary);
     }
-    if let Some((_, ext)) = lower.rsplit_once('.') {
-        if matches!(
-            ext,
-            "com"
-                | "org"
-                | "net"
-                | "dev"
-                | "io"
-                | "bd"
-                | "edu"
-                | "gov"
-                | "rs"
-                | "py"
-                | "js"
-                | "ts"
-                | "md"
-                | "json"
-                | "toml"
-                | "yaml"
-                | "yml"
-                | "txt"
-                | "pdf"
-                | "png"
-                | "jpg"
-                | "svg"
-                | "zip"
-                | "exe"
-                | "msi"
-                | "dmg"
-                | "deb"
-                | "rpm"
-        ) && trimmed.len() >= 4
-        {
-            return Some(CodeMixKind::Primary);
-        }
+    if is_email_like(&lower) {
+        return Some(CodeMixKind::Primary);
+    }
+    if has_domain_or_ext(&lower) {
+        return Some(CodeMixKind::Primary);
     }
 
     // 2. Identifiers (`snake_case` or `camelCase` like `getElementById`).
@@ -499,6 +469,123 @@ pub fn classify_codemix(raw_ascii: &str) -> Option<CodeMixKind> {
     }
 
     None
+}
+
+fn is_email_like(lower: &str) -> bool {
+    let Some((local, domain)) = lower.split_once('@') else {
+        return false;
+    };
+    if local.is_empty() || domain.is_empty() || domain.contains('@') || domain.ends_with('.') {
+        return false;
+    }
+    if !local
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'+'))
+    {
+        return false;
+    }
+    if !domain.as_bytes()[0].is_ascii_alphanumeric()
+        || !domain
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
+    {
+        return false;
+    }
+    domain.contains('.') || lower.len() >= 5
+}
+
+fn has_domain_or_ext(lower: &str) -> bool {
+    if lower.len() < 4 {
+        return false;
+    }
+    let host_raw = lower.split('/').next().unwrap_or(lower);
+    let host = match host_raw.rsplit_once(':') {
+        Some((h, port)) if !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => h,
+        _ => host_raw,
+    };
+    let Some((name, ext)) = host.rsplit_once('.') else {
+        return false;
+    };
+    if name.is_empty()
+        || !name.as_bytes()[0].is_ascii_alphanumeric()
+        || !name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+    {
+        return false;
+    }
+    is_known_tld_or_ext(ext)
+}
+
+fn is_known_tld_or_ext(ext: &str) -> bool {
+    matches!(
+        ext,
+        "com"
+            | "org"
+            | "net"
+            | "dev"
+            | "io"
+            | "bd"
+            | "edu"
+            | "gov"
+            | "co"
+            | "uk"
+            | "in"
+            | "me"
+            | "ai"
+            | "app"
+            | "xyz"
+            | "info"
+            | "tv"
+            | "gg"
+            | "sh"
+            | "rs"
+            | "py"
+            | "js"
+            | "ts"
+            | "tsx"
+            | "jsx"
+            | "go"
+            | "java"
+            | "kt"
+            | "swift"
+            | "cpp"
+            | "md"
+            | "json"
+            | "toml"
+            | "yaml"
+            | "yml"
+            | "xml"
+            | "html"
+            | "css"
+            | "csv"
+            | "sql"
+            | "ini"
+            | "conf"
+            | "log"
+            | "txt"
+            | "pdf"
+            | "docx"
+            | "xlsx"
+            | "pptx"
+            | "png"
+            | "jpg"
+            | "jpeg"
+            | "webp"
+            | "gif"
+            | "svg"
+            | "mp3"
+            | "mp4"
+            | "zip"
+            | "tar"
+            | "gz"
+            | "exe"
+            | "msi"
+            | "dmg"
+            | "deb"
+            | "rpm"
+            | "apk"
+    )
 }
 
 fn has_camel_case_humped_shape(s: &str) -> bool {
@@ -554,6 +641,23 @@ mod tests {
             classify_codemix("https://shadhin.dev"),
             Some(CodeMixKind::Primary)
         );
+        assert_eq!(classify_codemix("google.com"), Some(CodeMixKind::Primary));
+        assert_eq!(
+            classify_codemix("google.com/search?q=hi"),
+            Some(CodeMixKind::Primary)
+        );
+        assert_eq!(classify_codemix("google.co.uk"), Some(CodeMixKind::Primary));
+        assert_eq!(
+            classify_codemix("user@gmail.com"),
+            Some(CodeMixKind::Primary)
+        );
+        assert_eq!(
+            classify_codemix("http://localhost:8080/api"),
+            Some(CodeMixKind::Primary)
+        );
+        assert_eq!(classify_codemix("snake_case"), Some(CodeMixKind::Primary));
+        assert_eq!(classify_codemix("user@"), None);
+        assert_eq!(classify_codemix("ami.tumi"), None);
         assert_eq!(classify_codemix("PDF"), Some(CodeMixKind::Primary));
         assert_eq!(classify_codemix("API"), Some(CodeMixKind::Primary));
         assert_eq!(classify_codemix("myFunction"), Some(CodeMixKind::Primary));

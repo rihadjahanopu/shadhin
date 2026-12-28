@@ -568,7 +568,7 @@ impl Default for PhoneticOptions {
             fuzzy_max_distance: 1,
             auto_apply_typo_correction: false,
             case_sensitive_shortcuts: false,
-            character_mode_default: false,
+            character_mode_default: true,
             jo_nukta_shift_j: true,
             smart_english_passthrough: true,
             context_agreement_ranking: true,
