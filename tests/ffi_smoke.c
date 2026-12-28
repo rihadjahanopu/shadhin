@@ -23,17 +23,49 @@ int main(void) {
         assert(out.consume == 1);
     }
 
-    assert(out.candidate_count >= 1);
+    const char *lit_suru = "\xe0\xa6\xb8\xe0\xa7\x81\xe0\xa6\xb0\xe0\xa7\x81";  /* সুরু */
+    const char *dict_suru = "\xe0\xa6\xb6\xe0\xa7\x81\xe0\xa6\xb0\xe0\xa7\x81"; /* শুরু */
+    assert(out.candidate_count >= 2);
     size_t cand_len = 0;
     const uint8_t *cand0 = bangla_engine_get_candidate(engine, 0, &cand_len);
     assert(cand0 != NULL);
-    assert(cand_len == strlen("\xe0\xa6\xb6\xe0\xa7\x81\xe0\xa6\xb0\xe0\xa7\x81"));
-    assert(memcmp(cand0, "\xe0\xa6\xb6\xe0\xa7\x81\xe0\xa6\xb0\xe0\xa7\x81", cand_len) == 0);
+    assert(cand_len == strlen(lit_suru));
+    assert(memcmp(cand0, lit_suru, cand_len) == 0);
+
+    int found_dict_suru = 0;
+    for (size_t i = 1; i < out.candidate_count; ++i) {
+        size_t ci_len = 0;
+        const uint8_t *ci = bangla_engine_get_candidate(engine, i, &ci_len);
+        if (ci != NULL && ci_len == strlen(dict_suru) && memcmp(ci, dict_suru, ci_len) == 0) {
+            found_dict_suru = 1;
+            break;
+        }
+    }
+    assert(found_dict_suru == 1);
 
     BanglaOutput committed = bangla_engine_commit_preedit(engine);
     assert(committed.status == BANGLA_OK);
     assert(committed.commit_len == cand_len);
-    assert(memcmp(committed.commit_utf8, "\xe0\xa6\xb6\xe0\xa7\x81\xe0\xa6\xb0\xe0\xa7\x81", cand_len) == 0);
+    assert(memcmp(committed.commit_utf8, lit_suru, cand_len) == 0);
+
+    /* Opting into Smart Non-Forcing Dictionary Mode promotes শুরু to #1. */
+    const char *smart_ini =
+        "layout=phonetic\nphonetic.character_mode_default=false\nphonetic.auto_correct=true\n";
+    assert(bangla_engine_apply_config_ini_utf8(engine, (const uint8_t *)smart_ini, strlen(smart_ini)) == BANGLA_OK);
+    for (size_t i = 0; word[i] != '\0'; ++i) {
+        BanglaKeyEvent ev = {
+            .keyval = BANGLA_KEY_CHAR,
+            .ascii = (uint8_t)word[i],
+            .modifiers = 0,
+            .is_press = 1,
+        };
+        out = bangla_engine_process_key(engine, ev);
+        assert(out.status == BANGLA_OK);
+    }
+    size_t sc_len = 0;
+    const uint8_t *sc0 = bangla_engine_get_candidate(engine, 0, &sc_len);
+    assert(sc0 != NULL && sc_len == strlen(dict_suru) && memcmp(sc0, dict_suru, sc_len) == 0);
+    assert(bangla_engine_reset(engine).status == BANGLA_OK);
 
     const char *ini = "layout=phonetic\nphonetic.auto_correct=true\n";
     assert(bangla_engine_apply_config_ini_utf8(engine, (const uint8_t *)ini, strlen(ini)) == BANGLA_OK);
