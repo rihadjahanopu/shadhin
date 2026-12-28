@@ -23,6 +23,10 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: "xgpui*"
         update-types: ["version-update:semver-major"]
+      # Keep resvg aligned with xgpui's resvg 0.49.x to avoid duplicate resvg/usvg copies
+      # and breaking 0.x API changes (Tree::from_data 2-arg vs 3-arg).
+      - dependency-name: "resvg"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
       - dependency-name: "wgpu"
         update-types: ["version-update:semver-major"]
       - dependency-name: "zbus*"
