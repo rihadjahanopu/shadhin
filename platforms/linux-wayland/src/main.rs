@@ -141,6 +141,11 @@ impl Dispatch<zwp_input_method_v2::ZwpInputMethodV2, ()> for App {
                     g.ime.on_surrounding_text();
                 }
             }
+            zwp_input_method_v2::Event::ContentType { purpose, .. } => {
+                if let Ok(mut g) = state.shared.lock() {
+                    g.ime.on_content_type(u32::from(purpose));
+                }
+            }
             zwp_input_method_v2::Event::Done => {
                 let (cmds, is_active) = if let Ok(mut g) = state.shared.lock() {
                     let c = g.ime.on_done();

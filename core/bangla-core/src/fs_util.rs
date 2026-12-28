@@ -56,7 +56,7 @@ pub(crate) fn create_unique_temp_file(
     ))
 }
 
-/// Atomically writes `data` to `path` via a unique sibling temp file and rename.
+/// Atomically writes `data` to `path` via a unique sibling temp file, `sync_all`, and rename.
 pub(crate) fn write_bytes_atomic_unique(
     path: &Path,
     default_name: &str,
@@ -67,6 +67,7 @@ pub(crate) fn write_bytes_atomic_unique(
     let write_res = (|| -> io::Result<()> {
         file.write_all(data)?;
         file.flush()?;
+        file.sync_all()?;
         Ok(())
     })();
     drop(file);
@@ -79,6 +80,24 @@ pub(crate) fn write_bytes_atomic_unique(
         return Err(err);
     }
     Ok(())
+}
+
+/// Atomically writes `data` to `path`, snapshotting the previous valid file into `backup_path`
+/// first so a sudden crash or bad manual edit can always self-heal cleanly.
+pub(crate) fn write_bytes_atomic_with_backup(
+    path: &Path,
+    backup_path: &Path,
+    default_name: &str,
+    data: &[u8],
+    private_mode: bool,
+) -> io::Result<()> {
+    if let Ok(existing) = read_bounded_regular_bytes(path, 256 * 1024) {
+        if !existing.is_empty() && !existing.contains(&0) && std::str::from_utf8(&existing).is_ok()
+        {
+            let _ = write_bytes_atomic_unique(backup_path, "backup", &existing, private_mode);
+        }
+    }
+    write_bytes_atomic_unique(path, default_name, data, private_mode)
 }
 
 /// Reads a regular file into memory, rejecting non-regular files (FIFOs/dirs/devices) and

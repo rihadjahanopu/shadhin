@@ -146,15 +146,18 @@ pub fn register_server(hmodule: HMODULE) -> windows::core::Result<()> {
 
         let cat_mgr: ITfCategoryMgr =
             CoCreateInstance(&CLSID_TF_CategoryMgr, None, CLSCTX_INPROC_SERVER)?;
+        // Essential categories required for keyboard + UWP/AppContainer discovery.
+        for cat in [GUID_TFCAT_TIP_KEYBOARD, GUID_TFCAT_TIPCAP_IMMERSIVESUPPORT] {
+            cat_mgr.RegisterCategory(&CLSID_BANGLA_TIP, &cat, &CLSID_BANGLA_TIP)?;
+        }
+        // Optional capabilities degrade gracefully on locked-down Windows SKUs instead of aborting.
         for cat in [
-            GUID_TFCAT_TIP_KEYBOARD,
-            GUID_TFCAT_TIPCAP_IMMERSIVESUPPORT,
             GUID_TFCAT_TIPCAP_UIELEMENTENABLED,
             GUID_TFCAT_TIPCAP_SECUREMODE,
             GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT,
             GUID_TFCAT_DISPLAYATTRIBUTEPROVIDER,
         ] {
-            cat_mgr.RegisterCategory(&CLSID_BANGLA_TIP, &cat, &CLSID_BANGLA_TIP)?;
+            let _ = cat_mgr.RegisterCategory(&CLSID_BANGLA_TIP, &cat, &CLSID_BANGLA_TIP);
         }
     }
 
@@ -167,6 +170,14 @@ pub fn register_server(hmodule: HMODULE) -> windows::core::Result<()> {
 /// requiring the user to press `Win+Space`. Intended to be run under the interactive user token
 /// (e.g. via `rundll32.exe bangla_windows_tsf.dll,ActivateShadhinProfile`).
 pub fn activate_profile_for_session() -> windows::core::Result<()> {
+    // Respect explicit user disable flag before switching the active Windows profile.
+    if let Some(cfg_dir) = bangla_core::default_config_dir() {
+        let cfg = bangla_core::load_config_dir(&cfg_dir);
+        if !cfg.activation.auto_activate {
+            return Ok(());
+        }
+    }
+
     struct ComGuard(bool);
     impl Drop for ComGuard {
         fn drop(&mut self) {

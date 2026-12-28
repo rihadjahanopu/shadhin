@@ -128,7 +128,7 @@ public static class ShadhinCpuProbe {
     Add-Type -TypeDefinition $Avx2Code -ErrorAction SilentlyContinue | Out-Null
     $hasAvx2 = $false
     try { $hasAvx2 = [ShadhinCpuProbe]::IsProcessorFeaturePresent(40) } catch { $hasAvx2 = $false }
-    $clsidExists = Test-Path "Registry::HKEY_CLASSES_ROOT\CLSID\{A3B7E840-6D4B-4E91-9A2D-5F1B0C8D4E10}"
+    $clsidExists = (Test-Path "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Classes\CLSID\{A3B7E840-6D4B-4E91-9A2D-5F1B0C8D4E10}") -or (Test-Path "Registry::HKEY_CLASSES_ROOT\CLSID\{A3B7E840-6D4B-4E91-9A2D-5F1B0C8D4E10}")
     $override = (Get-ItemProperty "HKCU:\Control Panel\International\User Profile" -Name "InputMethodOverride" -ErrorAction SilentlyContinue).InputMethodOverride
     $report = [ordered]@{
         os = "windows"
@@ -218,8 +218,21 @@ run_at_startup=true
     }
 }
 
+$AutoActivateDisabled = $false
+if (Test-Path $ConfigPath) {
+    try {
+        $iniRaw = Get-Content -Path $ConfigPath -ErrorAction SilentlyContinue
+        if ($iniRaw -match '^\s*activation\.auto_activate\s*=\s*(false|0|no|off)\s*$') {
+            $AutoActivateDisabled = $true
+            Write-InstallLog "Respecting activation.auto_activate=false; skipping forced profile switch."
+        }
+    } catch {
+        Write-Verbose "Could not inspect activation.auto_activate: $($_.Exception.Message)"
+    }
+}
+
 # Activate and immediately switch the interactive user session to Shadhin (bn-BD).
-if (-not $SkipUserActivation) {
+if (-not $SkipUserActivation -and -not $AutoActivateDisabled) {
     # 1. Ensure bn-BD with Shadhin's TIP exists in the user language list without dropping existing languages.
     try {
         $langList = Get-WinUserLanguageList

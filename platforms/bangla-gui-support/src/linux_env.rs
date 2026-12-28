@@ -148,8 +148,12 @@ fn write_atomic_unique(path: &Path, data: &[u8]) -> Result<()> {
             .open(&candidate)
         {
             Ok(mut f) => {
-                f.write_all(data)?;
-                f.sync_all()?;
+                let write_res = f.write_all(data).and_then(|()| f.sync_all());
+                drop(f);
+                if let Err(err) = write_res {
+                    let _ = fs::remove_file(&candidate);
+                    return Err(err.into());
+                }
                 tmp_path = Some(candidate);
                 break;
             }
@@ -159,7 +163,10 @@ fn write_atomic_unique(path: &Path, data: &[u8]) -> Result<()> {
     }
     let tmp =
         tmp_path.ok_or_else(|| anyhow::anyhow!("exhausted temp paths for {}", path.display()))?;
-    fs::rename(&tmp, path)?;
+    if let Err(err) = fs::rename(&tmp, path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(err.into());
+    }
     Ok(())
 }
 

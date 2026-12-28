@@ -4,9 +4,10 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use bangla_core::{
-    AppConfig, Dict, EmojiPrefs, Engine, LayoutKind, SkinTone, USER_OVERLAY_FST_FILENAME,
-    VoiceInboundCommand, VoiceIpcOp, VoiceIpcPublisher, compile_clean_wordlists_to_fst,
-    current_unix_secs, publish_live_ime_status_full, read_live_ime_status_full, save_config_dir,
+    ActivationMachine, ActivationPolicy, AppConfig, Dict, EmojiPrefs, Engine, LayoutKind, SkinTone,
+    USER_OVERLAY_FST_FILENAME, VoiceInboundCommand, VoiceIpcOp, VoiceIpcPublisher,
+    compile_clean_wordlists_to_fst, current_unix_secs, publish_live_ime_status_full,
+    read_live_ime_status_full, save_config_dir,
 };
 use bangla_voice::audio::{AudioCaptureHandle, list_input_devices};
 use bangla_voice::commands::VoiceCommand;
@@ -198,7 +199,9 @@ pub struct AppState {
     gpu_info_rx: Option<mpsc::Receiver<WgpuAdapterSummary>>,
     gpu_probe_started: bool,
     pub ui_phase: f32,
+    pub activation_machine: ActivationMachine,
     next_im_watchdog_at: Instant,
+    im_watchdog_failures: u32,
     pub tray: Option<TrayController>,
     pub settings_window: Option<WindowHandle<SettingsWindow>>,
     pub top_bar_window: Option<WindowHandle<TopBarWindow>>,
@@ -263,6 +266,7 @@ impl AppState {
 
         let voice_ipc = VoiceIpcPublisher::bind_default();
         sync_platform_preferences(bangla_mode, last_live_mode_seq, &saved);
+        let activation_machine = ActivationMachine::new(ActivationPolicy::from(&saved.activation));
 
         Self {
             config_dir,
@@ -282,7 +286,9 @@ impl AppState {
             gpu_info_rx: None,
             gpu_probe_started: false,
             ui_phase: 0.0,
-            next_im_watchdog_at: Instant::now() + Duration::from_secs(10),
+            activation_machine,
+            next_im_watchdog_at: Instant::now() + Duration::from_secs(60),
+            im_watchdog_failures: 0,
             tray: None,
             settings_window: None,
             top_bar_window: None,
@@ -606,6 +612,8 @@ impl AppState {
         let prev_startup = self.saved.run_at_startup;
         self.saved = self.draft.clone();
         self.playground_engine.apply_config(&self.saved);
+        self.activation_machine
+            .update_policy(ActivationPolicy::from(&self.saved.activation));
         if let Some(vp) = self.voice_pipeline.as_mut() {
             vp.apply_app_config(&self.saved);
         } else if let Some(worker) = self.voice_worker.as_ref() {
@@ -677,6 +685,13 @@ impl AppState {
 
     pub fn toggle_mode(&mut self, cx: &mut Context<Self>) {
         self.bangla_mode = !self.bangla_mode;
+        let now_ms = current_unix_secs().saturating_mul(1_000);
+        if !self.bangla_mode {
+            // Respect explicit manual English switch so background watchdogs never fight the user.
+            self.activation_machine.on_manual_user_switch(now_ms);
+        } else {
+            self.activation_machine.on_environment_change(now_ms);
+        }
         let _ = self.playground_engine.set_bangla_mode(self.bangla_mode);
         self.last_live_mode_seq = publish_live_ime_status_full(
             self.bangla_mode,
@@ -1142,9 +1157,19 @@ impl AppState {
         }
 
         let now = Instant::now();
-        if now >= self.next_im_watchdog_at {
-            self.next_im_watchdog_at = now + Duration::from_secs(10);
-            ensure_linux_im_configured_async(self.bangla_mode);
+        if self.saved.activation.auto_activate && now >= self.next_im_watchdog_at {
+            let now_ms = current_unix_secs().saturating_mul(1_000);
+            let in_cooldown = self.activation_machine.cooldown_remaining_ms(now_ms) > 0;
+            let backoff_ms = self
+                .activation_machine
+                .backoff_ms_for_failure(self.im_watchdog_failures.saturating_add(1))
+                .max(60_000);
+            self.next_im_watchdog_at = now + Duration::from_millis(backoff_ms);
+            if !in_cooldown {
+                // Background health check NEVER forces `--activate` so manual OS switches win.
+                ensure_linux_im_configured_async(false);
+                self.im_watchdog_failures = self.im_watchdog_failures.saturating_add(1).min(8);
+            }
         }
 
         if self.top_bar_pos_dirty && self.top_bar_pos_save_due.is_some_and(|due| now >= due) {
@@ -1493,11 +1518,18 @@ fn find_linux_enable_input_helper() -> Option<PathBuf> {
 }
 
 /// Non-blocking Linux IM registration health check so desktop updates or resets never leave
-/// Fcitx5/IBus without `shadhin` active in the user's session.
+/// Fcitx5/IBus without `shadhin` registered. Skips execution inside Flatpak/Snap sandboxes and
+/// never panics or blocks the UI thread.
 pub fn ensure_linux_im_configured_async(activate_now: bool) {
     #[cfg(target_os = "linux")]
     {
         if cfg!(test) {
+            return;
+        }
+        if std::env::var_os("FLATPAK_ID").is_some_and(|v| !v.is_empty())
+            || std::path::Path::new("/.flatpak-info").is_file()
+            || std::env::var_os("SNAP").is_some_and(|v| !v.is_empty())
+        {
             return;
         }
         if IM_WATCHDOG_RUNNING
@@ -1532,42 +1564,34 @@ pub fn ensure_linux_im_configured_async(activate_now: bool) {
 /// recovers even if the user switched Fcitx5/IBus to plain `keyboard-us`.
 fn sync_linux_im_bangla_active(layout: LayoutKind) {
     #[cfg(target_os = "linux")]
-    std::thread::spawn(move || {
-        use std::process::Command;
+    {
+        if std::env::var_os("FLATPAK_ID").is_some_and(|v| !v.is_empty())
+            || std::path::Path::new("/.flatpak-info").is_file()
+            || std::env::var_os("SNAP").is_some_and(|v| !v.is_empty())
+        {
+            return;
+        }
+        std::thread::spawn(move || {
+            use std::process::Command;
 
-        let fcitx_active = Command::new("dbus-send")
-            .args([
-                "--session",
-                "--dest=org.freedesktop.DBus",
-                "--type=method_call",
-                "--print-reply",
-                "/org/freedesktop/DBus",
-                "org.freedesktop.DBus.NameHasOwner",
-                "string:org.fcitx.Fcitx5",
-            ])
-            .output()
-            .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains("boolean true"))
-            || Command::new("fcitx5-remote")
-                .output()
-                .is_ok_and(|o| o.status.success());
-
-        if fcitx_active {
-            let gdbus_ok = Command::new("gdbus")
+            let fcitx_active = Command::new("dbus-send")
                 .args([
-                    "call",
                     "--session",
-                    "--dest",
-                    "org.fcitx.Fcitx5",
-                    "--object-path",
-                    "/controller",
-                    "--method",
-                    "org.fcitx.Fcitx.Controller1.SetCurrentIM",
-                    "shadhin",
+                    "--dest=org.freedesktop.DBus",
+                    "--type=method_call",
+                    "--print-reply",
+                    "/org/freedesktop/DBus",
+                    "org.freedesktop.DBus.NameHasOwner",
+                    "string:org.fcitx.Fcitx5",
                 ])
-                .status()
-                .is_ok_and(|s| s.success());
-            if gdbus_ok {
-                let _ = Command::new("gdbus")
+                .output()
+                .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains("boolean true"))
+                || Command::new("fcitx5-remote")
+                    .output()
+                    .is_ok_and(|o| o.status.success());
+
+            if fcitx_active {
+                let gdbus_ok = Command::new("gdbus")
                     .args([
                         "call",
                         "--session",
@@ -1576,40 +1600,56 @@ fn sync_linux_im_bangla_active(layout: LayoutKind) {
                         "--object-path",
                         "/controller",
                         "--method",
-                        "org.fcitx.Fcitx.Controller1.Activate",
+                        "org.fcitx.Fcitx.Controller1.SetCurrentIM",
+                        "shadhin",
                     ])
-                    .status();
-            } else {
-                let _ = Command::new("fcitx5-remote")
-                    .args(["-s", "shadhin"])
-                    .status();
-                let _ = Command::new("fcitx5-remote").arg("-o").status();
-            }
-            ensure_linux_im_configured_async(true);
-            return;
-        }
-
-        let engine_name = match layout {
-            LayoutKind::Phonetic => "shadhin-phonetic",
-            LayoutKind::Probhat => "shadhin-probhat",
-            LayoutKind::Jatiya => "shadhin-jatiya",
-            _ => "shadhin-phonetic",
-        };
-        let ibus_active = Command::new("pgrep")
-            .args(["-x", "ibus-daemon"])
-            .status()
-            .is_ok_and(|s| s.success())
-            || Command::new("ibus").arg("address").output().is_ok_and(|o| {
-                o.status.success() && {
-                    let s = String::from_utf8_lossy(&o.stdout);
-                    let t = s.trim();
-                    !t.is_empty() && !t.eq_ignore_ascii_case("(null)")
+                    .status()
+                    .is_ok_and(|s| s.success());
+                if gdbus_ok {
+                    let _ = Command::new("gdbus")
+                        .args([
+                            "call",
+                            "--session",
+                            "--dest",
+                            "org.fcitx.Fcitx5",
+                            "--object-path",
+                            "/controller",
+                            "--method",
+                            "org.fcitx.Fcitx.Controller1.Activate",
+                        ])
+                        .status();
+                } else {
+                    let _ = Command::new("fcitx5-remote")
+                        .args(["-s", "shadhin"])
+                        .status();
+                    let _ = Command::new("fcitx5-remote").arg("-o").status();
                 }
-            });
-        if ibus_active {
-            let _ = Command::new("ibus").args(["engine", engine_name]).status();
-        }
-    });
+                ensure_linux_im_configured_async(false);
+                return;
+            }
+
+            let engine_name = match layout {
+                LayoutKind::Phonetic => "shadhin-phonetic",
+                LayoutKind::Probhat => "shadhin-probhat",
+                LayoutKind::Jatiya => "shadhin-jatiya",
+                _ => "shadhin-phonetic",
+            };
+            let ibus_active = Command::new("pgrep")
+                .args(["-x", "ibus-daemon"])
+                .status()
+                .is_ok_and(|s| s.success())
+                || Command::new("ibus").arg("address").output().is_ok_and(|o| {
+                    o.status.success() && {
+                        let s = String::from_utf8_lossy(&o.stdout);
+                        let t = s.trim();
+                        !t.is_empty() && !t.eq_ignore_ascii_case("(null)")
+                    }
+                });
+            if ibus_active {
+                let _ = Command::new("ibus").args(["engine", engine_name]).status();
+            }
+        });
+    }
     #[cfg(not(target_os = "linux"))]
     let _ = layout;
 }

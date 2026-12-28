@@ -1,3 +1,4 @@
+import Carbon
 import Cocoa
 import InputMethodKit
 import BanglaCBridge
@@ -31,6 +32,10 @@ final class BanglaInputController: IMKInputController {
 
     override func handle(_ event: NSEvent!, client sender: Any!) -> Bool {
         guard let event else { return false }
+        // Never intercept keystrokes while macOS Secure Event Input (passwords / sudo) is active.
+        if IsSecureEventInputEnabled() {
+            return false
+        }
         guard let banglaEvent = KeyTranslator.translate(event: event) else {
             if KeyTranslator.isVoiceToggleHotkey(event: event) {
                 BanglaSessionPool.shared.toggleVoiceListening()

@@ -8,7 +8,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 use bangla_core::{Engine, EngineAction, LayoutKind, VoiceIpcOp, VoiceIpcSubscriber};
 use windows::core::{implement, IUnknownImpl, Interface, Ref, Result, BOOL, BSTR, GUID};
@@ -21,16 +21,18 @@ use windows::Win32::System::Com::{
     CoCreateInstance, IClassFactory, IClassFactory_Impl, CLSCTX_INPROC_SERVER,
 };
 use windows::Win32::System::Time::{GetTimeZoneInformation, TIME_ZONE_INFORMATION};
+use windows::Win32::System::Variant::VT_I4;
 use windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState;
 use windows::Win32::UI::TextServices::{
     CLSID_TF_CategoryMgr, IEnumTfDisplayAttributeInfo, IEnumTfDisplayAttributeInfo_Impl,
-    ITfCategoryMgr, ITfComposition, ITfCompositionSink, ITfCompositionSink_Impl, ITfContext,
-    ITfDisplayAttributeInfo, ITfDisplayAttributeInfo_Impl, ITfDisplayAttributeProvider,
+    ITfCategoryMgr, ITfCompartmentMgr, ITfComposition, ITfCompositionSink, ITfCompositionSink_Impl,
+    ITfContext, ITfDisplayAttributeInfo, ITfDisplayAttributeInfo_Impl, ITfDisplayAttributeProvider,
     ITfDisplayAttributeProvider_Impl, ITfDocumentMgr, ITfEditSession, ITfKeyEventSink,
     ITfKeyEventSink_Impl, ITfKeystrokeMgr, ITfSource, ITfTextInputProcessorEx,
     ITfTextInputProcessorEx_Impl, ITfTextInputProcessor_Impl, ITfThreadMgr, ITfThreadMgrEventSink,
-    ITfThreadMgrEventSink_Impl, TF_ATTR_INPUT, TF_CT_NONE, TF_DISPLAYATTRIBUTE,
-    TF_ES_ASYNCDONTCARE, TF_ES_READWRITE, TF_ES_SYNC, TF_E_SYNCHRONOUS, TF_LS_DOT,
+    ITfThreadMgrEventSink_Impl, GUID_COMPARTMENT_EMPTYCONTEXT, GUID_COMPARTMENT_KEYBOARD_DISABLED,
+    TF_ATTR_INPUT, TF_CT_NONE, TF_DISPLAYATTRIBUTE, TF_ES_ASYNCDONTCARE, TF_ES_READWRITE,
+    TF_ES_SYNC, TF_E_SYNCHRONOUS, TF_LS_DOT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 
@@ -58,6 +60,9 @@ struct TextServiceState {
     hinstance: HINSTANCE,
     engine: Engine,
     last_config_mtime: Option<SystemTime>,
+    last_config_reload: Option<Instant>,
+    popup_style_loaded: bool,
+    focus_epoch: u64,
     thread_mgr: Option<ITfThreadMgr>,
     client_id: u32,
     thread_mgr_cookie: u32,
@@ -67,6 +72,37 @@ struct TextServiceState {
     voice_timer_id: usize,
     voice_alive: Rc<Cell<bool>>,
     last_voice_utf16_len: usize,
+}
+
+const FOCUS_CONFIG_DEBOUNCE: Duration = Duration::from_millis(250);
+
+/// Returns `true` when TSF marks the focused context disabled or empty (e.g. password/read-only
+/// UI surfaces), strictly read-only and panic-free.
+fn is_context_disabled_or_empty(context: Option<&ITfContext>) -> bool {
+    let Some(ctx) = context else {
+        return false;
+    };
+    let Ok(mgr) = ctx.cast::<ITfCompartmentMgr>() else {
+        return false;
+    };
+    for guid in [
+        &GUID_COMPARTMENT_KEYBOARD_DISABLED,
+        &GUID_COMPARTMENT_EMPTYCONTEXT,
+    ] {
+        let Ok(comp) = (unsafe { mgr.GetCompartment(guid) }) else {
+            continue;
+        };
+        if let Ok(val) = unsafe { comp.GetValue() } {
+            let is_set = unsafe {
+                let anon = &val.Anonymous.Anonymous;
+                anon.vt == VT_I4 && anon.Anonymous.lVal != 0
+            };
+            if is_set {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 type VoicePollerSlot = Vec<(usize, Rc<Cell<bool>>, usize)>;
@@ -120,6 +156,9 @@ impl TextServiceState {
             hinstance,
             engine,
             last_config_mtime,
+            last_config_reload: None,
+            popup_style_loaded: false,
+            focus_epoch: 0,
             thread_mgr: None,
             client_id: 0,
             thread_mgr_cookie: 0,
@@ -132,16 +171,29 @@ impl TextServiceState {
         }
     }
 
-    fn reload_config_readonly(&mut self) {
+    fn reload_config_readonly(&mut self, force: bool) {
+        let now = Instant::now();
+        if !force
+            && self
+                .last_config_reload
+                .is_some_and(|prev| now.duration_since(prev) < FOCUS_CONFIG_DEBOUNCE)
+        {
+            return;
+        }
+        self.last_config_reload = Some(now);
         sync_local_timezone_offset();
-        self.engine
+        let reloaded = self
+            .engine
             .reload_default_config_if_changed(&mut self.last_config_mtime);
-        if let Some(popup) = &self.popup {
+        if (reloaded || !self.popup_style_loaded) && self.popup.is_some() {
             let style = bangla_core::default_config_dir()
                 .map(|dir| bangla_core::load_config_dir(&dir))
                 .map(|cfg| CandidateStyle::from_config(&cfg))
                 .unwrap_or_default();
-            popup.set_style(style);
+            if let Some(popup) = &self.popup {
+                popup.set_style(style);
+            }
+            self.popup_style_loaded = true;
         }
     }
 
@@ -313,7 +365,8 @@ impl BanglaTextService_Impl {
             .map_err(|_| windows::core::Error::from(E_FAIL))?;
         st.thread_mgr = Some(tm.clone());
         st.client_id = tid;
-        st.reload_config_readonly();
+        st.focus_epoch = st.focus_epoch.saturating_add(1);
+        st.reload_config_readonly(true);
 
         // Register display attribute GUID atom cleanly; non-fatal if unavailable in restricted hosts.
         if let Ok(cat_mgr) = unsafe {
@@ -439,7 +492,8 @@ impl ITfKeyEventSink_Impl for BanglaTextService_Impl {
     fn OnSetFocus(&self, fforeground: BOOL) -> Result<()> {
         if fforeground.as_bool() {
             if let Ok(mut st) = self.inner.try_borrow_mut() {
-                st.reload_config_readonly();
+                st.focus_epoch = st.focus_epoch.saturating_add(1);
+                st.reload_config_readonly(false);
                 st.voice_sub.sync_baseline();
             }
         } else {
@@ -448,12 +502,10 @@ impl ITfKeyEventSink_Impl for BanglaTextService_Impl {
         Ok(())
     }
 
-    fn OnTestKeyDown(
-        &self,
-        _pic: Ref<ITfContext>,
-        wparam: WPARAM,
-        _lparam: LPARAM,
-    ) -> Result<BOOL> {
+    fn OnTestKeyDown(&self, pic: Ref<ITfContext>, wparam: WPARAM, _lparam: LPARAM) -> Result<BOOL> {
+        if is_context_disabled_or_empty(pic.as_ref()) {
+            return Ok(BOOL(0));
+        }
         let Ok(mut st) = self.inner.try_borrow_mut() else {
             return Ok(BOOL(0));
         };
@@ -557,6 +609,10 @@ impl ITfKeyEventSink_Impl for BanglaTextService_Impl {
         let Some(context) = pic.as_ref() else {
             return Ok(BOOL(0));
         };
+        if is_context_disabled_or_empty(Some(context)) {
+            self.clear_composition_on_focus_change();
+            return Ok(BOOL(0));
+        }
         let vk = wparam.0 as u32;
         let (shift, ctrl, alt, win, caps) = TextServiceState::key_modifiers_snapshot();
         let Some(ev) = vk_to_key_event(vk, shift, ctrl, alt, win, caps, true) else {

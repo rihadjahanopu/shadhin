@@ -62,6 +62,8 @@ pub struct IbusSessionState {
     preedit_visible: bool,
     lookup_visible: bool,
     focused: bool,
+    secure_input: bool,
+    focus_epoch: u64,
     last_voice_chars: u32,
     voice_sub: VoiceIpcSubscriber,
 }
@@ -94,6 +96,8 @@ impl IbusSessionState {
             preedit_visible: false,
             lookup_visible: false,
             focused: false,
+            secure_input: false,
+            focus_epoch: 0,
             last_voice_chars: 0,
             voice_sub: VoiceIpcSubscriber::new(),
         }
@@ -101,6 +105,7 @@ impl IbusSessionState {
 
     pub fn sync_config(&mut self) {
         self.focused = true;
+        self.focus_epoch = self.focus_epoch.saturating_add(1);
         self.voice_sub.sync_baseline();
         if self
             .engine
@@ -110,6 +115,20 @@ impl IbusSessionState {
                 self.engine.set_layout(layout);
             }
         }
+    }
+
+    /// Tracks IBus `SetContentType(purpose, hints)` so password (`1`) / PIN (`2`) fields bypass
+    /// Bengali composition cleanly while respecting `activation.respect_secure_fields`.
+    pub fn set_content_type(&mut self, purpose: u32, _hints: u32) -> Vec<IbusCommand> {
+        let is_secure = matches!(purpose, 1 | 2);
+        self.secure_input = is_secure;
+        if is_secure {
+            self.engine.reset();
+            let mut cmds = Vec::new();
+            self.clear_preedit_cmds(&mut cmds);
+            return cmds;
+        }
+        Vec::new()
     }
 
     pub fn pin_layout(&mut self, layout: LayoutKind) -> Vec<IbusCommand> {
@@ -140,6 +159,9 @@ impl IbusSessionState {
         _keycode: u32,
         state: u32,
     ) -> (bool, Vec<IbusCommand>) {
+        if self.secure_input && self.engine.config().respect_secure_fields {
+            return (false, Vec::new());
+        }
         let Some(ev) = translate_ibus_key(keyval, state) else {
             return (false, Vec::new());
         };
@@ -471,6 +493,26 @@ impl BanglaIbusEngine {
         Ok(())
     }
 
+    async fn set_content_type(
+        &self,
+        purpose: u32,
+        hints: u32,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> zbus::fdo::Result<()> {
+        let (cmds, lookup_style) = {
+            let mut guard = self
+                .state
+                .lock()
+                .map_err(|_| zbus::fdo::Error::Failed("engine lock poisoned".into()))?;
+            let c = guard.set_content_type(purpose, hints);
+            (c, guard.lookup_table_style())
+        };
+        if !cmds.is_empty() {
+            Self::emit_commands(&emitter, cmds, lookup_style).await?;
+        }
+        Ok(())
+    }
+
     async fn set_cursor_location(
         &self,
         _x: i32,
@@ -763,6 +805,23 @@ pub fn parse_ibus_bus_file(contents: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn password_and_pin_content_types_bypass_composition() {
+        let mut session = IbusSessionState::new();
+        session.sync_config();
+        let (consumed, _) = session.process_key(b'a' as u32, 0, 0);
+        assert!(consumed);
+        let clear_cmds = session.set_content_type(1, 0);
+        assert!(!clear_cmds.is_empty());
+        let (consumed_pw, cmds_pw) = session.process_key(b'k' as u32, 0, 0);
+        assert!(!consumed_pw);
+        assert!(cmds_pw.is_empty());
+        let _ = session.set_content_type(2, 0);
+        assert!(!session.process_key(b'1' as u32, 0, 0).0);
+        let _ = session.set_content_type(0, 0);
+        assert!(session.process_key(b'a' as u32, 0, 0).0);
+    }
     use crate::keymap::XK_SPACE;
 
     #[test]

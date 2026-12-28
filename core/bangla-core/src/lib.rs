@@ -1,5 +1,6 @@
 #![deny(unsafe_code)]
 
+pub mod activation;
 pub mod config;
 pub mod conjuncts;
 pub mod dict;
@@ -15,13 +16,19 @@ pub mod smart_cache;
 pub mod snippets;
 pub mod voice_ipc;
 
+pub use activation::{
+    sanitize_app_id, ActivationAdapter, ActivationConfig, ActivationDiagnostic,
+    ActivationErrorCode, ActivationMachine, ActivationOutcome, ActivationPolicy, ActivationRequest,
+    ActivationState, ActivationTier, AppOverrideMode, TierResult, MAX_APP_OVERRIDES,
+};
 pub use config::{
     autocorrect_from_tsv, autocorrect_to_tsv, config_dir_mtime, default_config_dir, layout_to_str,
-    legacy_config_dir, load_config_dir, migrate_legacy_config_if_needed, sanitize_hex_color,
-    save_config_dir, str_to_layout, user_words_from_tsv, user_words_to_tsv, AppConfig,
-    CandidateScale, CloseAction, FixedLayoutOptions, HotkeyBinding, LocaleVariant, NumeralMode,
+    legacy_config_dir, load_config_dir, load_config_dir_with_report,
+    migrate_legacy_config_if_needed, sanitize_hex_color, save_config_dir, str_to_layout,
+    user_words_from_tsv, user_words_to_tsv, AppConfig, CandidateScale, CloseAction,
+    ConfigLoadReport, FixedLayoutOptions, HotkeyBinding, LocaleVariant, NumeralMode,
     OutputEncoding, PhoneticOptions, ThemeKind, UiLanguage, VoiceOptions, VoiceStrictness,
-    MAX_AUTOCORRECT_RULES, MAX_CONFIG_BYTES,
+    CONFIG_SCHEMA_VERSION, MAX_AUTOCORRECT_RULES, MAX_CONFIG_BYTES,
 };
 pub use conjuncts::{search_conjuncts, ConjunctEntry, CONJUNCT_CATALOG};
 pub use dict::{

@@ -3,12 +3,26 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use crate::activation::ActivationConfig;
 use crate::dict::fold_bengali_key;
 use crate::engine::{KeyCode, Modifiers, MAX_CANDIDATES, MAX_USER_WORDS};
 use crate::layout::LayoutKind;
 
+/// Current configuration schema version persisted in `settings.ini`.
+pub const CONFIG_SCHEMA_VERSION: u32 = 2;
+
 /// Maximum serialized config/TSV payload accepted during parsing.
 pub const MAX_CONFIG_BYTES: usize = 256 * 1024;
+
+/// Diagnostics returned when loading configuration with self-healing backup recovery.
+#[derive(Debug, Clone)]
+pub struct ConfigLoadReport {
+    pub config: AppConfig,
+    pub schema_version_read: u32,
+    pub recovered_from_backup: bool,
+    pub corrupt_preserved: bool,
+    pub used_defaults: bool,
+}
 
 /// Maximum bounded user AutoCorrect entries.
 pub const MAX_AUTOCORRECT_RULES: usize = 2048;
@@ -593,6 +607,10 @@ impl Default for FixedLayoutOptions {
 /// Complete Avro Keyboard parity configuration synchronized between GUI, Tray, and IME adapters.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppConfig {
+    // Schema & Auto-Activation Precedence
+    pub config_schema_version: u32,
+    pub activation: ActivationConfig,
+
     // General
     pub layout: LayoutKind,
     pub max_candidates: usize,
@@ -650,6 +668,8 @@ pub struct AppConfig {
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
+            config_schema_version: CONFIG_SCHEMA_VERSION,
+            activation: ActivationConfig::default(),
             layout: LayoutKind::Phonetic,
             max_candidates: MAX_CANDIDATES,
             start_bangla_mode: false,
@@ -700,6 +720,26 @@ impl AppConfig {
     pub fn to_ini(&self) -> String {
         let mut out = String::with_capacity(1024);
         out.push_str("# Shadhin Configuration (shared by GUI, Tray & OS IME adapters)\n");
+        out.push_str(&format!(
+            "config_schema_version={}\n",
+            CONFIG_SCHEMA_VERSION
+        ));
+        out.push_str(&format!(
+            "activation.auto_activate={}\n",
+            self.activation.auto_activate
+        ));
+        out.push_str(&format!(
+            "activation.manual_override_cooldown_secs={}\n",
+            self.activation.manual_override_cooldown_secs.clamp(5, 3600)
+        ));
+        out.push_str(&format!(
+            "activation.respect_secure_fields={}\n",
+            self.activation.respect_secure_fields
+        ));
+        let overrides_val = self.activation.to_ini_value();
+        if !overrides_val.is_empty() {
+            out.push_str(&format!("activation.app_overrides={overrides_val}\n"));
+        }
         out.push_str(&format!("layout={}\n", layout_to_str(self.layout)));
         out.push_str(&format!(
             "max_candidates={}\n",
@@ -1191,6 +1231,26 @@ impl AppConfig {
                     }
                 }
                 "voice.mic_device" => cfg.voice.mic_device = sanitize_single_line(val),
+                "config_schema_version" => {
+                    if let Ok(v) = val.parse::<u32>() {
+                        cfg.config_schema_version = v.clamp(1, CONFIG_SCHEMA_VERSION);
+                    }
+                }
+                "activation.auto_activate" => {
+                    cfg.activation.auto_activate = parse_bool(val, cfg.activation.auto_activate)
+                }
+                "activation.manual_override_cooldown_secs" => {
+                    if let Ok(v) = val.parse::<u32>() {
+                        cfg.activation.manual_override_cooldown_secs = v.clamp(5, 3600);
+                    }
+                }
+                "activation.respect_secure_fields" => {
+                    cfg.activation.respect_secure_fields =
+                        parse_bool(val, cfg.activation.respect_secure_fields)
+                }
+                "activation.app_overrides" => {
+                    cfg.activation.app_overrides = ActivationConfig::parse_app_overrides(val);
+                }
                 _ => {}
             }
         }
@@ -1393,11 +1453,18 @@ pub fn migrate_legacy_config_if_needed() {
         let src = old_dir.join(name);
         let dst = new_dir.join(name);
         if src.is_file() && !dst.exists() {
-            let _ = fs::copy(src, dst);
+            if let Ok(bytes) = crate::fs_util::read_bounded_regular_bytes(&src, MAX_CONFIG_BYTES) {
+                let _ = atomic_write(&dst, &bytes);
+            }
         }
     }
     if !new_dir.join("settings.ini").exists() && old_dir.join("config.ini").is_file() {
-        let _ = fs::copy(old_dir.join("config.ini"), new_dir.join("settings.ini"));
+        if let Ok(bytes) = crate::fs_util::read_bounded_regular_bytes(
+            &old_dir.join("config.ini"),
+            MAX_CONFIG_BYTES,
+        ) {
+            let _ = atomic_write(&new_dir.join("settings.ini"), &bytes);
+        }
     }
 }
 
@@ -1423,27 +1490,100 @@ pub fn config_dir_mtime(dir: &Path) -> Option<SystemTime> {
     latest
 }
 
-/// Loads `AppConfig` + AutoCorrect + Personal Words from `dir` with bounded read checks.
-pub fn load_config_dir(dir: &Path) -> AppConfig {
-    let raw_ini =
-        read_bounded(&dir.join("settings.ini")).or_else(|| read_bounded(&dir.join("config.ini")));
+fn read_valid_ini(path: &Path) -> Option<Result<String, ()>> {
+    let bytes = match crate::fs_util::read_bounded_regular_bytes(path, MAX_CONFIG_BYTES) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(_) => return Some(Err(())),
+    };
+    if bytes.is_empty() || bytes.contains(&0) {
+        return Some(Err(()));
+    }
+    match String::from_utf8(bytes) {
+        Ok(s) => Some(Ok(s)),
+        Err(_) => Some(Err(())),
+    }
+}
+
+/// Loads `AppConfig` + AutoCorrect + Personal Words with self-healing backup recovery.
+/// If `settings.ini` is corrupted (invalid UTF-8, NUL bytes, empty, or oversized), preserves it as
+/// `settings.ini.corrupt` (never silently destroying evidence) and recovers from `settings.ini.bak`.
+pub fn load_config_dir_with_report(dir: &Path) -> ConfigLoadReport {
+    let ini_path = dir.join("settings.ini");
+    let bak_path = dir.join("settings.ini.bak");
+    let legacy_path = dir.join("config.ini");
+
+    let mut recovered_from_backup = false;
+    let mut corrupt_preserved = false;
+    let mut used_defaults = false;
+
+    let raw_ini = match read_valid_ini(&ini_path) {
+        Some(Ok(s)) => Some(s),
+        Some(Err(())) => {
+            let corrupt_path = dir.join("settings.ini.corrupt");
+            let _ = fs::copy(&ini_path, &corrupt_path);
+            corrupt_preserved = true;
+            match read_valid_ini(&bak_path) {
+                Some(Ok(bak)) => {
+                    recovered_from_backup = true;
+                    Some(bak)
+                }
+                _ => read_valid_ini(&legacy_path).and_then(Result::ok),
+            }
+        }
+        None => match read_valid_ini(&legacy_path) {
+            Some(Ok(s)) => Some(s),
+            _ => match read_valid_ini(&bak_path) {
+                Some(Ok(bak)) => {
+                    recovered_from_backup = true;
+                    Some(bak)
+                }
+                _ => None,
+            },
+        },
+    };
+
     let mut cfg = match raw_ini {
         Some(raw) => AppConfig::from_ini(&raw),
-        None => AppConfig::default(),
+        None => {
+            used_defaults = true;
+            AppConfig::default()
+        }
     };
+    let schema_version_read = cfg.config_schema_version;
+    cfg.config_schema_version = CONFIG_SCHEMA_VERSION;
+
     if let Some(ac) = read_bounded(&dir.join("autocorrect.tsv")) {
         cfg.autocorrect_rules = autocorrect_from_tsv(&ac);
     }
     if let Some(uw) = read_bounded(&dir.join("user_words.tsv")) {
         cfg.user_words = user_words_from_tsv(&uw);
     }
-    cfg
+
+    ConfigLoadReport {
+        config: cfg,
+        schema_version_read,
+        recovered_from_backup,
+        corrupt_preserved,
+        used_defaults,
+    }
 }
 
-/// Persists `AppConfig` atomically (`write tmp -> rename`) inside `dir`.
+/// Loads `AppConfig` + AutoCorrect + Personal Words from `dir` with bounded self-healing checks.
+pub fn load_config_dir(dir: &Path) -> AppConfig {
+    load_config_dir_with_report(dir).config
+}
+
+/// Persists `AppConfig` atomically (`sync_all` + rename) inside `dir`, retaining `settings.ini.bak`.
 pub fn save_config_dir(dir: &Path, cfg: &AppConfig) -> std::io::Result<()> {
     fs::create_dir_all(dir)?;
-    atomic_write(&dir.join("settings.ini"), cfg.to_ini().as_bytes())?;
+    crate::fs_util::write_bytes_atomic_with_backup(
+        &dir.join("settings.ini"),
+        &dir.join("settings.ini.bak"),
+        "config",
+        cfg.to_ini().as_bytes(),
+        true,
+    )?;
     atomic_write(
         &dir.join("autocorrect.tsv"),
         autocorrect_to_tsv(&cfg.autocorrect_rules).as_bytes(),
@@ -1487,4 +1627,53 @@ fn sanitize_tsv_cell(s: &str) -> String {
         .collect::<String>()
         .trim()
         .to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::activation::AppOverrideMode;
+
+    #[test]
+    fn corrupt_config_recovers_from_backup_and_preserves_evidence() {
+        let dir = std::env::temp_dir().join(format!("shadhin_cfg_heal_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("mkdir");
+
+        let mut cfg = AppConfig {
+            layout: LayoutKind::Probhat,
+            activation: ActivationConfig {
+                auto_activate: false,
+                manual_override_cooldown_secs: 90,
+                respect_secure_fields: true,
+                app_overrides: vec![("keepassxc".to_owned(), AppOverrideMode::ForceEnglish)],
+            },
+            ..AppConfig::default()
+        };
+        save_config_dir(&dir, &cfg).expect("initial save");
+
+        // Second save snapshots the previous valid settings.ini into settings.ini.bak.
+        cfg.layout = LayoutKind::Jatiya;
+        save_config_dir(&dir, &cfg).expect("second save");
+        assert!(dir.join("settings.ini.bak").is_file());
+
+        // Corrupt live settings.ini with NUL bytes / invalid UTF-8.
+        fs::write(dir.join("settings.ini"), [0xFF, 0xFE, 0x00, b'x']).expect("corrupt");
+
+        let report = load_config_dir_with_report(&dir);
+        assert!(report.corrupt_preserved);
+        assert!(report.recovered_from_backup);
+        assert!(!report.used_defaults);
+        assert!(dir.join("settings.ini.corrupt").is_file());
+        assert_eq!(report.config.layout, LayoutKind::Probhat);
+        assert_eq!(report.config.config_schema_version, CONFIG_SCHEMA_VERSION);
+        assert!(!report.config.activation.auto_activate);
+        assert_eq!(report.config.activation.manual_override_cooldown_secs, 90);
+        assert_eq!(
+            report.config.activation.override_for("keepassxc.exe"),
+            Some(AppOverrideMode::ForceEnglish)
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

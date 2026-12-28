@@ -126,6 +126,7 @@ pub struct EngineConfig {
     pub enabled_phonetic: bool,
     pub enabled_probhat: bool,
     pub enabled_jatiya: bool,
+    pub respect_secure_fields: bool,
 }
 
 impl Default for EngineConfig {
@@ -148,6 +149,7 @@ impl Default for EngineConfig {
             enabled_phonetic: true,
             enabled_probhat: true,
             enabled_jatiya: true,
+            respect_secure_fields: true,
         }
     }
 }
@@ -548,6 +550,7 @@ impl Engine {
         self.config.enabled_phonetic = cfg.enabled_phonetic;
         self.config.enabled_probhat = cfg.enabled_probhat;
         self.config.enabled_jatiya = cfg.enabled_jatiya;
+        self.config.respect_secure_fields = cfg.activation.respect_secure_fields;
         if !self.startup_mode_applied && self.sync_live_ipc {
             self.bangla_mode = cfg.start_bangla_mode;
             self.startup_mode_applied = true;

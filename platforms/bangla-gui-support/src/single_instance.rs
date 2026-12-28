@@ -148,7 +148,28 @@ impl SingleInstanceGuard {
                 .map_or(0, |d| d.as_nanos() as u64);
             let auth_token =
                 now_nanos ^ (u64::from(std::process::id()).wrapping_mul(0x9E37_79B9_7F4A_7C15));
-            fs::write(&port_path, format!("{port}\t{auth_token}")).map_err(|e| e.to_string())?;
+            let tmp_path = dir.join(format!(
+                ".gui.port.tmp.{}.{}",
+                std::process::id(),
+                now_nanos
+            ));
+            let payload = format!("{port}\t{auth_token}");
+            if let Err(e) = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&tmp_path)
+                .and_then(|mut f| {
+                    f.write_all(payload.as_bytes())?;
+                    f.sync_all()
+                })
+            {
+                let _ = fs::remove_file(&tmp_path);
+                return Err(e.to_string());
+            }
+            if let Err(e) = fs::rename(&tmp_path, &port_path) {
+                let _ = fs::remove_file(&tmp_path);
+                return Err(e.to_string());
+            }
             listener.set_nonblocking(true).map_err(|e| e.to_string())?;
             Ok(InstanceAcquisition::Primary(Self {
                 _lock_file: lock_file,

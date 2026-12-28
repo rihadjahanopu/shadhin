@@ -190,6 +190,18 @@ rm -f "$XDG_CONFIG_HOME/autostart/bangla-ime.desktop" \
       "$XDG_CONFIG_HOME/autostart/bangla-ime-setup.desktop" \
       "$XDG_DATA_HOME/ibus/component/bangla.xml" 2>/dev/null || true
 
+# Tier 3 sandbox safety: never mutate host .xinputrc, kwinrc, or launch host daemons inside Flatpak/Snap.
+if [[ -n "${FLATPAK_ID:-}" || -f "/.flatpak-info" || -n "${SNAP:-}" ]]; then
+  exit 0
+fi
+
+# Respect explicit user disable flag unless the user ran `--force`.
+if [[ "$FORCE_REAPPLY" -eq 0 && -f "$CONF_FILE" ]]; then
+  if grep -Eq '^[[:space:]]*activation\.auto_activate[[:space:]]*=[[:space:]]*(false|0|no|off)[[:space:]]*$' "$CONF_FILE" 2>/dev/null; then
+    exit 0
+  fi
+fi
+
 MARKER="$CONF_DIR/.session-initialized-v4"
 if [[ "$ENSURE_ONLY" -eq 0 && "$FORCE_REAPPLY" -eq 0 && -f "$MARKER" ]]; then
   exit 0

@@ -92,7 +92,9 @@ fn main() {
         println!("shadhin {}", env!("CARGO_PKG_VERSION"));
         return;
     }
-    if args.iter().any(|a| a == "--doctor") {
+    let is_doctor =
+        args.iter().any(|a| a == "--doctor") || args.first().is_some_and(|a| a == "doctor");
+    if is_doctor {
         #[cfg(all(target_os = "windows", not(debug_assertions)))]
         attach_parent_console_if_needed();
         migrate_legacy_config_if_needed();
@@ -122,13 +124,14 @@ fn main() {
         Err(_) => None,
     };
 
-    ensure_linux_im_configured_async(false);
-
     let log_startup = std::env::var_os("SHADHIN_LOG_STARTUP").is_some_and(|v| v == "1");
     let t0 = Instant::now();
     let config_dir =
         default_config_dir().unwrap_or_else(|| std::env::temp_dir().join("shadhin-config"));
     let saved = load_config_dir(&config_dir);
+    if saved.activation.auto_activate {
+        ensure_linux_im_configured_async(false);
+    }
 
     application()
         .with_quit_mode(QuitMode::Explicit)

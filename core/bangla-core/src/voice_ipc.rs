@@ -620,7 +620,7 @@ pub fn publish_live_ime_status_full_to_dir(
     let _ = ensure_private_dir(dir);
     let path = dir.join("ime_mode_state.tsv");
     let prev_seq = read_live_ime_status_full_from_dir(dir).map_or(0, |(s, _, _, _)| s);
-    let seq = prev_seq.saturating_add(1);
+    let seq = prev_seq.saturating_add(1).max(now_unix_ms());
     let line = format!(
         "{seq}\t{}\t{}\t{}\n",
         u8::from(bangla_mode),

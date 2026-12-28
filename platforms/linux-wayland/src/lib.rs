@@ -49,6 +49,9 @@ pub struct WaylandImeState {
     pending_active: Option<bool>,
     surrounding_supported: bool,
     pending_surrounding_seen: bool,
+    secure_input: bool,
+    pending_secure_input: bool,
+    focus_epoch: u64,
     done_serial: u32,
     mods_depressed: u32,
     mods_latched: u32,
@@ -81,6 +84,9 @@ impl WaylandImeState {
             pending_active: None,
             surrounding_supported: false,
             pending_surrounding_seen: false,
+            secure_input: false,
+            pending_secure_input: false,
+            focus_epoch: 0,
             done_serial: 0,
             mods_depressed: 0,
             mods_latched: 0,
@@ -108,14 +114,21 @@ impl WaylandImeState {
     pub fn on_activate(&mut self) {
         self.pending_active = Some(true);
         self.pending_surrounding_seen = false;
+        self.pending_secure_input = false;
     }
 
     pub fn on_deactivate(&mut self) {
         self.pending_active = Some(false);
+        self.pending_secure_input = false;
     }
 
     pub fn on_surrounding_text(&mut self) {
         self.pending_surrounding_seen = true;
+    }
+
+    /// Double-buffered `zwp_text_input_v3::content_purpose` (`8 = Password`, `9 = Pin`).
+    pub fn on_content_type(&mut self, purpose_raw: u32) {
+        self.pending_secure_input = matches!(purpose_raw, 8 | 9);
     }
 
     /// Commits double-buffered state on `zwp_input_method_v2::done` and increments `done_serial`.
@@ -127,10 +140,14 @@ impl WaylandImeState {
             let was_active = self.active;
             self.active = next_active;
             if next_active {
+                self.focus_epoch = self.focus_epoch.saturating_add(1);
                 self.surrounding_supported = self.pending_surrounding_seen;
+                self.secure_input = self.pending_secure_input;
                 self.voice_sub.sync_baseline();
                 self.engine
                     .reload_default_config_if_changed(&mut self.last_config_mtime);
+            } else {
+                self.secure_input = false;
             }
             if was_active && !next_active {
                 self.engine.reset();
@@ -185,7 +202,7 @@ impl WaylandImeState {
             }];
         }
 
-        if !self.active {
+        if !self.active || (self.secure_input && self.engine.config().respect_secure_fields) {
             return vec![WaylandCommand::ForwardVirtualKey {
                 time,
                 key,
@@ -383,6 +400,30 @@ fn char_to_byte_idx(s: &str, char_idx: usize) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wayland_password_and_pin_content_purpose_forward_keys_verbatim() {
+        let mut state = WaylandImeState::new();
+        state.on_activate();
+        state.on_content_type(8); // zwp_text_input_v3::content_purpose::password
+        let _ = state.on_done();
+        let cmds = state.on_key(10, 30, true); // evdev 'a'
+        assert!(matches!(
+            cmds.as_slice(),
+            [WaylandCommand::ForwardVirtualKey {
+                key: 30,
+                pressed: true,
+                ..
+            }]
+        ));
+        state.on_activate();
+        state.on_content_type(0); // normal
+        let _ = state.on_done();
+        let normal_cmds = state.on_key(20, 30, true);
+        assert!(!normal_cmds
+            .iter()
+            .any(|c| matches!(c, WaylandCommand::ForwardVirtualKey { .. })));
+    }
 
     #[test]
     fn serial_increments_and_deactivate_clears_preedit() {

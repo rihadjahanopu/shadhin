@@ -281,6 +281,13 @@ void BanglaEnginePlugin::keyEvent(const fcitx::InputMethodEntry& entry, fcitx::K
         return;
     }
     auto* ic = event.inputContext();
+    if (!ic) {
+        return;
+    }
+    // Never intercept keystrokes inside password / sensitive input fields.
+    if (ic->capabilityFlags().test(fcitx::CapabilityFlag::Password)) {
+        return;
+    }
     pollVoiceEvents(ic);
     auto* session = ic ? ic->propertyFor(&factory_) : nullptr;
     if (!session || !session->handle()) {
