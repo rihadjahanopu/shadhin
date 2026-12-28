@@ -2,6 +2,36 @@
 
 All notable changes to Shadhin will be documented in this file.
 
+## [0.2.0] - 2026-12-28
+
+### Added
+
+- **Real-Time Settings Auto-Apply & Cross-Process Live Reload (`core/bangla-core`, `core/bangla-ffi`, `platforms/*`)**:
+  - Added dual-signal `ConfigRevision` (`config_epoch.seq` commit barrier + `(mtime, size)` fingerprint) and `save_config_dir_with_revision()` with bounded Windows sharing-violation rename retries (`fs_util.rs`).
+  - Added **Instant Auto-Apply (live across all apps)** (`auto_apply_settings`, default `true`, `180 ms` debounce) with `session_backup` rollback on **Cancel**, a `500 ms` external-change disk watcher (never clobbering dirty `draft`), a footer **Reload** button with live sync status, and a **Reload Settings Now** tray menu item.
+  - Wired zero-restart live config reload (throttled `120–250 ms`, composition-safe, zero ABI breakage in `bangla_core.h`) across Windows TSF (`OnSetFocus`, `OnTestKeyDown`, and focused `50 ms` timer polling), Linux IBus/Wayland/Fcitx5, and macOS IMK.
+- **Cross-Platform Auto-Activation State Machine & Self-Healing Config v2 (`core/bangla-core/src/activation.rs`, `platforms/*`)**:
+  - Added deterministic `ActivationMachine` (`Idle -> Detecting -> Activating(Tier) -> Active(Tier) -> Cooldown -> ManualOverride -> Degraded`) with focus-epoch guards, capped exponential backoff, per-app override precedence, and sandbox Tier 3 entry.
+  - Upgraded `settings.ini` to schema v2 with `sync_all()`, `settings.ini.bak` backup recovery (`settings.ini.corrupt` evidence preservation), monotonic `ime_mode_state.tsv` sequence numbers, timeout-bounded `shadhin doctor --json` v2, and password/secure-input bypasses across Windows TSF, Linux IBus/Wayland/Fcitx5, and macOS IMK.
+- **Probhat & National (Jatiya) README Guides & Dual-Theme SVGs (`README.md`, `scripts/sync_readme.py`)**:
+  - Added auto-synced Probhat and Jatiya keymaps, drills, and 4 dual-theme SVG 1.1 keyboard diagrams under `data/assets/`.
+
+### Changed
+
+- **Default Phonetic Mode Switched to `Literal-First / Suggest Only` (`core/bangla-core`, `platforms/bangla-gui`, `README.md`)**:
+  - Set `PhoneticOptions::default().character_mode_default = true` so raw transliteration stays at `#1` (`সন্নি`, `ব্রিস্তি`, `সুরু`, `কস্ত`, `ধন্নবাদ`) while dictionary and typo suggestions remain safely selectable at `#2+` (`Tab` or `2-9`).
+  - Promoted **Literal-First / Suggest Only (Recommended)** to the top radio slot in **Settings → Phonetic**; **Smart Non-Forcing Dictionary Mode** remains available as an optional choice.
+- **Live URL, Domain, Email & Identifier Pass-Through (`core/bangla-core/src/phonetic/codemix.rs`, `engine/mod.rs`)**:
+  - Enabled `smart_english_passthrough` independently of `character_mode_default`, kept live URLs/domains/emails/paths/`snake_case` intact in `raw_buffer` (`google.com`, `google.co.uk`, `google.com/search?q=bangla`, `https://shadhin.dev/docs`, `http://localhost:8080/api`, `user@gmail.com`), preserved ASCII `.` after `CodeMixPrimary` stems, kept Bengali `।` for `ami.`/`ami.tumi` and `…` for `ami...`, and kept `git`/`wifi` at `#2+`.
+
+### Fixed
+
+- **C ABI Smoke Test Alignment (`tests/ffi_smoke.c`)**:
+  - Updated `ffi_smoke.c` to verify `সুরু` at `#1` / `শুরু` at `#2+` under default `Literal-First` mode and `শুরু` at `#1` when opting into `phonetic.character_mode_default=false`.
+- **Dependency & Docs Alignment (`Cargo.lock`, `.github/dependabot.yml`, `README.md`)**:
+  - Aligned `resvg` back to `0.49.0` with `xgpui` (resolving CI `E0061` after Dependabot PR #11) and guarded `resvg` minor/major updates in `.github/dependabot.yml`.
+  - Merged Dependabot updates (`thiserror 2.0.26`, `tray-icon 0.29.0`) and removed duplicate Fixed Layout Guides section from `README.md`.
+
 ## [0.1.9] - 2026-12-27
 
 ### Added
