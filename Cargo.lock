@@ -557,7 +557,7 @@ dependencies = [
  "num-traits",
  "pastey 0.1.1",
  "rayon",
- "thiserror 2.0.21",
+ "thiserror 2.0.26",
  "v_frame",
  "y4m",
 ]
@@ -609,7 +609,7 @@ dependencies = [
  "fst",
  "memmap2",
  "proptest",
- "thiserror 2.0.21",
+ "thiserror 2.0.26",
  "unicode-normalization",
 ]
 
@@ -619,7 +619,7 @@ version = "0.1.9"
 dependencies = [
  "bangla-core",
  "fst",
- "thiserror 2.0.21",
+ "thiserror 2.0.26",
  "unicode-normalization",
 ]
 
@@ -668,7 +668,7 @@ version = "0.1.9"
 dependencies = [
  "bangla-core",
  "futures-lite",
- "thiserror 2.0.21",
+ "thiserror 2.0.26",
  "zbus 5.19.0",
 ]
 
@@ -694,7 +694,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "tar",
- "thiserror 2.0.21",
+ "thiserror 2.0.26",
  "unicode-normalization",
  "ureq",
 ]
@@ -704,7 +704,7 @@ name = "bangla-wayland"
 version = "0.1.9"
 dependencies = [
  "bangla-core",
- "thiserror 2.0.21",
+ "thiserror 2.0.26",
  "wayland-client",
  "wayland-protocols",
  "wayland-protocols-misc",
@@ -2340,7 +2340,7 @@ dependencies = [
  "hashbrown 0.16.1",
  "log",
  "presser",
- "thiserror 2.0.21",
+ "thiserror 2.0.26",
  "windows 0.62.2",
 ]
 
@@ -2871,7 +2871,7 @@ dependencies = [
  "jni-sys 0.4.1",
  "log",
  "simd_cesu8",
- "thiserror 2.0.21",
+ "thiserror 2.0.26",
  "walkdir",
  "windows-link 0.2.1",
 ]
@@ -3292,7 +3292,7 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-foundation 0.3.2",
  "png",
- "thiserror 2.0.21",
+ "thiserror 2.0.26",
  "windows-sys 0.61.2",
 ]
 
@@ -3346,7 +3346,7 @@ dependencies = [
  "once_cell",
  "rustc-hash 1.1.0",
  "spirv",
- "thiserror 2.0.21",
+ "thiserror 2.0.26",
  "unicode-ident",
 ]
 
@@ -3359,7 +3359,7 @@ dependencies = [
  "hashbrown 0.17.2",
  "indexmap",
  "rustc-hash 1.1.0",
- "thiserror 2.0.21",
+ "thiserror 2.0.26",
 ]
 
 [[package]]
@@ -4589,7 +4589,7 @@ dependencies = [
  "rand 0.9.5",
  "rand_chacha 0.9.0",
  "simd_helpers",
- "thiserror 2.0.21",
+ "thiserror 2.0.26",
  "v_frame",
  "wasm-bindgen",
 ]
@@ -5598,7 +5598,7 @@ version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f37a6c354fd28fc9e322ed9bd47e3959576dad28c9d58ea1cf888cce1c7ccb36"
 dependencies = [
- "thiserror 2.0.21",
+ "thiserror 2.0.26",
  "windows 0.62.2",
  "windows-version",
 ]
@@ -5636,11 +5636,11 @@ dependencies = [
 
 [[package]]
 name = "thiserror"
-version = "2.0.21"
+version = "2.0.26"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "09e52cb86a36cede5cb101bf8908837b3e4c6e5e59fe7fd85c23fb56200d189e"
+checksum = "eed097e7ea265c0cc610729d5a2542355ca5767d9611d32047dd348bb81eb622"
 dependencies = [
- "thiserror-impl 2.0.21",
+ "thiserror-impl 2.0.26",
 ]
 
 [[package]]
@@ -5656,9 +5656,9 @@ dependencies = [
 
 [[package]]
 name = "thiserror-impl"
-version = "2.0.21"
+version = "2.0.26"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fe5197923287db20a58125f0bc85c062f7f2c892de97b18c356f9efb14b28524"
+checksum = "9123361536d497a5b4cf8fec9ff0206aeeb0279cf109811f238a64a956fa8e16"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -5929,7 +5929,7 @@ dependencies = [
  "objc2-core-graphics",
  "objc2-foundation 0.3.2",
  "png",
- "thiserror 2.0.21",
+ "thiserror 2.0.26",
  "windows-sys 0.61.2",
 ]
 
@@ -6505,7 +6505,7 @@ dependencies = [
  "raw-window-handle",
  "rustc-hash 1.1.0",
  "smallvec",
- "thiserror 2.0.21",
+ "thiserror 2.0.26",
  "wgpu-core-deps-apple",
  "wgpu-core-deps-emscripten",
  "wgpu-core-deps-wasm",
@@ -6596,7 +6596,7 @@ dependencies = [
  "renderdoc-sys",
  "smallvec",
  "static_assertions",
- "thiserror 2.0.21",
+ "thiserror 2.0.26",
  "wasm-bindgen",
  "wayland-sys",
  "web-sys",
@@ -6725,7 +6725,7 @@ checksum = "3a4df73e95feddb9ec1a7e9c2ca6323b8c97d5eeeff78d28f1eccdf19c882b24"
 dependencies = [
  "parking_lot",
  "rayon",
- "thiserror 2.0.21",
+ "thiserror 2.0.26",
  "windows 0.61.3",
  "windows-future 0.2.1",
 ]
@@ -7309,7 +7309,7 @@ dependencies = [
  "strum",
  "sum-tree-gpui-unofficial",
  "taffy",
- "thiserror 2.0.21",
+ "thiserror 2.0.26",
  "tiny-skia-path 0.12.0",
  "ttf-parser",
  "unicode-bidi",
@@ -7360,7 +7360,7 @@ dependencies = [
  "parking_lot",
  "pathfinder_geometry",
  "smallvec",
- "thiserror 2.0.21",
+ "thiserror 2.0.26",
  "xgpui",
  "zed-font-kit",
 ]
