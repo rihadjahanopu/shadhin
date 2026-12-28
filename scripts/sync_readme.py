@@ -15,7 +15,9 @@ from pathlib import Path
 import re
 import sys
 import urllib.parse
+import unicodedata
 import xml.etree.ElementTree as ET
+from xml.sax.saxutils import escape as xml_escape
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -543,7 +545,369 @@ def make_divider(mode: str) -> str:
 '''
 
 
-def build_svgs(word_count: int, conjunct_count: int) -> dict[str, str]:
+def _unescape_rust_str(raw: str) -> str:
+    def _uni(m: re.Match[str]) -> str:
+        return chr(int(m.group(1), 16))
+
+    s = re.sub(r"\\u\{([0-9a-fA-F]+)\}", _uni, raw)
+    return s.replace("\\\\", "\\").replace('\\"', '"').replace("\\'", "'")
+
+
+def extract_fixed_layout_map(fn_name: str) -> dict[str, str]:
+    """Parse exact ASCII -> Unicode NFC mappings from a layout function in layout/mod.rs."""
+    src = LAYOUTS_RS.read_text(encoding="utf-8")
+    sig = f"fn {fn_name}(ch: char)"
+    start = src.find(sig)
+    if start < 0:
+        raise RuntimeError(f"Could not locate {sig} in layout/mod.rs")
+    body_start = src.find("{", start)
+    depth = 0
+    end = body_start
+    for idx in range(body_start, len(src)):
+        c = src[idx]
+        if c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+            if depth == 0:
+                end = idx
+                break
+    body = src[body_start : end + 1]
+    mapping: dict[str, str] = {}
+    for m in re.finditer(r"'(\\.|[^'\\])'\s*=>\s*Some\(\"((?:\\.|[^\"\\])*)\"\)", body):
+        raw_k, raw_v = m.group(1), m.group(2)
+        key = raw_k[1:] if raw_k.startswith("\\") else raw_k
+        val = unicodedata.normalize("NFC", _unescape_rust_str(raw_v))
+        mapping[key] = val
+    if not mapping:
+        raise RuntimeError(f"Parsed zero key mappings from {fn_name}")
+    return mapping
+
+
+ANSI_ROWS: tuple[tuple[tuple[str, str | None], ...], ...] = (
+    (
+        ("`", "~"),
+        ("1", "!"),
+        ("2", "@"),
+        ("3", "#"),
+        ("4", "$"),
+        ("5", "%"),
+        ("6", "^"),
+        ("7", "&"),
+        ("8", "*"),
+        ("9", "("),
+        ("0", ")"),
+        ("-", "_"),
+        ("=", "+"),
+    ),
+    (
+        ("q", "Q"),
+        ("w", "W"),
+        ("e", "E"),
+        ("r", "R"),
+        ("t", "T"),
+        ("y", "Y"),
+        ("u", "U"),
+        ("i", "I"),
+        ("o", "O"),
+        ("p", "P"),
+        ("[", "{"),
+        ("]", "}"),
+        ("\\", "|"),
+    ),
+    (
+        ("a", "A"),
+        ("s", "S"),
+        ("d", "D"),
+        ("f", "F"),
+        ("g", "G"),
+        ("h", "H"),
+        ("j", "J"),
+        ("k", "K"),
+        ("l", "L"),
+        (";", ":"),
+        ("'", '"'),
+    ),
+    (
+        ("z", "Z"),
+        ("x", "X"),
+        ("c", "C"),
+        ("v", "V"),
+        ("b", "B"),
+        ("n", "N"),
+        ("m", "M"),
+        (",", "<"),
+        (".", ">"),
+        ("/", "?"),
+    ),
+)
+
+_VOWELS_AND_KARS = set("অআইঈউঊঋএঐওঔািীুূৃেৈোৌ")
+_SIGNS_AND_DIGITS = set("০১২৩৪৫৬৭৮৯ঁংঃৎ।॥৳")
+_LINK_OUTPUTS = {"\u09cd", "\u09b0\u09cd", "\u09cd\u09b0", "\u09cd\u09af", "\u200d", "\u200c"}
+
+
+def _glyph_label(val: str) -> str:
+    if val == "\u200d":
+        return "ZWJ"
+    if val == "\u200c":
+        return "ZWNJ"
+    if val == "\u09cd":
+        return "্"
+    if val == "\u09b0\u09cd":
+        return "র্"
+    if val == "\u09cd\u09b0":
+        return "্র"
+    if val == "\u09cd\u09af":
+        return "্য"
+    return val
+
+
+def _role_class(norm_val: str, shift_val: str) -> str:
+    if norm_val in _LINK_OUTPUTS or shift_val in _LINK_OUTPUTS:
+        return "lk"
+    if norm_val and all(ch in _VOWELS_AND_KARS for ch in norm_val):
+        return "vw"
+    if norm_val and all(ch in _SIGNS_AND_DIGITS for ch in norm_val):
+        return "sg"
+    return "cn"
+
+
+def make_fixed_keymap_svg(
+    title: str,
+    subtitle: str,
+    map_dict: dict[str, str],
+    mode: str,
+    aria_label: str,
+) -> str:
+    dark = mode == "dark"
+    bg = "#0f141c" if dark else "#f8fafc"
+    brd = "#283244" if dark else "#cbd5e1"
+    fg = "#f3f4f6" if dark else "#0f172a"
+    mut = "#94a3b8" if dark else "#64748b"
+    pill_bg = "#111827" if dark else "#e2e8f0"
+    pill_fg = "#64748b" if dark else "#475569"
+    cn_bg, cn_brd = ("#161c26", "#2c3648") if dark else ("#ffffff", "#cbd5e1")
+    vw_bg, vw_brd = ("#111e33", "#3b82f6") if dark else ("#eff6ff", "#60a5fa")
+    lk_bg, lk_brd = ("#0d2621", "#10b981") if dark else ("#ecfdf5", "#10b981")
+    sg_bg, sg_brd = ("#251e12", "#f59e0b") if dark else ("#fffbeb", "#f59e0b")
+    sh_fg = "#6ee7b7" if dark else "#047857"
+    vw_fg = "#93c5fd" if dark else "#1d4ed8"
+    sg_fg = "#fcd34d" if dark else "#b45309"
+
+    pfx = f"{title[:2].lower()}{mode[0]}"
+    parts = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 326" width="960" height="326" role="img" aria-label="{xml_escape(aria_label)}">',
+        "<defs><style>"
+        f".{pfx}-cn{{fill:{cn_bg};stroke:{cn_brd};stroke-width:1.1}}"
+        f".{pfx}-vw{{fill:{vw_bg};stroke:{vw_brd};stroke-width:1.1}}"
+        f".{pfx}-lk{{fill:{lk_bg};stroke:{lk_brd};stroke-width:1.25}}"
+        f".{pfx}-sg{{fill:{sg_bg};stroke:{sg_brd};stroke-width:1.1}}"
+        f".{pfx}-p{{fill:{pill_bg};stroke:{brd};stroke-width:1}}"
+        f".{pfx}-a{{font-family:{FONT_MONO};font-size:9.5px;fill:{mut}}}"
+        f".{pfx}-n{{font-family:{FONT_BN};font-size:16px;font-weight:700;fill:{fg}}}"
+        f".{pfx}-s{{font-family:{FONT_BN};font-size:12px;font-weight:600;fill:{sh_fg}}}"
+        f".{pfx}-m{{font-family:{FONT_SANS};font-size:10px;font-weight:600;fill:{pill_fg}}}"
+        "</style></defs>",
+        f'<rect x="1" y="1" width="958" height="324" rx="18" fill="{bg}" stroke="{brd}" stroke-width="1.5"/>',
+        f'<text x="20" y="29" font-family="{FONT_SANS}" font-size="14" font-weight="700" fill="{fg}">{xml_escape(title)}</text>',
+        f'<text x="940" y="29" text-anchor="end" font-family="{FONT_SANS}" font-size="11.5" fill="{mut}">{xml_escape(subtitle)}</text>',
+    ]
+
+    unit, gap, key_h, row_gap, top_y = 62, 4, 54, 6, 46
+    row_specs = (
+        (None, 0, 18, unit, ("⌫", 876, 64)),
+        (("Tab", 18, 34), 0, 56, unit, None),
+        (("Caps", 18, 50), 0, 72, unit, ("Enter", 798, 142)),
+        (("Shift", 18, 82), 0, 104, unit, ("Shift", 764, 176)),
+    )
+    for r_idx, row in enumerate(ANSI_ROWS):
+        y = top_y + r_idx * (key_h + row_gap)
+        left_pill, _, start_x, kw, right_pill = row_specs[r_idx]
+        if left_pill:
+            lbl, px, pw = left_pill
+            parts.append(
+                f'<rect class="{pfx}-p" x="{px}" y="{y}" width="{pw}" height="{key_h}" rx="7"/>'
+                f'<text class="{pfx}-m" x="{px + pw / 2:.1f}" y="{y + 31}" text-anchor="middle">{xml_escape(lbl)}</text>'
+            )
+        x = start_x
+        for k_idx, (norm_k, shift_k) in enumerate(row):
+            w = 92 if (r_idx == 1 and k_idx == 12) else kw
+            n_raw = map_dict.get(norm_k, "")
+            s_raw = map_dict.get(shift_k, "") if shift_k else ""
+            n_lbl = _glyph_label(n_raw)
+            s_lbl = _glyph_label(s_raw)
+            cls = _role_class(n_raw, s_raw)
+            n_font = "10.5px" if len(n_lbl) >= 3 else "16px"
+            s_font = "9.5px" if len(s_lbl) >= 3 else "12px"
+            n_fill = vw_fg if cls == "vw" else sg_fg if cls == "sg" else fg
+            key_ascii = xml_escape(norm_k)
+            parts.append(f'<g transform="translate({x},{y})">')
+            parts.append(f'<rect class="{pfx}-{cls}" x="0" y="0" width="{w}" height="{key_h}" rx="7"/>')
+            parts.append(f'<text class="{pfx}-a" x="6" y="13">{key_ascii}</text>')
+            if s_lbl:
+                parts.append(
+                    f'<text class="{pfx}-s" x="{w - 6}" y="16" text-anchor="end" style="font-size:{s_font}">{xml_escape(s_lbl)}</text>'
+                )
+            if n_lbl:
+                parts.append(
+                    f'<text class="{pfx}-n" x="10" y="42" style="font-size:{n_font};fill:{n_fill}">{xml_escape(n_lbl)}</text>'
+                )
+            parts.append("</g>")
+            x += w + gap
+        if right_pill:
+            lbl, px, pw = right_pill
+            parts.append(
+                f'<rect class="{pfx}-p" x="{px}" y="{y}" width="{pw}" height="{key_h}" rx="7"/>'
+                f'<text class="{pfx}-m" x="{px + pw / 2:.1f}" y="{y + 31}" text-anchor="middle">{xml_escape(lbl)}</text>'
+            )
+
+    ly = 296
+    legend = (
+        (20, vw_bg, vw_brd, "Vowel / Kar"),
+        (134, cn_bg, cn_brd, "Consonant"),
+        (238, lk_bg, lk_brd, "Hasanta / Reph / Phala / ZWJ / ZWNJ"),
+        (482, sg_bg, sg_brd, "Digits / Signs / Punctuation"),
+    )
+    for lx, lbg, lbrd, ltxt in legend:
+        parts.append(f'<rect x="{lx}" y="{ly}" width="14" height="14" rx="4" fill="{lbg}" stroke="{lbrd}" stroke-width="1.2"/>')
+        parts.append(f'<text x="{lx + 20}" y="{ly + 11}" font-family="{FONT_SANS}" font-size="11" fill="{mut}">{ltxt}</text>')
+    parts.append(
+        f'<text x="940" y="{ly + 11}" text-anchor="end" font-family="{FONT_SANS}" font-size="11" fill="{mut}">Bottom-left: Normal · Top-right: Shift · Strictly Unicode NFC</text>'
+    )
+    parts.append("</svg>\n")
+    return "\n".join(parts)
+
+
+def _fmt_md_key(ch: str) -> str:
+    if ch == "`":
+        return "<code>&#96;</code>"
+    if ch == "|":
+        return "<code>&#124;</code>"
+    if ch == "\\":
+        return "<code>&#92;</code>"
+    return f"`{ch}`"
+
+
+def _fmt_md_out(val: str) -> str:
+    if not val:
+        return "—"
+    if val == "\u200d":
+        return "`ZWJ` *(U+200D)*"
+    if val == "\u200c":
+        return "`ZWNJ` *(U+200C)*"
+    if val == "\u09cd":
+        return "`্` *(Hasanta / Link)*"
+    if val == "\u09b0\u09cd":
+        return "`র্` *(Reph)*"
+    if val == "\u09cd\u09b0":
+        return "`্র` *(r-phala)*"
+    if val == "\u09cd\u09af":
+        return "`্য` *(y-phala)*"
+    return f"`{val}`"
+
+
+def _key_note(norm_k: str, norm_v: str, shift_k: str | None, shift_v: str) -> str:
+    notes: list[str] = []
+    if "\u200d" in (norm_v, shift_v):
+        notes.append("Joiner (e.g. র‍্যাব)")
+    if "\u200c" in (norm_v, shift_v):
+        notes.append("Non-joiner")
+    if norm_v == "\u09cd" or shift_v == "\u09cd":
+        notes.append("Conjunct linker")
+    if "\u09b0\u09cd" in (norm_v, shift_v):
+        notes.append("Built-in Reph")
+    if "\u09cd\u09b0" in (norm_v, shift_v):
+        notes.append("Built-in r-phala")
+    if "\u09cd\u09af" in (norm_v, shift_v):
+        notes.append("Built-in y-phala")
+    if shift_v == "৳":
+        notes.append("Taka symbol")
+    if norm_v == "।" or shift_v == "।":
+        notes.append("Bengali Dari")
+    if shift_v == "॥":
+        notes.append("Double Dari")
+    if norm_v and norm_v in "০১২৩৪৫৬৭৮৯":
+        notes.append("Bengali digit")
+    return ", ".join(notes) if notes else "—"
+
+
+def build_fixed_keymap_table(map_dict: dict[str, str]) -> str:
+    row_names = ("Row 0 (Numbers)", "Row 1 (Top)", "Row 2 (Home)", "Row 3 (Bottom)")
+    lines = [
+        "| Row | Key | Normal | Shift Key | Shift | Notes |",
+        "| :--- | :---: | :---: | :---: | :---: | :--- |",
+    ]
+    for r_idx, row in enumerate(ANSI_ROWS):
+        for norm_k, shift_k in row:
+            n_val = map_dict.get(norm_k, "")
+            s_val = map_dict.get(shift_k, "") if shift_k else ""
+            if not n_val and not s_val:
+                continue
+            sk_cell = _fmt_md_key(shift_k) if (shift_k and s_val) else "—"
+            note = _key_note(norm_k, n_val, shift_k, s_val)
+            lines.append(
+                f"| {row_names[r_idx]} | {_fmt_md_key(norm_k)} | {_fmt_md_out(n_val)} | {sk_cell} | {_fmt_md_out(s_val)} | {note} |"
+            )
+    return "\n".join(lines)
+
+
+def simulate_fixed_layout(keys: str, map_dict: dict[str, str]) -> str:
+    return unicodedata.normalize("NFC", "".join(map_dict.get(ch, ch) for ch in keys))
+
+
+def build_fixed_drills_table(
+    layout_label: str,
+    map_dict: dict[str, str],
+    drills: tuple[tuple[str, str, str, str], ...],
+) -> str:
+    lines = [
+        "| Level | Exact Key Sequence | Expected Output | Skill Practiced |",
+        "| :---: | --- | :---: | --- |",
+    ]
+    for level, keys, expected, skill in drills:
+        actual = simulate_fixed_layout(keys, map_dict)
+        exp_nfc = unicodedata.normalize("NFC", expected)
+        if actual != exp_nfc:
+            raise RuntimeError(
+                f"{layout_label} drill mismatch for {keys!r}: expected {exp_nfc!r}, got {actual!r}"
+            )
+        key_cell = f"<code>{xml_escape(keys)}</code>" if ("`" in keys or "|" in keys) else f"`{keys}`"
+        lines.append(f"| {level} | {key_cell} | `{exp_nfc}` | {skill} |")
+    return "\n".join(lines)
+
+
+PROBHAT_DRILLS: tuple[tuple[str, str, str, str], ...] = (
+    ("Beginner", "vmi", "আমি", "Independent `v` (`আ`) + `m` + `i` (`ি`)"),
+    ("Beginner", "baLlaq[x", "বাংলাদেশ", "`L` (`ং`), `[` (`ে`), `x` (`শ`)"),
+    ("Beginner", "vmar s]nar baLla.", "আমার সোনার বাংলা।", "`]` (`ো`) + `.` (`।`)"),
+    ("Intermediate", "Bal]basa", "ভালোবাসা", "Shift `B` (`ভ`) + `]` (`ো`)"),
+    ("Intermediate", "s/baQenfa", "স্বাধীনতা", "Conjunct `s/b` (`স্ব`), `Q` (`ধ`), `e` (`ী`)"),
+    ("Intermediate", "ca>q quHK hTa*", "চাঁদ দুঃখ হঠাৎ", "`>` (`ঁ`), `H` (`ঃ`), `*` (`ৎ`)"),
+    ("Advanced", "bij/&an", "বিজ্ঞান", "Conjunct `j/&` (`জ্ঞ`) using Shift `&` (`ঞ`)"),
+    ("Advanced", "bix/bbiq/Zalz", "বিশ্ববিদ্যালয়", "Multiple conjuncts + `Z` (`য`) vs `z` (`য়`)"),
+    ("Master", "r`/Zab $500", "র‍্যাব ৳৫০০", "ZWJ (<code>&#96;</code>) for `র‍্য` + Taka `$` + digits"),
+)
+
+JATIYA_DRILLS: tuple[tuple[str, str, str, str], ...] = (
+    ("Beginner", "hfqVf", "বাংলা", "`h` (`ব`), `f` (`া`), `q` (`ং`), `V` (`ল`)"),
+    ("Beginner", "lcM", "দেশ", "`l` (`দ`), `c` (`ে`), `M` (`শ`)"),
+    ("Beginner", "nxbfv", "সোনার", "`n` (`স`), `x` (`ো`), `b` (`ন`), `v` (`র`)"),
+    ("Intermediate", "HfVxhfnf", "ভালোবাসা", "Shift `H` (`ভ`), `V` (`ল`), `x` (`ো`)"),
+    ("Intermediate", "hfqVflcMG", "বাংলাদেশ।", "Shift `G` emits Bengali Dari (`।`)"),
+    ("Intermediate", "nghfLDbkf", "স্বাধীনতা", "Link key `g` (`্`) builds `স্ব`, Shift `D` (`ী`)"),
+    ("Advanced", "hdugIfb", "বিজ্ঞান", "Link `g` + Shift `I` (`ঞ`) builds `জ্ঞ`"),
+    ("Advanced", "rzZfjtdn", "প্র্যাকটিস", "Built-in `z` (`্র`) + `Z` (`্য`) phalas"),
+    ("Master", "raKdhD FQgj jAm", "পৃথিবী অঙ্ক কর্ম", "`a` (`ৃ`), `Q` (`ঙ`), and built-in `A` (`র্` Reph)"),
+)
+
+
+def build_svgs(
+    word_count: int,
+    conjunct_count: int,
+    probhat_map: dict[str, str],
+    jatiya_map: dict[str, str],
+) -> dict[str, str]:
     logo_paths = load_logo_inner_paths()
     themes = extract_themes()
     return {
@@ -554,6 +918,34 @@ def build_svgs(word_count: int, conjunct_count: int) -> dict[str, str]:
         "themes-strip.svg": make_themes_strip(themes),
         "avro-keymap-dark.svg": make_avro_keymap("dark"),
         "avro-keymap-light.svg": make_avro_keymap("light"),
+        "probhat-keymap-dark.svg": make_fixed_keymap_svg(
+            "Probhat Fixed Layout (US QWERTY)",
+            "Link: / · ZWJ: ` · ZWNJ: \\ · Dari: . · Taka: $",
+            probhat_map,
+            "dark",
+            "Full 4-row Probhat Bengali keyboard layout diagram",
+        ),
+        "probhat-keymap-light.svg": make_fixed_keymap_svg(
+            "Probhat Fixed Layout (US QWERTY)",
+            "Link: / · ZWJ: ` · ZWNJ: \\ · Dari: . · Taka: $",
+            probhat_map,
+            "light",
+            "Full 4-row Probhat Bengali keyboard layout diagram",
+        ),
+        "jatiya-keymap-dark.svg": make_fixed_keymap_svg(
+            "National (Jatiya) Fixed Layout (US QWERTY)",
+            "Link: g · Reph: A · r-phala: z · y-phala: Z · Dari: G",
+            jatiya_map,
+            "dark",
+            "Full 4-row National Jatiya Bengali keyboard layout diagram",
+        ),
+        "jatiya-keymap-light.svg": make_fixed_keymap_svg(
+            "National (Jatiya) Fixed Layout (US QWERTY)",
+            "Link: g · Reph: A · r-phala: z · y-phala: Z · Dari: G",
+            jatiya_map,
+            "light",
+            "Full 4-row National Jatiya Bengali keyboard layout diagram",
+        ),
         "divider-dark.svg": make_divider("dark"),
         "divider-light.svg": make_divider("light"),
     }
@@ -645,14 +1037,24 @@ def compute_expected_docs() -> tuple[str, str, dict[str, str], dict[str, int]]:
     conjuncts = extract_conjuncts()
     suffixes = extract_suffix_count()
     emojis = extract_emoji_count()
+    probhat_map = extract_fixed_layout_map("probhat_map")
+    jatiya_map = extract_fixed_layout_map("jatiya_map")
 
-    svgs = build_svgs(words, len(conjuncts))
+    svgs = build_svgs(words, len(conjuncts), probhat_map, jatiya_map)
 
     en = README_EN.read_text(encoding="utf-8")
     en = replace_marker(en, "STATS", build_stats_en(words, layouts, len(conjuncts), emojis))
     en = replace_marker(en, "SCREENSHOTS", build_screenshots_block(bn=False))
     en = replace_marker(en, "SHORTCUTS", build_shortcuts_table(shortcuts))
     en = replace_marker(en, "CONJUNCTS", build_conjuncts_table(conjuncts))
+    en = replace_marker(en, "PROBHAT_KEYMAP", build_fixed_keymap_table(probhat_map))
+    en = replace_marker(
+        en, "PROBHAT_DRILLS", build_fixed_drills_table("Probhat", probhat_map, PROBHAT_DRILLS)
+    )
+    en = replace_marker(en, "JATIYA_KEYMAP", build_fixed_keymap_table(jatiya_map))
+    en = replace_marker(
+        en, "JATIYA_DRILLS", build_fixed_drills_table("Jatiya", jatiya_map, JATIYA_DRILLS)
+    )
     en = re.sub(
         r"Complete \d+ Built-In Irregular Shortcuts",
         f"Complete {len(shortcuts)} Built-In Irregular Shortcuts",

@@ -1,0 +1,285 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 326" width="960" height="326" role="img" aria-label="Full 4-row Probhat Bengali keyboard layout diagram">
+<defs><style>.prd-cn{fill:#161c26;stroke:#2c3648;stroke-width:1.1}.prd-vw{fill:#111e33;stroke:#3b82f6;stroke-width:1.1}.prd-lk{fill:#0d2621;stroke:#10b981;stroke-width:1.25}.prd-sg{fill:#251e12;stroke:#f59e0b;stroke-width:1.1}.prd-p{fill:#111827;stroke:#283244;stroke-width:1}.prd-a{font-family:'Cascadia Code', 'JetBrains Mono', 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;font-size:9.5px;fill:#94a3b8}.prd-n{font-family:'Noto Sans Bengali', 'Hind Siliguri', 'Nirmala UI', 'Kohinoor Bangla', 'Segoe UI', sans-serif;font-size:16px;font-weight:700;fill:#f3f4f6}.prd-s{font-family:'Noto Sans Bengali', 'Hind Siliguri', 'Nirmala UI', 'Kohinoor Bangla', 'Segoe UI', sans-serif;font-size:12px;font-weight:600;fill:#6ee7b7}.prd-m{font-family:'Segoe UI', 'Inter', -apple-system, BlinkMacSystemFont, 'Noto Sans Bengali', 'Nirmala UI', 'Kohinoor Bangla', sans-serif;font-size:10px;font-weight:600;fill:#64748b}</style></defs>
+<rect x="1" y="1" width="958" height="324" rx="18" fill="#0f141c" stroke="#283244" stroke-width="1.5"/>
+<text x="20" y="29" font-family="'Segoe UI', 'Inter', -apple-system, BlinkMacSystemFont, 'Noto Sans Bengali', 'Nirmala UI', 'Kohinoor Bangla', sans-serif" font-size="14" font-weight="700" fill="#f3f4f6">Probhat Fixed Layout (US QWERTY)</text>
+<text x="940" y="29" text-anchor="end" font-family="'Segoe UI', 'Inter', -apple-system, BlinkMacSystemFont, 'Noto Sans Bengali', 'Nirmala UI', 'Kohinoor Bangla', sans-serif" font-size="11.5" fill="#94a3b8">Link: / · ZWJ: ` · ZWNJ: \ · Dari: . · Taka: $</text>
+<g transform="translate(18,46)">
+<rect class="prd-lk" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="prd-a" x="6" y="13">`</text>
+<text class="prd-n" x="10" y="42" style="font-size:10.5px;fill:#f3f4f6">ZWJ</text>
+</g>
+<g transform="translate(84,46)">
+<rect class="prd-sg" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="prd-a" x="6" y="13">1</text>
+<text class="prd-n" x="10" y="42" style="font-size:16px;fill:#fcd34d">১</text>
+</g>
+<g transform="translate(150,46)">
+<rect class="prd-sg" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="prd-a" x="6" y="13">2</text>
+<text class="prd-n" x="10" y="42" style="font-size:16px;fill:#fcd34d">২</text>
+</g>
+<g transform="translate(216,46)">
+<rect class="prd-sg" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="prd-a" x="6" y="13">3</text>
+<text class="prd-n" x="10" y="42" style="font-size:16px;fill:#fcd34d">৩</text>
+</g>
+<g transform="translate(282,46)">
+<rect class="prd-sg" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="prd-a" x="6" y="13">4</text>
+<text class="prd-s" x="56" y="16" text-anchor="end" style="font-size:12px">৳</text>
+<text class="prd-n" x="10" y="42" style="font-size:16px;fill:#fcd34d">৪</text>
+</g>
+<g transform="translate(348,46)">
+<rect class="prd-sg" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="prd-a" x="6" y="13">5</text>
+<text class="prd-n" x="10" y="42" style="font-size:16px;fill:#fcd34d">৫</text>
+</g>
+<g transform="translate(414,46)">
+<rect class="prd-sg" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="prd-a" x="6" y="13">6</text>
+<text class="prd-n" x="10" y="42" style="font-size:16px;fill:#fcd34d">৬</text>
+</g>
+<g transform="translate(480,46)">
+<rect class="prd-sg" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="prd-a" x="6" y="13">7</text>
+<text class="prd-s" x="56" y="16" text-anchor="end" style="font-size:12px">ঞ</text>
+<text class="prd-n" x="10" y="42" style="font-size:16px;fill:#fcd34d">৭</text>
+</g>
+<g transform="translate(546,46)">
+<rect class="prd-sg" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="prd-a" x="6" y="13">8</text>
+<text class="prd-s" x="56" y="16" text-anchor="end" style="font-size:12px">ৎ</text>
+<text class="prd-n" x="10" y="42" style="font-size:16px;fill:#fcd34d">৮</text>
+</g>
+<g transform="translate(612,46)">
+<rect class="prd-sg" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="prd-a" x="6" y="13">9</text>
+<text class="prd-n" x="10" y="42" style="font-size:16px;fill:#fcd34d">৯</text>
+</g>
+<g transform="translate(678,46)">
+<rect class="prd-sg" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="prd-a" x="6" y="13">0</text>
+<text class="prd-n" x="10" y="42" style="font-size:16px;fill:#fcd34d">০</text>
+</g>
+<g transform="translate(744,46)">
+<rect class="prd-cn" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="prd-a" x="6" y="13">-</text>
+</g>
+<g transform="translate(810,46)">
+<rect class="prd-cn" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="prd-a" x="6" y="13">=</text>
+</g>
+<rect class="prd-p" x="876" y="46" width="64" height="54" rx="7"/><text class="prd-m" x="908.0" y="77" text-anchor="middle">⌫</text>
+<rect class="prd-p" x="18" y="106" width="34" height="54" rx="7"/><text class="prd-m" x="35.0" y="137" text-anchor="middle">Tab</text>
+<g transform="translate(56,106)">
+<rect class="prd-cn" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="prd-a" x="6" y="13">q</text>
+<text class="prd-s" x="56" y="16" text-anchor="end" style="font-size:12px">ধ</text>
+<text class="prd-n" x="10" y="42" style="font-size:16px;fill:#f3f4f6">দ</text>
+</g>
+<g transform="translate(122,106)">
+<rect class="prd-vw" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="prd-a" x="6" y="13">w</text>
+<text class="prd-s" x="56" y="16" text-anchor="end" style="font-size:12px">ঊ</text>
+<text class="prd-n" x="10" y="42" style="font-size:16px;fill:#93c5fd">ূ</text>
+</g>
+<g transform="translate(188,106)">
+<rect class="prd-vw" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="prd-a" x="6" y="13">e</text>
+<text class="prd-s" x="56" y="16" text-anchor="end" style="font-size:12px">ঈ</text>
+<text class="prd-n" x="10" y="42" style="font-size:16px;fill:#93c5fd">ী</text>
+</g>
+<g transform="translate(254,106)">
+<rect class="prd-cn" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="prd-a" x="6" y="13">r</text>
+<text class="prd-s" x="56" y="16" text-anchor="end" style="font-size:12px">ড়</text>
+<text class="prd-n" x="10" y="42" style="font-size:16px;fill:#f3f4f6">র</text>
+</g>
+<g transform="translate(320,106)">
+<rect class="prd-cn" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="prd-a" x="6" y="13">t</text>
+<text class="prd-s" x="56" y="16" text-anchor="end" style="font-size:12px">ঠ</text>
+<text class="prd-n" x="10" y="42" style="font-size:16px;fill:#f3f4f6">ট</text>
+</g>
+<g transform="translate(386,106)">
+<rect class="prd-vw" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="prd-a" x="6" y="13">y</text>
+<text class="prd-s" x="56" y="16" text-anchor="end" style="font-size:12px">ঐ</text>
+<text class="prd-n" x="10" y="42" style="font-size:16px;fill:#93c5fd">এ</text>
+</g>
+<g transform="translate(452,106)">
+<rect class="prd-vw" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="prd-a" x="6" y="13">u</text>
+<text class="prd-s" x="56" y="16" text-anchor="end" style="font-size:12px">উ</text>
+<text class="prd-n" x="10" y="42" style="font-size:16px;fill:#93c5fd">ু</text>
+</g>
+<g transform="translate(518,106)">
+<rect class="prd-vw" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="prd-a" x="6" y="13">i</text>
+<text class="prd-s" x="56" y="16" text-anchor="end" style="font-size:12px">ই</text>
+<text class="prd-n" x="10" y="42" style="font-size:16px;fill:#93c5fd">ি</text>
+</g>
+<g transform="translate(584,106)">
+<rect class="prd-vw" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="prd-a" x="6" y="13">o</text>
+<text class="prd-s" x="56" y="16" text-anchor="end" style="font-size:12px">ঔ</text>
+<text class="prd-n" x="10" y="42" style="font-size:16px;fill:#93c5fd">ও</text>
+</g>
+<g transform="translate(650,106)">
+<rect class="prd-cn" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="prd-a" x="6" y="13">p</text>
+<text class="prd-s" x="56" y="16" text-anchor="end" style="font-size:12px">ফ</text>
+<text class="prd-n" x="10" y="42" style="font-size:16px;fill:#f3f4f6">প</text>
+</g>
+<g transform="translate(716,106)">
+<rect class="prd-vw" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="prd-a" x="6" y="13">[</text>
+<text class="prd-s" x="56" y="16" text-anchor="end" style="font-size:12px">ৈ</text>
+<text class="prd-n" x="10" y="42" style="font-size:16px;fill:#93c5fd">ে</text>
+</g>
+<g transform="translate(782,106)">
+<rect class="prd-vw" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="prd-a" x="6" y="13">]</text>
+<text class="prd-s" x="56" y="16" text-anchor="end" style="font-size:12px">ৌ</text>
+<text class="prd-n" x="10" y="42" style="font-size:16px;fill:#93c5fd">ো</text>
+</g>
+<g transform="translate(848,106)">
+<rect class="prd-lk" x="0" y="0" width="92" height="54" rx="7"/>
+<text class="prd-a" x="6" y="13">\</text>
+<text class="prd-s" x="86" y="16" text-anchor="end" style="font-size:12px">॥</text>
+<text class="prd-n" x="10" y="42" style="font-size:10.5px;fill:#f3f4f6">ZWNJ</text>
+</g>
+<rect class="prd-p" x="18" y="166" width="50" height="54" rx="7"/><text class="prd-m" x="43.0" y="197" text-anchor="middle">Caps</text>
+<g transform="translate(72,166)">
+<rect class="prd-vw" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="prd-a" x="6" y="13">a</text>
+<text class="prd-s" x="56" y="16" text-anchor="end" style="font-size:12px">অ</text>
+<text class="prd-n" x="10" y="42" style="font-size:16px;fill:#93c5fd">া</text>
+</g>
+<g transform="translate(138,166)">
+<rect class="prd-cn" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="prd-a" x="6" y="13">s</text>
+<text class="prd-s" x="56" y="16" text-anchor="end" style="font-size:12px">ষ</text>
+<text class="prd-n" x="10" y="42" style="font-size:16px;fill:#f3f4f6">স</text>
+</g>
+<g transform="translate(204,166)">
+<rect class="prd-cn" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="prd-a" x="6" y="13">d</text>
+<text class="prd-s" x="56" y="16" text-anchor="end" style="font-size:12px">ঢ</text>
+<text class="prd-n" x="10" y="42" style="font-size:16px;fill:#f3f4f6">ড</text>
+</g>
+<g transform="translate(270,166)">
+<rect class="prd-cn" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="prd-a" x="6" y="13">f</text>
+<text class="prd-s" x="56" y="16" text-anchor="end" style="font-size:12px">থ</text>
+<text class="prd-n" x="10" y="42" style="font-size:16px;fill:#f3f4f6">ত</text>
+</g>
+<g transform="translate(336,166)">
+<rect class="prd-cn" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="prd-a" x="6" y="13">g</text>
+<text class="prd-s" x="56" y="16" text-anchor="end" style="font-size:12px">ঘ</text>
+<text class="prd-n" x="10" y="42" style="font-size:16px;fill:#f3f4f6">গ</text>
+</g>
+<g transform="translate(402,166)">
+<rect class="prd-cn" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="prd-a" x="6" y="13">h</text>
+<text class="prd-s" x="56" y="16" text-anchor="end" style="font-size:12px">ঃ</text>
+<text class="prd-n" x="10" y="42" style="font-size:16px;fill:#f3f4f6">হ</text>
+</g>
+<g transform="translate(468,166)">
+<rect class="prd-cn" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="prd-a" x="6" y="13">j</text>
+<text class="prd-s" x="56" y="16" text-anchor="end" style="font-size:12px">ঝ</text>
+<text class="prd-n" x="10" y="42" style="font-size:16px;fill:#f3f4f6">জ</text>
+</g>
+<g transform="translate(534,166)">
+<rect class="prd-cn" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="prd-a" x="6" y="13">k</text>
+<text class="prd-s" x="56" y="16" text-anchor="end" style="font-size:12px">খ</text>
+<text class="prd-n" x="10" y="42" style="font-size:16px;fill:#f3f4f6">ক</text>
+</g>
+<g transform="translate(600,166)">
+<rect class="prd-cn" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="prd-a" x="6" y="13">l</text>
+<text class="prd-s" x="56" y="16" text-anchor="end" style="font-size:12px">ং</text>
+<text class="prd-n" x="10" y="42" style="font-size:16px;fill:#f3f4f6">ল</text>
+</g>
+<g transform="translate(666,166)">
+<rect class="prd-cn" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="prd-a" x="6" y="13">;</text>
+</g>
+<g transform="translate(732,166)">
+<rect class="prd-cn" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="prd-a" x="6" y="13">'</text>
+</g>
+<rect class="prd-p" x="798" y="166" width="142" height="54" rx="7"/><text class="prd-m" x="869.0" y="197" text-anchor="middle">Enter</text>
+<rect class="prd-p" x="18" y="226" width="82" height="54" rx="7"/><text class="prd-m" x="59.0" y="257" text-anchor="middle">Shift</text>
+<g transform="translate(104,226)">
+<rect class="prd-cn" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="prd-a" x="6" y="13">z</text>
+<text class="prd-s" x="56" y="16" text-anchor="end" style="font-size:12px">য</text>
+<text class="prd-n" x="10" y="42" style="font-size:16px;fill:#f3f4f6">য়</text>
+</g>
+<g transform="translate(170,226)">
+<rect class="prd-cn" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="prd-a" x="6" y="13">x</text>
+<text class="prd-s" x="56" y="16" text-anchor="end" style="font-size:12px">ঢ়</text>
+<text class="prd-n" x="10" y="42" style="font-size:16px;fill:#f3f4f6">শ</text>
+</g>
+<g transform="translate(236,226)">
+<rect class="prd-cn" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="prd-a" x="6" y="13">c</text>
+<text class="prd-s" x="56" y="16" text-anchor="end" style="font-size:12px">ছ</text>
+<text class="prd-n" x="10" y="42" style="font-size:16px;fill:#f3f4f6">চ</text>
+</g>
+<g transform="translate(302,226)">
+<rect class="prd-vw" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="prd-a" x="6" y="13">v</text>
+<text class="prd-s" x="56" y="16" text-anchor="end" style="font-size:12px">ঋ</text>
+<text class="prd-n" x="10" y="42" style="font-size:16px;fill:#93c5fd">আ</text>
+</g>
+<g transform="translate(368,226)">
+<rect class="prd-cn" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="prd-a" x="6" y="13">b</text>
+<text class="prd-s" x="56" y="16" text-anchor="end" style="font-size:12px">ভ</text>
+<text class="prd-n" x="10" y="42" style="font-size:16px;fill:#f3f4f6">ব</text>
+</g>
+<g transform="translate(434,226)">
+<rect class="prd-cn" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="prd-a" x="6" y="13">n</text>
+<text class="prd-s" x="56" y="16" text-anchor="end" style="font-size:12px">ণ</text>
+<text class="prd-n" x="10" y="42" style="font-size:16px;fill:#f3f4f6">ন</text>
+</g>
+<g transform="translate(500,226)">
+<rect class="prd-cn" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="prd-a" x="6" y="13">m</text>
+<text class="prd-s" x="56" y="16" text-anchor="end" style="font-size:12px">ঙ</text>
+<text class="prd-n" x="10" y="42" style="font-size:16px;fill:#f3f4f6">ম</text>
+</g>
+<g transform="translate(566,226)">
+<rect class="prd-cn" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="prd-a" x="6" y="13">,</text>
+<text class="prd-s" x="56" y="16" text-anchor="end" style="font-size:12px">ৃ</text>
+</g>
+<g transform="translate(632,226)">
+<rect class="prd-sg" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="prd-a" x="6" y="13">.</text>
+<text class="prd-s" x="56" y="16" text-anchor="end" style="font-size:12px">ঁ</text>
+<text class="prd-n" x="10" y="42" style="font-size:16px;fill:#fcd34d">।</text>
+</g>
+<g transform="translate(698,226)">
+<rect class="prd-lk" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="prd-a" x="6" y="13">/</text>
+<text class="prd-n" x="10" y="42" style="font-size:16px;fill:#f3f4f6">্</text>
+</g>
+<rect class="prd-p" x="764" y="226" width="176" height="54" rx="7"/><text class="prd-m" x="852.0" y="257" text-anchor="middle">Shift</text>
+<rect x="20" y="296" width="14" height="14" rx="4" fill="#111e33" stroke="#3b82f6" stroke-width="1.2"/>
+<text x="40" y="307" font-family="'Segoe UI', 'Inter', -apple-system, BlinkMacSystemFont, 'Noto Sans Bengali', 'Nirmala UI', 'Kohinoor Bangla', sans-serif" font-size="11" fill="#94a3b8">Vowel / Kar</text>
+<rect x="134" y="296" width="14" height="14" rx="4" fill="#161c26" stroke="#2c3648" stroke-width="1.2"/>
+<text x="154" y="307" font-family="'Segoe UI', 'Inter', -apple-system, BlinkMacSystemFont, 'Noto Sans Bengali', 'Nirmala UI', 'Kohinoor Bangla', sans-serif" font-size="11" fill="#94a3b8">Consonant</text>
+<rect x="238" y="296" width="14" height="14" rx="4" fill="#0d2621" stroke="#10b981" stroke-width="1.2"/>
+<text x="258" y="307" font-family="'Segoe UI', 'Inter', -apple-system, BlinkMacSystemFont, 'Noto Sans Bengali', 'Nirmala UI', 'Kohinoor Bangla', sans-serif" font-size="11" fill="#94a3b8">Hasanta / Reph / Phala / ZWJ / ZWNJ</text>
+<rect x="482" y="296" width="14" height="14" rx="4" fill="#251e12" stroke="#f59e0b" stroke-width="1.2"/>
+<text x="502" y="307" font-family="'Segoe UI', 'Inter', -apple-system, BlinkMacSystemFont, 'Noto Sans Bengali', 'Nirmala UI', 'Kohinoor Bangla', sans-serif" font-size="11" fill="#94a3b8">Digits / Signs / Punctuation</text>
+<text x="940" y="307" text-anchor="end" font-family="'Segoe UI', 'Inter', -apple-system, BlinkMacSystemFont, 'Noto Sans Bengali', 'Nirmala UI', 'Kohinoor Bangla', sans-serif" font-size="11" fill="#94a3b8">Bottom-left: Normal · Top-right: Shift · Strictly Unicode NFC</text>
+</svg>

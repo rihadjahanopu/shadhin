@@ -222,6 +222,7 @@ Shadhin is a native Bengali Input Method Engine (IME) and offline voice-dictatio
 - [Supported Platforms](#supported-platforms)
 - [Quick Start](#quick-start)
 - [Avro Phonetic Typing Guide](#avro-phonetic-typing-guide)
+- [Fixed Layout Guides: Probhat & Jatiya](#fixed-layout-guides-probhat--jatiya)
 - [Offline Voice Dictation](#offline-voice-dictation)
 - [Desktop Companion & Smart Tools](#desktop-companion--smart-tools)
 - [Architecture](#architecture)
@@ -795,6 +796,476 @@ Try typing these inside **Settings → Avro Guide** (Live Try-It Bar with green 
 | Advanced | `swadhinota O bishwobiddaloy shongskriti.` | `স্বাধীনতা ও বিশ্ববিদ্যালয় সংস্কৃতি।` | `O`, `w`, `shw`, multi-conjuncts |
 | Advanced | `brZanD ebong prZakTis dorkar.` | `ব্র্যান্ড এবং প্র্যাকটিস দরকার।` | r-phala + `Z` (without ZWJ) |
 | Master | `lokkhmi, byakti, debjani O deb,,jani.` | `লক্ষ্মী, ব্যক্তি, দেবযানী ও দেব্জানি।` | Triple conjunct, shortcuts, `O`, explicit `,,` |
+
+</details>
+
+<p align="right"><sub><a href="#shadhin">↑ Back to top</a></sub></p>
+
+---
+
+## Fixed Layout Guides: Probhat & Jatiya
+
+Prefer fixed touch-typing positions instead of phonetic spelling? Shadhin ships **6 fixed Unicode NFC layouts** directly inside `core/bangla-core/src/layout/mod.rs`—every keystroke outputs clean Unicode NFC (`ড়`/`ঢ়`/`য়`, never legacy ANSI). Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>L</kbd> to cycle enabled layouts anytime, or open the interactive **Layout Viewer** from the Floating Top Bar / system tray to preview every Normal & Shift keycap live.
+
+### Probhat vs. National (Jatiya) at a Glance
+
+| Feature | Probhat | National (Jatiya) |
+| --- | --- | --- |
+| **Best for** | Cross-platform touch typing with direct vowel keys | Bangladesh Computer Council (BCC) standard keyboards |
+| **Link / Hasanta (`্`)** | `/` | `g` |
+| **Reph (`র্`) & Phalas (`্র` / `্য`)** | Composed via `r`+`/` or `/`+`r`/`Z` | Built-in single keys: `A` (`র্`), `z` (`্র`), `Z` (`্য`) |
+| **Independent Vowels** | Dedicated keys (`A`, `v`, `I`, `E`, `U`, `W`, `V`, `y`, `Y`, `o`, `O`) | `F` (`অ`) + kars *(see tip below)* |
+| **Dari (`।`) / Double Dari (`॥`)** | `.` (`।`) · `<code>&#124;</code>` (`॥`) | Shift `G` (`।`) |
+| **ZWJ / ZWNJ / Taka (`৳`)** | `<code>&#96;</code>` (`ZWJ`) · `<code>&#92;</code>` (`ZWNJ`) · `$` (`৳`) | Digits `0`–`9` → `০`–`৯` |
+
+> [!TIP]
+> **Fixed Layout Settings (`Settings → Fixed Layouts`):**
+>
+> - **`modern_kar_reorder`** *(default `true`)*: Type consonants before kars in logical Unicode order (`k`+`i` → `কি`). Turn **`false`** for classic visual pre-base kar typing (`ি`, `ে`, `ৈ` typed immediately before a consonant swap into canonical NFC automatically).
+> - **`fix_chandrabindu`** *(default `true`)*: When `modern_kar_reorder` is `false`, keeps `ঁ` properly ordered after a reordered pre-base kar.
+> - **`bengali_numpad`** *(default `true`)*: Outputs Bengali digits `০`–`৯` while `NumeralMode::Bengali` is active (toggle anytime via the Top Bar **`১২`/`12`** button).
+> - `fixed.auto_vowel_forming` and `fixed.old_style_reph` are persisted in `config.ini` for forward compatibility and are not yet applied to fixed-layout keystrokes in `engine/mod.rs`.
+
+---
+
+### Probhat Layout Guide
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="data/assets/probhat-keymap-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="data/assets/probhat-keymap-light.svg">
+    <img src="data/assets/probhat-keymap-dark.svg" alt="Full 4-row Probhat Bengali keyboard layout diagram" width="100%">
+  </picture>
+</p>
+
+#### Step 1 — Your First 5 Words (Probhat)
+
+| Keys | Output | What You Just Learned |
+| --- | :---: | --- |
+| `vmi` | `আমি` | `v` → `আ`, `m` → `ম`, `i` → `ি` |
+| `baLla` | `বাংলা` | Shift `L` emits `ং` (`অনুস্বার`) |
+| `q[x` | `দেশ` | `q` → `দ`, `[` → `ে`, `x` → `শ` |
+| `Bal]basa` | `ভালোবাসা` | Shift `B` → `ভ`, `]` → `ো` |
+| `hTa*` | `হঠাৎ` | Shift `T` → `ঠ`, Shift `*` → `ৎ` |
+
+#### Step 2 — Conjuncts (`যুক্তাক্ষর`), ZWJ/ZWNJ & Special Signs (Probhat)
+
+| Goal | Keys | Output | Explanation |
+| --- | --- | :---: | --- |
+| Standard conjunct (`স্ব`) | `s/b` | `স্ব` | `/` inserts Hasanta (`্`) between consonants |
+| Complex conjunct (`জ্ঞ`) | `j/&` | `জ্ঞ` | Shift `&` emits `ঞ` |
+| Reph (`অর্ক`) | `Ar/k` | `অর্ক` | `r` + `/` + `k` renders Reph cleanly in Unicode |
+| Explicit `র‍্যাব` (not Reph) | <code>r&#96;/Zab</code> | `র‍্যাব` | Backtick inserts `ZWJ` (`U+200D`) before `/`+`Z` |
+| Prevent ligature join | <code>&#92;</code> | `ZWNJ` | Backslash inserts `ZWNJ` (`U+200C`) |
+| Ri-kar (`ৃ`) / Chandrabindu (`ঁ`) | `<` / `>` | `ৃ` / `ঁ` | `k<S` → `কৃষ` · `ca>q` → `চাঁদ` |
+| Visarga (`ঃ`) / Khanda-Ta (`ৎ`) | `H` / `*` | `ঃ` / `ৎ` | `quHK` → `দুঃখ` · `hTa*` → `হঠাৎ` |
+| Dari (`।`) / Double Dari (`॥`) / Taka (`৳`) | `.` / <code>&#124;</code> / `$` | `।` / `॥` / `৳` | `$500` → `৳৫০০` |
+
+<details>
+<summary>Complete Probhat Key Reference (Auto-Generated from layout/mod.rs)</summary>
+
+<!-- AUTO:PROBHAT_KEYMAP:START -->
+| Row | Key | Normal | Shift Key | Shift | Notes |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| Row 0 (Numbers) | <code>&#96;</code> | `ZWJ` *(U+200D)* | — | — | Joiner (e.g. র‍্যাব) |
+| Row 0 (Numbers) | `1` | `১` | — | — | Bengali digit |
+| Row 0 (Numbers) | `2` | `২` | — | — | Bengali digit |
+| Row 0 (Numbers) | `3` | `৩` | — | — | Bengali digit |
+| Row 0 (Numbers) | `4` | `৪` | `$` | `৳` | Taka symbol, Bengali digit |
+| Row 0 (Numbers) | `5` | `৫` | — | — | Bengali digit |
+| Row 0 (Numbers) | `6` | `৬` | — | — | Bengali digit |
+| Row 0 (Numbers) | `7` | `৭` | `&` | `ঞ` | Bengali digit |
+| Row 0 (Numbers) | `8` | `৮` | `*` | `ৎ` | Bengali digit |
+| Row 0 (Numbers) | `9` | `৯` | — | — | Bengali digit |
+| Row 0 (Numbers) | `0` | `০` | — | — | Bengali digit |
+| Row 1 (Top) | `q` | `দ` | `Q` | `ধ` | — |
+| Row 1 (Top) | `w` | `ূ` | `W` | `ঊ` | — |
+| Row 1 (Top) | `e` | `ী` | `E` | `ঈ` | — |
+| Row 1 (Top) | `r` | `র` | `R` | `ড়` | — |
+| Row 1 (Top) | `t` | `ট` | `T` | `ঠ` | — |
+| Row 1 (Top) | `y` | `এ` | `Y` | `ঐ` | — |
+| Row 1 (Top) | `u` | `ু` | `U` | `উ` | — |
+| Row 1 (Top) | `i` | `ি` | `I` | `ই` | — |
+| Row 1 (Top) | `o` | `ও` | `O` | `ঔ` | — |
+| Row 1 (Top) | `p` | `প` | `P` | `ফ` | — |
+| Row 1 (Top) | `[` | `ে` | `{` | `ৈ` | — |
+| Row 1 (Top) | `]` | `ো` | `}` | `ৌ` | — |
+| Row 1 (Top) | <code>&#92;</code> | `ZWNJ` *(U+200C)* | <code>&#124;</code> | `॥` | Non-joiner, Double Dari |
+| Row 2 (Home) | `a` | `া` | `A` | `অ` | — |
+| Row 2 (Home) | `s` | `স` | `S` | `ষ` | — |
+| Row 2 (Home) | `d` | `ড` | `D` | `ঢ` | — |
+| Row 2 (Home) | `f` | `ত` | `F` | `থ` | — |
+| Row 2 (Home) | `g` | `গ` | `G` | `ঘ` | — |
+| Row 2 (Home) | `h` | `হ` | `H` | `ঃ` | — |
+| Row 2 (Home) | `j` | `জ` | `J` | `ঝ` | — |
+| Row 2 (Home) | `k` | `ক` | `K` | `খ` | — |
+| Row 2 (Home) | `l` | `ল` | `L` | `ং` | — |
+| Row 3 (Bottom) | `z` | `য়` | `Z` | `য` | — |
+| Row 3 (Bottom) | `x` | `শ` | `X` | `ঢ়` | — |
+| Row 3 (Bottom) | `c` | `চ` | `C` | `ছ` | — |
+| Row 3 (Bottom) | `v` | `আ` | `V` | `ঋ` | — |
+| Row 3 (Bottom) | `b` | `ব` | `B` | `ভ` | — |
+| Row 3 (Bottom) | `n` | `ন` | `N` | `ণ` | — |
+| Row 3 (Bottom) | `m` | `ম` | `M` | `ঙ` | — |
+| Row 3 (Bottom) | `,` | — | `<` | `ৃ` | — |
+| Row 3 (Bottom) | `.` | `।` | `>` | `ঁ` | Bengali Dari |
+| Row 3 (Bottom) | `/` | `্` *(Hasanta / Link)* | — | — | Conjunct linker |
+<!-- AUTO:PROBHAT_KEYMAP:END -->
+
+</details>
+
+<details>
+<summary>Probhat Practice Drills — Beginner to Master (Auto-Verified)</summary>
+
+<!-- AUTO:PROBHAT_DRILLS:START -->
+| Level | Exact Key Sequence | Expected Output | Skill Practiced |
+| :---: | --- | :---: | --- |
+| Beginner | `vmi` | `আমি` | Independent `v` (`আ`) + `m` + `i` (`ি`) |
+| Beginner | `baLlaq[x` | `বাংলাদেশ` | `L` (`ং`), `[` (`ে`), `x` (`শ`) |
+| Beginner | `vmar s]nar baLla.` | `আমার সোনার বাংলা।` | `]` (`ো`) + `.` (`।`) |
+| Intermediate | `Bal]basa` | `ভালোবাসা` | Shift `B` (`ভ`) + `]` (`ো`) |
+| Intermediate | `s/baQenfa` | `স্বাধীনতা` | Conjunct `s/b` (`স্ব`), `Q` (`ধ`), `e` (`ী`) |
+| Intermediate | `ca>q quHK hTa*` | `চাঁদ দুঃখ হঠাৎ` | `>` (`ঁ`), `H` (`ঃ`), `*` (`ৎ`) |
+| Advanced | `bij/&an` | `বিজ্ঞান` | Conjunct `j/&` (`জ্ঞ`) using Shift `&` (`ঞ`) |
+| Advanced | `bix/bbiq/Zalz` | `বিশ্ববিদ্যালয়` | Multiple conjuncts + `Z` (`য`) vs `z` (`য়`) |
+| Master | <code>r`/Zab $500</code> | `র‍্যাব ৳৫০০` | ZWJ (<code>&#96;</code>) for `র‍্য` + Taka `$` + digits |
+<!-- AUTO:PROBHAT_DRILLS:END -->
+
+</details>
+
+---
+
+### National (Jatiya) Layout Guide
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="data/assets/jatiya-keymap-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="data/assets/jatiya-keymap-light.svg">
+    <img src="data/assets/jatiya-keymap-dark.svg" alt="Full 4-row National Jatiya Bengali keyboard layout diagram" width="100%">
+  </picture>
+</p>
+
+#### Step 1 — Your First 5 Words (Jatiya)
+
+| Keys | Output | What You Just Learned |
+| --- | :---: | --- |
+| `hfqVf` | `বাংলা` | `h` → `ব`, `f` → `া`, `q` → `ং`, `V` → `ল` |
+| `lcM` | `দেশ` | `l` → `দ`, `c` → `ে`, `M` → `শ` |
+| `nxbfv` | `সোনার` | `n` → `স`, `x` → `ো`, `b` → `ন`, `v` → `র` |
+| `HfVxhfnf` | `ভালোবাসা` | Shift `H` → `ভ`, `V` → `ল`, `x` → `ো` |
+| `hfqVflcMG` | `বাংলাদেশ।` | Shift `G` emits Bengali Dari (`।`) |
+
+#### Step 2 — Link Key (`g`), Built-in Phalas (`z`/`Z`/`A`) & Kar Cluster (Jatiya)
+
+| Category | Key(s) | Output | Quick Example |
+| --- | :---: | :---: | --- |
+| **Hasanta / Link** | `g` | `্` | `ngh` → `স্ব` · `hdugIfb` → `বিজ্ঞান` |
+| **Built-in Reph** | `A` | `র্` | `jAm` → `কর্ম` *(logical order before consonant)* |
+| **Built-in r-phala** | `z` | `্র` | `rzZ` → `প্র্য` (`rzZfjtdn` → `প্র্যাকটিস`) |
+| **Built-in y-phala** | `Z` | `্য` | `hZf` → `ব্যা` |
+| **Kars (`কার`)** | `f` `d` `D` `s` `S` `a` `c` `C` `x` `X` | `া` `ি` `ী` `ু` `ূ` `ৃ` `ে` `ৈ` `ো` `ৌ` | `raKdhD` → `পৃথিবী` |
+| **Independent `অ` & Dari** | `F` / `G` | `অ` / `।` | `FQgj` → `অঙ্ক` |
+
+> [!NOTE]
+> **Vowel & UniJoy Tip:** In `jatiya_map`, `F` maps to `অ` and `f/d/D/s/S/a/c/C/x/X` map to dependent kars directly (so typing `Ff` outputs `অা`, two codepoints, while `fixed.auto_vowel_forming` is not yet active for fixed layouts). For single-key independent vowels (`আ`, `ই`, `ঈ`, `উ`, `ঊ`, `এ`, `ও`), try **Probhat** or **Avro Phonetic**. Coming from **Bijoy**? Try Shadhin's **UniJoy (Unicode)** layout—it shares the exact same letter/kar positions as Jatiya and adds `&` (`ঁ`), `:` (`ঃ`), <code>&#124;</code> (`ৎ`), and `$` (`৳`).
+
+<details>
+<summary>Complete National (Jatiya) Key Reference (Auto-Generated from layout/mod.rs)</summary>
+
+<!-- AUTO:JATIYA_KEYMAP:START -->
+| Row | Key | Normal | Shift Key | Shift | Notes |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| Row 0 (Numbers) | `1` | `১` | — | — | Bengali digit |
+| Row 0 (Numbers) | `2` | `২` | — | — | Bengali digit |
+| Row 0 (Numbers) | `3` | `৩` | — | — | Bengali digit |
+| Row 0 (Numbers) | `4` | `৪` | — | — | Bengali digit |
+| Row 0 (Numbers) | `5` | `৫` | — | — | Bengali digit |
+| Row 0 (Numbers) | `6` | `৬` | — | — | Bengali digit |
+| Row 0 (Numbers) | `7` | `৭` | — | — | Bengali digit |
+| Row 0 (Numbers) | `8` | `৮` | — | — | Bengali digit |
+| Row 0 (Numbers) | `9` | `৯` | — | — | Bengali digit |
+| Row 0 (Numbers) | `0` | `০` | — | — | Bengali digit |
+| Row 1 (Top) | `q` | `ং` | `Q` | `ঙ` | — |
+| Row 1 (Top) | `w` | `য` | `W` | `য়` | — |
+| Row 1 (Top) | `e` | `ড` | `E` | `ঢ` | — |
+| Row 1 (Top) | `r` | `প` | `R` | `ফ` | — |
+| Row 1 (Top) | `t` | `ট` | `T` | `ঠ` | — |
+| Row 1 (Top) | `y` | `চ` | `Y` | `ছ` | — |
+| Row 1 (Top) | `u` | `জ` | `U` | `ঝ` | — |
+| Row 1 (Top) | `i` | `হ` | `I` | `ঞ` | — |
+| Row 1 (Top) | `o` | `গ` | `O` | `ঘ` | — |
+| Row 1 (Top) | `p` | `ড়` | `P` | `ঢ়` | — |
+| Row 2 (Home) | `a` | `ৃ` | `A` | `র্` *(Reph)* | Built-in Reph |
+| Row 2 (Home) | `s` | `ু` | `S` | `ূ` | — |
+| Row 2 (Home) | `d` | `ি` | `D` | `ী` | — |
+| Row 2 (Home) | `f` | `া` | `F` | `অ` | — |
+| Row 2 (Home) | `g` | `্` *(Hasanta / Link)* | `G` | `।` | Conjunct linker, Bengali Dari |
+| Row 2 (Home) | `h` | `ব` | `H` | `ভ` | — |
+| Row 2 (Home) | `j` | `ক` | `J` | `খ` | — |
+| Row 2 (Home) | `k` | `ত` | `K` | `থ` | — |
+| Row 2 (Home) | `l` | `দ` | `L` | `ধ` | — |
+| Row 3 (Bottom) | `z` | `্র` *(r-phala)* | `Z` | `্য` *(y-phala)* | Built-in r-phala, Built-in y-phala |
+| Row 3 (Bottom) | `x` | `ো` | `X` | `ৌ` | — |
+| Row 3 (Bottom) | `c` | `ে` | `C` | `ৈ` | — |
+| Row 3 (Bottom) | `v` | `র` | `V` | `ল` | — |
+| Row 3 (Bottom) | `b` | `ন` | `B` | `ণ` | — |
+| Row 3 (Bottom) | `n` | `স` | `N` | `ষ` | — |
+| Row 3 (Bottom) | `m` | `ম` | `M` | `শ` | — |
+<!-- AUTO:JATIYA_KEYMAP:END -->
+
+</details>
+
+<details>
+<summary>National (Jatiya) Practice Drills — Beginner to Master (Auto-Verified)</summary>
+
+<!-- AUTO:JATIYA_DRILLS:START -->
+| Level | Exact Key Sequence | Expected Output | Skill Practiced |
+| :---: | --- | :---: | --- |
+| Beginner | `hfqVf` | `বাংলা` | `h` (`ব`), `f` (`া`), `q` (`ং`), `V` (`ল`) |
+| Beginner | `lcM` | `দেশ` | `l` (`দ`), `c` (`ে`), `M` (`শ`) |
+| Beginner | `nxbfv` | `সোনার` | `n` (`স`), `x` (`ো`), `b` (`ন`), `v` (`র`) |
+| Intermediate | `HfVxhfnf` | `ভালোবাসা` | Shift `H` (`ভ`), `V` (`ল`), `x` (`ো`) |
+| Intermediate | `hfqVflcMG` | `বাংলাদেশ।` | Shift `G` emits Bengali Dari (`।`) |
+| Intermediate | `nghfLDbkf` | `স্বাধীনতা` | Link key `g` (`্`) builds `স্ব`, Shift `D` (`ী`) |
+| Advanced | `hdugIfb` | `বিজ্ঞান` | Link `g` + Shift `I` (`ঞ`) builds `জ্ঞ` |
+| Advanced | `rzZfjtdn` | `প্র্যাকটিস` | Built-in `z` (`্র`) + `Z` (`্য`) phalas |
+| Master | `raKdhD FQgj jAm` | `পৃথিবী অঙ্ক কর্ম` | `a` (`ৃ`), `Q` (`ঙ`), and built-in `A` (`র্` Reph) |
+<!-- AUTO:JATIYA_DRILLS:END -->
+
+</details>
+
+<p align="right"><sub><a href="#shadhin">↑ Back to top</a></sub></p>
+
+---
+
+## Fixed Layout Guides: Probhat & Jatiya
+
+Prefer fixed touch-typing positions instead of phonetic spelling? Shadhin ships **6 fixed Unicode NFC layouts** directly inside `core/bangla-core/src/layout/mod.rs`—every keystroke outputs clean Unicode NFC (`ড়`/`ঢ়`/`য়`, never legacy ANSI). Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>L</kbd> to cycle enabled layouts anytime, or open the interactive **Layout Viewer** from the Floating Top Bar / system tray to preview every Normal & Shift keycap live.
+
+### Probhat vs. National (Jatiya) at a Glance
+
+| Feature | Probhat | National (Jatiya) |
+| --- | --- | --- |
+| **Best for** | Cross-platform touch typing with direct vowel keys | Bangladesh Computer Council (BCC) standard keyboards |
+| **Link / Hasanta (`্`)** | `/` | `g` |
+| **Reph (`র্`) & Phalas (`্র` / `্য`)** | Composed via `r`+`/` or `/`+`r`/`Z` | Built-in single keys: `A` (`র্`), `z` (`্র`), `Z` (`্য`) |
+| **Independent Vowels** | Dedicated keys (`A`, `v`, `I`, `E`, `U`, `W`, `V`, `y`, `Y`, `o`, `O`) | `F` (`অ`) + kars *(see tip below)* |
+| **Dari (`।`) / Double Dari (`॥`)** | `.` (`।`) · `<code>&#124;</code>` (`॥`) | Shift `G` (`।`) |
+| **ZWJ / ZWNJ / Taka (`৳`)** | `<code>&#96;</code>` (`ZWJ`) · `<code>&#92;</code>` (`ZWNJ`) · `$` (`৳`) | Digits `0`–`9` → `০`–`৯` |
+
+> [!TIP]
+> **Fixed Layout Settings (`Settings → Fixed Layouts`):**
+>
+> - **`modern_kar_reorder`** *(default `true`)*: Type consonants before kars in logical Unicode order (`k`+`i` → `কি`). Turn **`false`** for classic visual pre-base kar typing (`ি`, `ে`, `ৈ` typed immediately before a consonant swap into canonical NFC automatically).
+> - **`fix_chandrabindu`** *(default `true`)*: When `modern_kar_reorder` is `false`, keeps `ঁ` properly ordered after a reordered pre-base kar.
+> - **`bengali_numpad`** *(default `true`)*: Outputs Bengali digits `০`–`৯` while `NumeralMode::Bengali` is active (toggle anytime via the Top Bar **`১২`/`12`** button).
+> - `fixed.auto_vowel_forming` and `fixed.old_style_reph` are persisted in `config.ini` for forward compatibility and are not yet applied to fixed-layout keystrokes in `engine/mod.rs`.
+
+---
+
+### Probhat Layout Guide
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="data/assets/probhat-keymap-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="data/assets/probhat-keymap-light.svg">
+    <img src="data/assets/probhat-keymap-dark.svg" alt="Full 4-row Probhat Bengali keyboard layout diagram" width="100%">
+  </picture>
+</p>
+
+#### Step 1 — Your First 5 Words (Probhat)
+
+| Keys | Output | What You Just Learned |
+| --- | :---: | --- |
+| `vmi` | `আমি` | `v` → `আ`, `m` → `ম`, `i` → `ি` |
+| `baLla` | `বাংলা` | Shift `L` emits `ং` (`অনুস্বার`) |
+| `q[x` | `দেশ` | `q` → `দ`, `[` → `ে`, `x` → `শ` |
+| `Bal]basa` | `ভালোবাসা` | Shift `B` → `ভ`, `]` → `ো` |
+| `hTa*` | `হঠাৎ` | Shift `T` → `ঠ`, Shift `*` → `ৎ` |
+
+#### Step 2 — Conjuncts (`যুক্তাক্ষর`), ZWJ/ZWNJ & Special Signs (Probhat)
+
+| Goal | Keys | Output | Explanation |
+| --- | --- | :---: | --- |
+| Standard conjunct (`স্ব`) | `s/b` | `স্ব` | `/` inserts Hasanta (`্`) between consonants |
+| Complex conjunct (`জ্ঞ`) | `j/&` | `জ্ঞ` | Shift `&` emits `ঞ` |
+| Reph (`অর্ক`) | `Ar/k` | `অর্ক` | `r` + `/` + `k` renders Reph cleanly in Unicode |
+| Explicit `র‍্যাব` (not Reph) | <code>r&#96;/Zab</code> | `র‍্যাব` | Backtick inserts `ZWJ` (`U+200D`) before `/`+`Z` |
+| Prevent ligature join | <code>&#92;</code> | `ZWNJ` | Backslash inserts `ZWNJ` (`U+200C`) |
+| Ri-kar (`ৃ`) / Chandrabindu (`ঁ`) | `<` / `>` | `ৃ` / `ঁ` | `k<S` → `কৃষ` · `ca>q` → `চাঁদ` |
+| Visarga (`ঃ`) / Khanda-Ta (`ৎ`) | `H` / `*` | `ঃ` / `ৎ` | `quHK` → `দুঃখ` · `hTa*` → `হঠাৎ` |
+| Dari (`।`) / Double Dari (`॥`) / Taka (`৳`) | `.` / <code>&#124;</code> / `$` | `।` / `॥` / `৳` | `$500` → `৳৫০০` |
+
+<details>
+<summary>Complete Probhat Key Reference (Auto-Generated from layout/mod.rs)</summary>
+
+<!-- AUTO:PROBHAT_KEYMAP:START -->
+| Row | Key | Normal | Shift Key | Shift | Notes |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| Row 0 (Numbers) | <code>&#96;</code> | `ZWJ` *(U+200D)* | — | — | Joiner (e.g. র‍্যাব) |
+| Row 0 (Numbers) | `1` | `১` | — | — | Bengali digit |
+| Row 0 (Numbers) | `2` | `২` | — | — | Bengali digit |
+| Row 0 (Numbers) | `3` | `৩` | — | — | Bengali digit |
+| Row 0 (Numbers) | `4` | `৪` | `$` | `৳` | Taka symbol, Bengali digit |
+| Row 0 (Numbers) | `5` | `৫` | — | — | Bengali digit |
+| Row 0 (Numbers) | `6` | `৬` | — | — | Bengali digit |
+| Row 0 (Numbers) | `7` | `৭` | `&` | `ঞ` | Bengali digit |
+| Row 0 (Numbers) | `8` | `৮` | `*` | `ৎ` | Bengali digit |
+| Row 0 (Numbers) | `9` | `৯` | — | — | Bengali digit |
+| Row 0 (Numbers) | `0` | `০` | — | — | Bengali digit |
+| Row 1 (Top) | `q` | `দ` | `Q` | `ধ` | — |
+| Row 1 (Top) | `w` | `ূ` | `W` | `ঊ` | — |
+| Row 1 (Top) | `e` | `ী` | `E` | `ঈ` | — |
+| Row 1 (Top) | `r` | `র` | `R` | `ড়` | — |
+| Row 1 (Top) | `t` | `ট` | `T` | `ঠ` | — |
+| Row 1 (Top) | `y` | `এ` | `Y` | `ঐ` | — |
+| Row 1 (Top) | `u` | `ু` | `U` | `উ` | — |
+| Row 1 (Top) | `i` | `ি` | `I` | `ই` | — |
+| Row 1 (Top) | `o` | `ও` | `O` | `ঔ` | — |
+| Row 1 (Top) | `p` | `প` | `P` | `ফ` | — |
+| Row 1 (Top) | `[` | `ে` | `{` | `ৈ` | — |
+| Row 1 (Top) | `]` | `ো` | `}` | `ৌ` | — |
+| Row 1 (Top) | <code>&#92;</code> | `ZWNJ` *(U+200C)* | <code>&#124;</code> | `॥` | Non-joiner, Double Dari |
+| Row 2 (Home) | `a` | `া` | `A` | `অ` | — |
+| Row 2 (Home) | `s` | `স` | `S` | `ষ` | — |
+| Row 2 (Home) | `d` | `ড` | `D` | `ঢ` | — |
+| Row 2 (Home) | `f` | `ত` | `F` | `থ` | — |
+| Row 2 (Home) | `g` | `গ` | `G` | `ঘ` | — |
+| Row 2 (Home) | `h` | `হ` | `H` | `ঃ` | — |
+| Row 2 (Home) | `j` | `জ` | `J` | `ঝ` | — |
+| Row 2 (Home) | `k` | `ক` | `K` | `খ` | — |
+| Row 2 (Home) | `l` | `ল` | `L` | `ং` | — |
+| Row 3 (Bottom) | `z` | `য়` | `Z` | `য` | — |
+| Row 3 (Bottom) | `x` | `শ` | `X` | `ঢ়` | — |
+| Row 3 (Bottom) | `c` | `চ` | `C` | `ছ` | — |
+| Row 3 (Bottom) | `v` | `আ` | `V` | `ঋ` | — |
+| Row 3 (Bottom) | `b` | `ব` | `B` | `ভ` | — |
+| Row 3 (Bottom) | `n` | `ন` | `N` | `ণ` | — |
+| Row 3 (Bottom) | `m` | `ম` | `M` | `ঙ` | — |
+| Row 3 (Bottom) | `,` | — | `<` | `ৃ` | Bengali digit |
+| Row 3 (Bottom) | `.` | `।` | `>` | `ঁ` | Bengali Dari |
+| Row 3 (Bottom) | `/` | `্` *(Hasanta / Link)* | — | — | Conjunct linker |
+<!-- AUTO:PROBHAT_KEYMAP:END -->
+
+</details>
+
+<details>
+<summary>Probhat Practice Drills — Beginner to Master (Auto-Verified)</summary>
+
+<!-- AUTO:PROBHAT_DRILLS:START -->
+| Level | Exact Key Sequence | Expected Output | Skill Practiced |
+| :---: | --- | :---: | --- |
+| Beginner | `vmi` | `আমি` | Independent `v` (`আ`) + `m` + `i` (`ি`) |
+| Beginner | `baLlaq[x` | `বাংলাদেশ` | `L` (`ং`), `[` (`ে`), `x` (`শ`) |
+| Beginner | `vmar s]nar baLla.` | `আমার সোনার বাংলা।` | `]` (`ো`) + `.` (`।`) |
+| Intermediate | `Bal]basa` | `ভালোবাসা` | Shift `B` (`ভ`) + `]` (`ো`) |
+| Intermediate | `s/baQenfa` | `স্বাধীনতা` | Conjunct `s/b` (`স্ব`), `Q` (`ধ`), `e` (`ী`) |
+| Intermediate | `ca>q quHK hTa*` | `চাঁদ দুঃখ হঠাৎ` | `>` (`ঁ`), `H` (`ঃ`), `*` (`ৎ`) |
+| Advanced | `bij/&an` | `বিজ্ঞান` | Conjunct `j/&` (`জ্ঞ`) using Shift `&` (`ঞ`) |
+| Advanced | `bix/bbiq/Zalz` | `বিশ্ববিদ্যালয়` | Multiple conjuncts + `Z` (`য`) vs `z` (`য়`) |
+| Master | <code>r`/Zab $500</code> | `র‍্যাব ৳৫০০` | ZWJ (<code>&#96;</code>) for `র‍্য` + Taka `$` + digits |
+<!-- AUTO:PROBHAT_DRILLS:END -->
+
+</details>
+
+---
+
+### National (Jatiya) Layout Guide
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="data/assets/jatiya-keymap-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="data/assets/jatiya-keymap-light.svg">
+    <img src="data/assets/jatiya-keymap-dark.svg" alt="Full 4-row National Jatiya Bengali keyboard layout diagram" width="100%">
+  </picture>
+</p>
+
+#### Step 1 — Your First 5 Words (Jatiya)
+
+| Keys | Output | What You Just Learned |
+| --- | :---: | --- |
+| `hfqVf` | `বাংলা` | `h` → `ব`, `f` → `া`, `q` → `ং`, `V` → `ল` |
+| `lcM` | `দেশ` | `l` → `দ`, `c` → `ে`, `M` → `শ` |
+| `nxbfv` | `সোনার` | `n` → `স`, `x` → `ো`, `b` → `ন`, `v` → `র` |
+| `HfVxhfnf` | `ভালোবাসা` | Shift `H` → `ভ`, `V` → `ল`, `x` → `ো` |
+| `hfqVflcMG` | `বাংলাদেশ।` | Shift `G` emits Bengali Dari (`।`) |
+
+#### Step 2 — Link Key (`g`), Built-in Phalas (`z`/`Z`/`A`) & Kar Cluster (Jatiya)
+
+| Category | Key(s) | Output | Quick Example |
+| --- | :---: | :---: | --- |
+| **Hasanta / Link** | `g` | `্` | `ngh` → `স্ব` · `hdugIfb` → `বিজ্ঞান` |
+| **Built-in Reph** | `A` | `র্` | `jAm` → `কর্ম` *(logical order before consonant)* |
+| **Built-in r-phala** | `z` | `্র` | `rzZ` → `প্র্য` (`rzZfjtdn` → `প্র্যাকটিস`) |
+| **Built-in y-phala** | `Z` | `্য` | `hZf` → `ব্যা` |
+| **Kars (`কার`)** | `f` `d` `D` `s` `S` `a` `c` `C` `x` `X` | `া` `ি` `ী` `ু` `ূ` `ৃ` `ে` `ৈ` `ো` `ৌ` | `raKdhD` → `পৃথিবী` |
+| **Independent `অ` & Dari** | `F` / `G` | `অ` / `।` | `FQgj` → `অঙ্ক` |
+
+> [!NOTE]
+> **Vowel & UniJoy Tip:** In `jatiya_map`, `F` maps to `অ` and `f/d/D/s/S/a/c/C/x/X` map to dependent kars directly (so typing `Ff` outputs `অা`, two codepoints, while `fixed.auto_vowel_forming` is not yet active for fixed layouts). For single-key independent vowels (`আ`, `ই`, `ঈ`, `উ`, `ঊ`, `এ`, `ও`), try **Probhat** or **Avro Phonetic**. Coming from **Bijoy**? Try Shadhin's **UniJoy (Unicode)** layout—it shares the exact same letter/kar positions as Jatiya and adds `&` (`ঁ`), `:` (`ঃ`), <code>&#124;</code> (`ৎ`), and `$` (`৳`).
+
+<details>
+<summary>Complete National (Jatiya) Key Reference (Auto-Generated from layout/mod.rs)</summary>
+
+<!-- AUTO:JATIYA_KEYMAP:START -->
+| Row | Key | Normal | Shift Key | Shift | Notes |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| Row 0 (Numbers) | `1` | `১` | — | — | Bengali digit |
+| Row 0 (Numbers) | `2` | `২` | — | — | Bengali digit |
+| Row 0 (Numbers) | `3` | `৩` | — | — | Bengali digit |
+| Row 0 (Numbers) | `4` | `৪` | — | — | Bengali digit |
+| Row 0 (Numbers) | `5` | `৫` | — | — | Bengali digit |
+| Row 0 (Numbers) | `6` | `৬` | — | — | Bengali digit |
+| Row 0 (Numbers) | `7` | `৭` | — | — | Bengali digit |
+| Row 0 (Numbers) | `8` | `৮` | — | — | Bengali digit |
+| Row 0 (Numbers) | `9` | `৯` | — | — | Bengali digit |
+| Row 0 (Numbers) | `0` | `০` | — | — | Bengali digit |
+| Row 1 (Top) | `q` | `ং` | `Q` | `ঙ` | — |
+| Row 1 (Top) | `w` | `য` | `W` | `য়` | — |
+| Row 1 (Top) | `e` | `ড` | `E` | `ঢ` | — |
+| Row 1 (Top) | `r` | `প` | `R` | `ফ` | — |
+| Row 1 (Top) | `t` | `ট` | `T` | `ঠ` | — |
+| Row 1 (Top) | `y` | `চ` | `Y` | `ছ` | — |
+| Row 1 (Top) | `u` | `জ` | `U` | `ঝ` | — |
+| Row 1 (Top) | `i` | `হ` | `I` | `ঞ` | — |
+| Row 1 (Top) | `o` | `গ` | `O` | `ঘ` | — |
+| Row 1 (Top) | `p` | `ড়` | `P` | `ঢ়` | — |
+| Row 2 (Home) | `a` | `ৃ` | `A` | `র্` *(Reph)* | Built-in Reph |
+| Row 2 (Home) | `s` | `ু` | `S` | `ূ` | — |
+| Row 2 (Home) | `d` | `ি` | `D` | `ী` | — |
+| Row 2 (Home) | `f` | `া` | `F` | `অ` | — |
+| Row 2 (Home) | `g` | `্` *(Hasanta / Link)* | `G` | `।` | Conjunct linker, Bengali Dari |
+| Row 2 (Home) | `h` | `ব` | `H` | `ভ` | — |
+| Row 2 (Home) | `j` | `ক` | `J` | `খ` | — |
+| Row 2 (Home) | `k` | `ত` | `K` | `থ` | — |
+| Row 2 (Home) | `l` | `দ` | `L` | `ধ` | — |
+| Row 3 (Bottom) | `z` | `্র` *(r-phala)* | `Z` | `্য` *(y-phala)* | Built-in r-phala, Built-in y-phala |
+| Row 3 (Bottom) | `x` | `ো` | `X` | `ৌ` | — |
+| Row 3 (Bottom) | `c` | `ে` | `C` | `ৈ` | — |
+| Row 3 (Bottom) | `v` | `র` | `V` | `ল` | — |
+| Row 3 (Bottom) | `b` | `ন` | `B` | `ণ` | — |
+| Row 3 (Bottom) | `n` | `স` | `N` | `ষ` | — |
+| Row 3 (Bottom) | `m` | `ম` | `M` | `শ` | — |
+<!-- AUTO:JATIYA_KEYMAP:END -->
+
+</details>
+
+<details>
+<summary>National (Jatiya) Practice Drills — Beginner to Master (Auto-Verified)</summary>
+
+<!-- AUTO:JATIYA_DRILLS:START -->
+| Level | Exact Key Sequence | Expected Output | Skill Practiced |
+| :---: | --- | :---: | --- |
+| Beginner | `hfqVf` | `বাংলা` | `h` (`ব`), `f` (`া`), `q` (`ং`), `V` (`ল`) |
+| Beginner | `lcM` | `দেশ` | `l` (`দ`), `c` (`ে`), `M` (`শ`) |
+| Beginner | `nxbfv` | `সোনার` | `n` (`স`), `x` (`ো`), `b` (`ন`), `v` (`র`) |
+| Intermediate | `HfVxhfnf` | `ভালোবাসা` | Shift `H` (`ভ`), `V` (`ল`), `x` (`ো`) |
+| Intermediate | `hfqVflcMG` | `বাংলাদেশ।` | Shift `G` emits Bengali Dari (`।`) |
+| Intermediate | `nghfLDbkf` | `স্বাধীনতা` | Link key `g` (`্`) builds `স্ব`, Shift `D` (`ী`) |
+| Advanced | `hdugIfb` | `বিজ্ঞান` | Link `g` + Shift `I` (`ঞ`) builds `জ্ঞ` |
+| Advanced | `rzZfjtdn` | `প্র্যাকটিস` | Built-in `z` (`্র`) + `Z` (`্য`) phalas |
+| Master | `raKdhD FQgj jAm` | `পৃথিবী অঙ্ক কর্ম` | `a` (`ৃ`), `Q` (`ঙ`), and built-in `A` (`র্` Reph) |
+<!-- AUTO:JATIYA_DRILLS:END -->
 
 </details>
 
