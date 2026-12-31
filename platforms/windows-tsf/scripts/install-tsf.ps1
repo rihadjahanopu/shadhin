@@ -328,14 +328,92 @@ $GuiCandidates = @(
     (Join-Path (Split-Path -Parent $DllPath) "shadhin.exe")
 )
 $GuiExe = $GuiCandidates | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+
+function Register-ShadhinFastAutostart {
+    param([Parameter(Mandatory = $true)][string]$ExePath)
+    $TaskName = "Shadhin Tray"
+    $RunKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
+    $UserId = if ($env:USERDOMAIN -and $env:USERNAME) { "$($env:USERDOMAIN)\$($env:USERNAME)" } elseif ($env:USERNAME) { $env:USERNAME } else { "" }
+    $WorkDir = Split-Path -Parent $ExePath
+    $Esc = { param([string]$s) [System.Security.SecurityElement]::Escape($s) }
+    $UserXml = if ($UserId) { "      <UserId>$(& $Esc $UserId)</UserId>`r`n" } else { "" }
+    $TaskXml = @"
+<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Description>Starts Shadhin Bengali IME tray indicator immediately at logon with zero delay.</Description>
+  </RegistrationInfo>
+  <Triggers>
+    <LogonTrigger>
+      <Enabled>true</Enabled>
+      <Delay>PT0S</Delay>
+$UserXml    </LogonTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+$UserXml      <LogonType>InteractiveToken</LogonType>
+      <RunLevel>LeastPrivilege</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>false</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <IdleSettings>
+      <StopOnIdleEnd>false</StopOnIdleEnd>
+      <RestartOnIdle>false</RestartOnIdle>
+    </IdleSettings>
+    <AllowStartOnDemand>true</AllowStartOnDemand>
+    <Enabled>true</Enabled>
+    <Hidden>false</Hidden>
+    <RunOnlyIfIdle>false</RunOnlyIfIdle>
+    <WakeToRun>false</WakeToRun>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <Priority>5</Priority>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>$(& $Esc $ExePath)</Command>
+      <Arguments>--tray</Arguments>
+      <WorkingDirectory>$(& $Esc $WorkDir)</WorkingDirectory>
+    </Exec>
+  </Actions>
+</Task>
+"@
+    $TmpXml = Join-Path ([System.IO.Path]::GetTempPath()) "shadhin-task-$PID.xml"
+    $TaskCreated = $false
+    try {
+        [System.IO.File]::WriteAllText($TmpXml, $TaskXml, [System.Text.Encoding]::Unicode)
+        $null = & schtasks.exe /Create /TN $TaskName /XML $TmpXml /F 2>&1
+        $TaskCreated = ($LASTEXITCODE -eq 0)
+    } catch {
+        Write-InstallLog "Task Scheduler registration failed: $($_.Exception.Message)"
+        $TaskCreated = $false
+    } finally {
+        Remove-Item -Path $TmpXml -Force -ErrorAction SilentlyContinue
+    }
+
+    if (-not (Test-Path $RunKey)) {
+        New-Item -Path $RunKey -Force | Out-Null
+    }
+    Remove-ItemProperty -Path $RunKey -Name "BanglaIME" -ErrorAction SilentlyContinue
+    if ($TaskCreated) {
+        # Remove legacy Run entry so Explorer never queues a duplicate launch ~70 s later.
+        Remove-ItemProperty -Path $RunKey -Name "Shadhin" -ErrorAction SilentlyContinue
+        Write-InstallLog "Registered fast-lane Task Scheduler task '$TaskName' (AtLogOn, PT0S, Priority=5)"
+    } else {
+        # Fallback for locked-down / GPO environments where Task Scheduler denies creation.
+        Set-ItemProperty -Path $RunKey -Name "Shadhin" -Value "`"$ExePath`" --tray"
+        Write-InstallLog "Fell back to HKCU Run key for '$ExePath' --tray"
+    }
+}
+
 if ($GuiExe) {
     if (-not $SkipRunKey) {
-        $RunKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
-        if (-not (Test-Path $RunKey)) {
-            New-Item -Path $RunKey -Force | Out-Null
-        }
-        Remove-ItemProperty -Path $RunKey -Name "BanglaIME" -ErrorAction SilentlyContinue
-        Set-ItemProperty -Path $RunKey -Name "Shadhin" -Value "`"$GuiExe`" --tray"
+        Register-ShadhinFastAutostart -ExePath $GuiExe
     }
     if (-not $UserActivationOnly) {
         try {

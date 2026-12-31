@@ -174,6 +174,12 @@ CFG
   </array>
   <key>RunAtLoad</key>
   <true/>
+  <key>ProcessType</key>
+  <string>Interactive</string>
+  <key>LimitLoadToSessionType</key>
+  <string>Aqua</string>
+  <key>AbandonProcessGroup</key>
+  <true/>
 </dict>
 </plist>
 PLIST

@@ -83,6 +83,18 @@ function Test-ShadhinState {
         Write-Info "[INFO] Shadhin tip not yet listed in Get-WinUserLanguageList"
     }
 
+    $null = & schtasks.exe /Query /TN "Shadhin Tray" 2>&1
+    if ($LASTEXITCODE -eq 0) {
+        Write-Info "[OK]   Autostart: Task Scheduler 'Shadhin Tray' (AtLogOn, PT0S, Priority=5)"
+    } else {
+        $runVal = (Get-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name "Shadhin" -ErrorAction SilentlyContinue).Shadhin
+        if ($runVal) {
+            Write-Info "[INFO] Autostart: HKCU Run fallback ($runVal)"
+        } else {
+            Write-Info "[INFO] Autostart: disabled"
+        }
+    }
+
     if (Test-Path -LiteralPath $GuiPath) {
         try {
             $doc = & $GuiPath --doctor 2>&1 | Out-String
@@ -98,6 +110,14 @@ function Test-ShadhinState {
 }
 
 if ($Uninstall) {
+    try {
+        $null = & schtasks.exe /Delete /TN "Shadhin Tray" /F 2>&1
+    } catch {
+        Write-Info "[WARN] Could not remove 'Shadhin Tray' scheduled task: $($_.Exception.Message)"
+    }
+    foreach ($val in @("BanglaIME", "Shadhin")) {
+        Remove-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name $val -ErrorAction SilentlyContinue
+    }
     if (Test-Path -LiteralPath $DllPath) {
         $proc = Start-Process -FilePath "regsvr32.exe" -ArgumentList @("/s", "/u", "`"$DllPath`"") -Wait -PassThru -NoNewWindow
         Write-Info "Unregistered TSF DLL (exit $($proc.ExitCode))"

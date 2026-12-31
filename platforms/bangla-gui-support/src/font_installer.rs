@@ -263,21 +263,39 @@ fn register_installed_font(dest: &Path) -> Result<(), String> {
 
 #[cfg(target_os = "windows")]
 fn windows_registry_has_syloti_font() -> bool {
-    use std::os::windows::process::CommandExt;
-    use std::process::Command;
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use windows::Win32::System::Registry::{
+        HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW,
+    };
+    use windows::core::PCWSTR;
 
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let val_name = format!("{SYLOTI_FONT_FAMILY} (TrueType)");
-    for key in [
-        r"HKCU\Software\Microsoft\Windows NT\CurrentVersion\Fonts",
-        r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts",
-    ] {
-        let ok = Command::new("reg.exe")
-            .args(["query", key, "/v", &val_name])
-            .creation_flags(CREATE_NO_WINDOW)
-            .output()
-            .is_ok_and(|o| o.status.success());
-        if ok {
+    let subkey: Vec<u16> = OsStr::new(r"Software\Microsoft\Windows NT\CurrentVersion\Fonts")
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let val_name_str = format!("{SYLOTI_FONT_FAMILY} (TrueType)");
+    let val_name: Vec<u16> = OsStr::new(&val_name_str)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+
+    for root in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
+        let mut size: u32 = 0;
+        // SAFETY: `subkey` and `val_name` are valid NUL-terminated UTF-16 buffers living
+        // across the call, and passing `None` for the output buffer queries existence/size only.
+        let status = unsafe {
+            RegGetValueW(
+                root,
+                PCWSTR(subkey.as_ptr()),
+                PCWSTR(val_name.as_ptr()),
+                RRF_RT_REG_SZ,
+                None,
+                None,
+                Some(&mut size),
+            )
+        };
+        if status.is_ok() && size > 0 {
             return true;
         }
     }
@@ -296,10 +314,42 @@ fn register_installed_font(dest: &Path) -> Result<(), String> {
 
 #[cfg(all(unix, not(target_os = "macos")))]
 fn linux_fc_list_has_syloti_font() -> bool {
-    std::process::Command::new("fc-list")
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    let Ok(mut child) = Command::new("fc-list")
         .args([":family=Noto Sans Syloti Nagri"])
-        .output()
-        .is_ok_and(|o| o.status.success() && !o.stdout.is_empty())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return false;
+    };
+    let deadline = Instant::now() + Duration::from_millis(800);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                if !status.success() {
+                    return false;
+                }
+                let mut buf = [0u8; 64];
+                return child
+                    .stdout
+                    .as_mut()
+                    .and_then(|s| s.read(&mut buf).ok())
+                    .is_some_and(|n| n > 0);
+            }
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(15));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return false;
+            }
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]

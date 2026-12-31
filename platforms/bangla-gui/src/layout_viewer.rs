@@ -809,7 +809,13 @@ impl gpui::Render for LayoutViewerWindow {
                     .child(cheat_chips),
                 )
             })
-            .when(is_syloti && !matches!(syl_font_state, SylotiFontInstallState::Installed), |el| {
+            .when(
+                is_syloti
+                    && !matches!(
+                        syl_font_state,
+                        SylotiFontInstallState::Installed | SylotiFontInstallState::Checking
+                    ),
+                |el| {
                 el.child(
                     section_card(
                         "Noto Sans Syloti Nagri Font Missing",

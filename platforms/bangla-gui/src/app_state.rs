@@ -37,8 +37,8 @@ use crate::utility_window::{
 };
 use bangla_gui_support::autostart::apply_run_at_startup;
 use bangla_gui_support::font_installer::{
-    MAX_FONT_BYTES, SYLOTI_FONT_FILENAME, SYLOTI_FONT_SHA256, SYLOTI_FONT_URL, detect_syloti_font,
-    find_bundled_syloti_font, install_font_file_for_user,
+    MAX_FONT_BYTES, SYLOTI_FONT_FILENAME, SYLOTI_FONT_SHA256, SYLOTI_FONT_URL, SylotiFontStatus,
+    detect_syloti_font, find_bundled_syloti_font, install_font_file_for_user,
 };
 use bangla_gui_support::gpu_surface::{ShadhinShaderSurface, WgpuAdapterSummary};
 use bangla_gui_support::logo::shadhin_window_icon_64;
@@ -190,6 +190,7 @@ pub enum VoiceLoadState {
 /// Tracks detection and offline-first install progress for `Noto Sans Syloti Nagri`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SylotiFontInstallState {
+    Checking,
     Missing,
     Installing,
     Installed,
@@ -259,6 +260,8 @@ pub struct AppState {
     pub auto_update_check_done: bool,
     pub syloti_font_state: SylotiFontInstallState,
     syloti_font_rx: Option<mpsc::Receiver<Result<PathBuf, String>>>,
+    syloti_font_probe_rx: Option<mpsc::Receiver<SylotiFontStatus>>,
+    syloti_font_probe_started: bool,
     pub toast_window: Option<WindowHandle<ToastWindow>>,
     pub toast_payload: Option<ToastPayload>,
     pub toast_expires_at: Option<Instant>,
@@ -352,12 +355,10 @@ impl AppState {
             update_banner_dismissed: false,
             update_rx: None,
             auto_update_check_done: false,
-            syloti_font_state: if detect_syloti_font().is_installed() {
-                SylotiFontInstallState::Installed
-            } else {
-                SylotiFontInstallState::Missing
-            },
+            syloti_font_state: SylotiFontInstallState::Checking,
             syloti_font_rx: None,
+            syloti_font_probe_rx: None,
+            syloti_font_probe_started: false,
             toast_window: None,
             toast_payload: None,
             toast_expires_at: None,
@@ -388,6 +389,29 @@ impl AppState {
             .spawn(move || {
                 let _ = tx.send(WgpuAdapterSummary::probe());
             });
+    }
+
+    /// Detects `Noto Sans Syloti Nagri` off the UI thread once after the tray icon is visible
+    /// so startup never blocks on fontconfig (`fc-list`) or registry/filesystem checks.
+    pub fn ensure_syloti_font_probe(&mut self) {
+        if self.syloti_font_probe_started
+            || !matches!(self.syloti_font_state, SylotiFontInstallState::Checking)
+        {
+            return;
+        }
+        self.syloti_font_probe_started = true;
+        let (tx, rx) = mpsc::channel();
+        self.syloti_font_probe_rx = Some(rx);
+        if std::thread::Builder::new()
+            .name("shadhin-font-probe".to_owned())
+            .spawn(move || {
+                let _ = tx.send(detect_syloti_font());
+            })
+            .is_err()
+        {
+            self.syloti_font_probe_rx = None;
+            self.syloti_font_state = SylotiFontInstallState::Missing;
+        }
     }
 
     /// Caches local voice pack inspection results so the Voice tab never stats disk per frame.
@@ -1177,6 +1201,30 @@ impl AppState {
             self.toggle_voice_listening(cx);
         }
 
+        if let Some(rx) = self.syloti_font_probe_rx.as_ref() {
+            match rx.try_recv() {
+                Ok(status) => {
+                    self.syloti_font_probe_rx = None;
+                    if matches!(self.syloti_font_state, SylotiFontInstallState::Checking) {
+                        self.syloti_font_state = if status.is_installed() {
+                            SylotiFontInstallState::Installed
+                        } else {
+                            SylotiFontInstallState::Missing
+                        };
+                        changed = true;
+                    }
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.syloti_font_probe_rx = None;
+                    if matches!(self.syloti_font_state, SylotiFontInstallState::Checking) {
+                        self.syloti_font_state = SylotiFontInstallState::Missing;
+                        changed = true;
+                    }
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
+
         if let Some(rx) = self.syloti_font_rx.as_ref() {
             match rx.try_recv() {
                 Ok(Ok(path)) => {
@@ -1366,6 +1414,7 @@ impl AppState {
             || self.voice_load_rx.is_some()
             || self.voice_download_rx.is_some()
             || self.syloti_font_rx.is_some()
+            || self.syloti_font_probe_rx.is_some()
             || self.gpu_info_rx.is_some()
             || self.voice_devices_rx.is_some()
     }
@@ -1870,6 +1919,7 @@ pub fn open_or_focus_settings(state: &Entity<AppState>, tab: Option<SettingsTab>
         st.begin_settings_session();
         st.ensure_shader_surface();
         st.ensure_gpu_info_probe();
+        st.ensure_syloti_font_probe();
         if let Some(t) = tab {
             st.active_tab = t;
         }
@@ -2009,6 +2059,7 @@ pub fn open_layout_viewer(state: &Entity<AppState>, avro_mouse: bool, cx: &mut A
     state.update(cx, |st, cx| {
         st.begin_settings_session();
         st.ensure_shader_surface();
+        st.ensure_syloti_font_probe();
         st.avro_mouse_mode = avro_mouse;
         cx.notify();
     });
@@ -2160,6 +2211,8 @@ mod startup_tests {
         assert!(!st.shader_compile_attempted);
         assert_eq!(st.gpu_info.backend, "Pending");
         assert!(!st.gpu_probe_started);
+        assert_eq!(st.syloti_font_state, SylotiFontInstallState::Checking);
+        assert!(!st.syloti_font_probe_started);
         assert!(!st.needs_fast_poll());
 
         st.top_bar_pos_dirty = true;

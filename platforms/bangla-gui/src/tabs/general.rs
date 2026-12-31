@@ -233,6 +233,11 @@ pub fn render_general_tab(
 
     let syl_font_state = state.read(cx).syloti_font_state.clone();
     let (syl_font_btn, syl_font_primary, syl_font_desc) = match &syl_font_state {
+        SylotiFontInstallState::Checking => (
+            "Checking...",
+            false,
+            "Checking Noto Sans Syloti Nagri availability in the background...",
+        ),
         SylotiFontInstallState::Installed => (
             "Repair Font",
             false,

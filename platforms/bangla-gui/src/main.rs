@@ -232,6 +232,7 @@ fn main() {
             if log_startup {
                 eprintln!("[startup] first_window={}ms", t0.elapsed().as_millis());
             }
+            state.update(cx, |st, _| st.ensure_syloti_font_probe());
 
             // Non-blocking adaptive single-instance wakeup + tray + Voice Host + opt-in updater pump.
             // Coalesces work into one `cx.update` per tick and sleeps 200 ms when idle (`30 ms` active),

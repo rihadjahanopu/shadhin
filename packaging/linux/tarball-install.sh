@@ -76,9 +76,9 @@ if [[ "$MODE" == "system" ]]; then
   if [[ -d /etc/xdg/autostart ]]; then
     SYSCONFDIR="${SYSCONFDIR:-/etc}"
     install -d "$SYSCONFDIR/xdg/autostart"
-    printf '[Desktop Entry]\nType=Application\nName=Shadhin Input Setup\nComment=Enables Shadhin input source for zero-setup F12 typing\nExec=%s/shadhin-enable-input --no-gui\nTerminal=false\nNoDisplay=true\nX-GNOME-Autostart-enabled=true\n' \
+    printf '[Desktop Entry]\nType=Application\nName=Shadhin Input Setup\nComment=Enables Shadhin input source for zero-setup F12 typing\nExec=%s/shadhin-enable-input --no-gui\nTerminal=false\nStartupNotify=false\nNoDisplay=true\nX-GNOME-Autostart-enabled=true\nX-GNOME-Autostart-Delay=0\n' \
       "$BIN" > "$SYSCONFDIR/xdg/autostart/shadhin-setup.desktop"
-    printf '[Desktop Entry]\nType=Application\nName=Shadhin\nComment=Offline Bengali Input Method & Voice\nExec=%s/shadhin --tray\nIcon=shadhin\nTerminal=false\nCategories=Utility;\nStartupWMClass=shadhin\nX-GNOME-Autostart-enabled=true\n' \
+    printf '[Desktop Entry]\nType=Application\nName=Shadhin\nComment=Offline Bengali Input Method & Voice\nExec=%s/shadhin --tray\nIcon=shadhin\nTerminal=false\nStartupNotify=false\nCategories=Utility;\nStartupWMClass=shadhin\nX-GNOME-Autostart-enabled=true\nX-GNOME-Autostart-Delay=0\nX-MATE-Autostart-Delay=0\nX-KDE-autostart-phase=2\nX-LXQt-Need-Tray=true\n' \
       "$BIN" > "$SYSCONFDIR/xdg/autostart/shadhin.desktop"
     chmod 644 "$SYSCONFDIR/xdg/autostart/shadhin-setup.desktop" "$SYSCONFDIR/xdg/autostart/shadhin.desktop"
   fi
@@ -106,8 +106,8 @@ else
     "$HERE/share/ibus/component/shadhin.xml" > "$SHARE/ibus/component/shadhin.xml"
   sed "s|^Exec=.*|Exec=$BIN/shadhin|" \
     "$HERE/share/applications/shadhin.desktop" > "$SHARE/applications/shadhin.desktop"
-  sed "s|^Exec=.*|Exec=$BIN/shadhin --tray|" \
-    "$HERE/share/applications/shadhin.desktop" > "$CFG/autostart/shadhin.desktop"
+  printf '[Desktop Entry]\nType=Application\nName=Shadhin\nComment=Offline Bengali Input Method & Voice\nExec="%s/shadhin" --tray\nIcon=shadhin\nTerminal=false\nStartupNotify=false\nCategories=Utility;\nStartupWMClass=shadhin\nX-GNOME-Autostart-enabled=true\nX-GNOME-Autostart-Delay=0\nX-MATE-Autostart-Delay=0\nX-KDE-autostart-phase=2\nX-LXQt-Need-Tray=true\n' \
+    "$BIN" > "$CFG/autostart/shadhin.desktop"
   chmod 644 "$SHARE/ibus/component/shadhin.xml" "$SHARE/applications/shadhin.desktop" "$CFG/autostart/shadhin.desktop"
 
   install -m 644 "$HERE/share/shadhin/bn_seed.fst" "$SHARE/shadhin/bn_seed.fst"

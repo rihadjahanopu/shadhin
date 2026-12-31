@@ -66,19 +66,21 @@ Name: "{autodesktop}\Shadhin"; Filename: "{app}\shadhin.exe"; IconFilename: "{ap
 
 [Registry]
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "BanglaIME"; Flags: deletevalue
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Shadhin"; ValueData: """{app}\shadhin.exe"" --tray"; Tasks: autostart; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "Shadhin"; Flags: deletevalue
 
 [Run]
 Filename: "icacls.exe"; Parameters: """{app}"" /grant ""*S-1-15-2-1:(OI)(CI)(RX)"" /T"; Flags: runhidden waituntilterminated; StatusMsg: "Applying UWP/AppContainer read permissions..."
 Filename: "icacls.exe"; Parameters: """{app}\bangla_windows_tsf.dll"" /setintegritylevel Low"; Flags: runhidden waituntilterminated; StatusMsg: "Setting Low Mandatory Level integrity on TSF DLL..."
 Filename: "regsvr32.exe"; Parameters: "/s ""{app}\bangla_windows_tsf.dll"""; Flags: runhidden waituntilterminated; StatusMsg: "Registering Shadhin TSF COM service..."
 Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\install-tsf.ps1"" -UserActivationOnly -SkipGuiLaunch -SkipRunKey -SkipUserActivation"; Flags: runasoriginaluser runhidden waituntilterminated; StatusMsg: "Applying AppContainer permissions for Shadhin settings..."
+Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\install-tsf.ps1"" -UserActivationOnly -SkipGuiLaunch -SkipUserActivation -SkipConfigAcl"; Tasks: autostart; Flags: runasoriginaluser runhidden waituntilterminated; StatusMsg: "Registering instant zero-delay Shadhin tray startup..."
 Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\install-tsf.ps1"" -UserActivationOnly -SkipGuiLaunch -SkipRunKey -SkipConfigAcl"; Tasks: activateim; Flags: runasoriginaluser runhidden waituntilterminated; StatusMsg: "Enabling and switching to Shadhin keyboard layout..."
 Filename: "{app}\shadhin.exe"; Parameters: "--tray"; Description: "Launch Shadhin tray now (Press F12 anywhere to type বাংলা)"; Flags: nowait postinstall runasoriginaluser skipifsilent
 Filename: "{app}\shadhin.exe"; Parameters: "--tray"; Flags: nowait runasoriginaluser skipifnotsilent
 
 [UninstallRun]
 Filename: "taskkill.exe"; Parameters: "/F /IM shadhin.exe"; Flags: runhidden waituntilterminated; RunOnceId: "KillShadhinTray"
+Filename: "schtasks.exe"; Parameters: "/Delete /TN ""Shadhin Tray"" /F"; Flags: runhidden waituntilterminated; RunOnceId: "DeleteShadhinTrayTask"
 Filename: "regsvr32.exe"; Parameters: "/s /u ""{app}\bangla_windows_tsf.dll"""; Flags: runhidden waituntilterminated; RunOnceId: "UnregisterShadhinTSF"
 
 [UninstallDelete]
@@ -127,6 +129,8 @@ begin
   begin
     Exec('taskkill.exe', '/F /IM bangla-gui.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
     Exec('taskkill.exe', '/F /IM shadhin.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    if not WizardIsTaskSelected('autostart') then
+      Exec('schtasks.exe', '/Delete /TN "Shadhin Tray" /F', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
     AppDir := ExpandConstant('{app}');
     CleanupOldTsfDlls(AppDir);
     MoveLockedTsfDllAside(AppDir);

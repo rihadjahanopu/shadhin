@@ -296,6 +296,11 @@ pub fn render_interface_tab(
     let syl_font_state = state.read(cx).syloti_font_state.clone();
     let syl_font_family: gpui::SharedString = draft.syloti_font.clone().into();
     let (syl_btn_label, syl_btn_primary, syl_status_line) = match &syl_font_state {
+        SylotiFontInstallState::Checking => (
+            "Checking...",
+            false,
+            "Status: Checking Noto Sans Syloti Nagri availability...",
+        ),
         SylotiFontInstallState::Installed => (
             "Repair Font",
             false,

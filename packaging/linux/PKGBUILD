@@ -44,8 +44,10 @@ Name=Shadhin Input Setup
 Comment=Enables Shadhin input source for zero-setup F12 typing
 Exec=/usr/bin/shadhin-enable-input --no-gui
 Terminal=false
+StartupNotify=false
 NoDisplay=true
 X-GNOME-Autostart-enabled=true
+X-GNOME-Autostart-Delay=0
 EOF
   cat > "$pkgdir/etc/xdg/autostart/shadhin.desktop" <<'EOF'
 [Desktop Entry]
@@ -55,9 +57,14 @@ Comment=Offline Bengali Input Method & Voice
 Exec=/usr/bin/shadhin --tray
 Icon=shadhin
 Terminal=false
+StartupNotify=false
 Categories=Utility;
 StartupWMClass=shadhin
 X-GNOME-Autostart-enabled=true
+X-GNOME-Autostart-Delay=0
+X-MATE-Autostart-Delay=0
+X-KDE-autostart-phase=2
+X-LXQt-Need-Tray=true
 EOF
   chmod 644 "$pkgdir/etc/xdg/autostart/shadhin-setup.desktop" "$pkgdir/etc/xdg/autostart/shadhin.desktop"
   install -Dm644 LICENSE-MIT "$pkgdir/usr/share/licenses/$pkgname/LICENSE-MIT"

@@ -36,6 +36,7 @@ pub struct ShadhinDoctorReport {
     pub fcitx5_running: bool,
     pub bengali_font_detected: bool,
     pub syloti_font_detected: bool,
+    pub autostart_backend: String,
     pub windows_tsf_registered: bool,
     pub windows_input_override_active: bool,
     pub macos_imk_bundle_present: bool,
@@ -177,6 +178,17 @@ impl ShadhinDoctorReport {
             true
         };
         let syloti_font_detected = crate::font_installer::detect_syloti_font().is_installed();
+        let autostart_backend = if probe.os.is_some_and(|o| o != std::env::consts::OS) {
+            if is_windows {
+                "Task Scheduler (probe skipped cross-OS)".to_owned()
+            } else if is_macos {
+                "LaunchAgent (ProcessType=Interactive, Aqua)".to_owned()
+            } else {
+                "XDG Autostart (StartupNotify=false, Delay=0)".to_owned()
+            }
+        } else {
+            crate::autostart::autostart_backend_label().to_owned()
+        };
 
         let (windows_tsf_registered, windows_input_override_active) = if is_windows {
             (
@@ -367,6 +379,7 @@ impl ShadhinDoctorReport {
             fcitx5_running,
             bengali_font_detected,
             syloti_font_detected,
+            autostart_backend,
             windows_tsf_registered,
             windows_input_override_active,
             macos_imk_bundle_present,
@@ -388,6 +401,7 @@ impl ShadhinDoctorReport {
             "Shadhin Doctor v{} ({}/{}) — Health {}/100\n\
              Config Dir : {} (schema=v{}, settings.ini={}, recovered_bak={}, user_dict.fst={}, voice-models={})\n\
              Activation : state={} tier={} last_err={} cooldown_ms={} auto={} secure_guard={} overrides={}\n\
+             Autostart  : {}\n\
              FST Dict   : {} entries\n",
             self.version,
             self.os,
@@ -406,6 +420,7 @@ impl ShadhinDoctorReport {
             self.auto_activate_enabled,
             self.respect_secure_fields,
             self.override_count,
+            self.autostart_backend,
             self.embedded_dict_words,
         );
         if self.os == "linux" {
@@ -449,7 +464,7 @@ impl ShadhinDoctorReport {
             .map(|n| format!("    \"{}\"", json_escape(n)))
             .collect();
         format!(
-            "{{\n  \"schema_version\": {},\n  \"version\": \"{}\",\n  \"os\": \"{}\",\n  \"arch\": \"{}\",\n  \"overall_score\": {},\n  \"config_dir\": \"{}\",\n  \"config_schema_version\": {},\n  \"config_recovered_from_backup\": {},\n  \"config_corrupt_preserved\": {},\n  \"settings_ini_present\": {},\n  \"user_dict_present\": {},\n  \"embedded_dict_words\": {},\n  \"voice_models_dir_present\": {},\n  \"session_type\": \"{}\",\n  \"desktop_env\": \"{}\",\n  \"wayland_display\": \"{}\",\n  \"x11_display\": \"{}\",\n  \"is_flatpak\": {},\n  \"is_snap\": {},\n  \"gtk_im_module\": \"{}\",\n  \"qt_im_module\": \"{}\",\n  \"xmodifiers\": \"{}\",\n  \"ibus_running\": {},\n  \"fcitx5_running\": {},\n  \"bengali_font_detected\": {},\n  \"syloti_font_detected\": {},\n  \"windows_tsf_registered\": {},\n  \"windows_input_override_active\": {},\n  \"macos_imk_bundle_present\": {},\n  \"auto_activate_enabled\": {},\n  \"respect_secure_fields\": {},\n  \"activation_state\": \"{}\",\n  \"active_tier\": \"{}\",\n  \"last_error_code\": \"{}\",\n  \"cooldown_remaining_ms\": {},\n  \"override_count\": {},\n  \"notes\": [\n{}\n  ]\n}}\n",
+            "{{\n  \"schema_version\": {},\n  \"version\": \"{}\",\n  \"os\": \"{}\",\n  \"arch\": \"{}\",\n  \"overall_score\": {},\n  \"config_dir\": \"{}\",\n  \"config_schema_version\": {},\n  \"config_recovered_from_backup\": {},\n  \"config_corrupt_preserved\": {},\n  \"settings_ini_present\": {},\n  \"user_dict_present\": {},\n  \"embedded_dict_words\": {},\n  \"voice_models_dir_present\": {},\n  \"session_type\": \"{}\",\n  \"desktop_env\": \"{}\",\n  \"wayland_display\": \"{}\",\n  \"x11_display\": \"{}\",\n  \"is_flatpak\": {},\n  \"is_snap\": {},\n  \"gtk_im_module\": \"{}\",\n  \"qt_im_module\": \"{}\",\n  \"xmodifiers\": \"{}\",\n  \"ibus_running\": {},\n  \"fcitx5_running\": {},\n  \"bengali_font_detected\": {},\n  \"syloti_font_detected\": {},\n  \"autostart_backend\": \"{}\",\n  \"windows_tsf_registered\": {},\n  \"windows_input_override_active\": {},\n  \"macos_imk_bundle_present\": {},\n  \"auto_activate_enabled\": {},\n  \"respect_secure_fields\": {},\n  \"activation_state\": \"{}\",\n  \"active_tier\": \"{}\",\n  \"last_error_code\": \"{}\",\n  \"cooldown_remaining_ms\": {},\n  \"override_count\": {},\n  \"notes\": [\n{}\n  ]\n}}\n",
             self.schema_version,
             json_escape(&self.version),
             json_escape(&self.os),
@@ -476,6 +491,7 @@ impl ShadhinDoctorReport {
             self.fcitx5_running,
             self.bengali_font_detected,
             self.syloti_font_detected,
+            json_escape(&self.autostart_backend),
             self.windows_tsf_registered,
             self.windows_input_override_active,
             self.macos_imk_bundle_present,
