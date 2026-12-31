@@ -148,6 +148,7 @@ fn main() {
                 eprintln!("[startup] tray_init={}ms", t0.elapsed().as_millis());
             }
             let start_in_tray = saved.start_in_tray;
+            let run_at_startup = saved.run_at_startup;
             let initial = AppState::bootstrap(config_dir, saved);
             if log_startup {
                 eprintln!("[startup] bootstrap={}ms", t0.elapsed().as_millis());
@@ -233,6 +234,14 @@ fn main() {
                 eprintln!("[startup] first_window={}ms", t0.elapsed().as_millis());
             }
             state.update(cx, |st, _| st.ensure_syloti_font_probe());
+            if run_at_startup {
+                std::thread::Builder::new()
+                    .name("shadhin-autostart-heal".to_owned())
+                    .spawn(|| {
+                        let _ = bangla_gui_support::autostart::reconcile_autostart_if_needed(true);
+                    })
+                    .ok();
+            }
 
             // Non-blocking adaptive single-instance wakeup + tray + Voice Host + opt-in updater pump.
             // Coalesces work into one `cx.update` per tick and sleeps 200 ms when idle (`30 ms` active),

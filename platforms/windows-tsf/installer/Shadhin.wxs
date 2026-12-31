@@ -185,6 +185,12 @@
                   Execute="immediate"
                   Impersonate="yes"
                   Return="ignore" />
+    <CustomAction Id="RemoveShadhinRunKey"
+                  Directory="System64Folder"
+                  ExeCommand="&quot;[System64Folder]reg.exe&quot; delete &quot;HKCU\Software\Microsoft\Windows\CurrentVersion\Run&quot; /v &quot;Shadhin&quot; /f"
+                  Execute="immediate"
+                  Impersonate="yes"
+                  Return="ignore" />
 
     <InstallExecuteSequence>
       <Custom Action="StopShadhinTray" Before="InstallFiles" />
@@ -194,6 +200,7 @@
       <Custom Action="SetTsfLowIntegrity" After="GrantAppContainerAcl" Condition="NOT REMOVE=&quot;ALL&quot;" />
       <Custom Action="RegisterTsfDll" After="SetTsfLowIntegrity" Condition="NOT REMOVE=&quot;ALL&quot;" />
       <Custom Action="RemoveShadhinAutostartTask" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="RemoveShadhinRunKey" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
       <Custom Action="UnregisterTsfDll" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
       <Custom Action="ActivateShadhinUser" After="InstallFinalize" Condition="NOT REMOVE=&quot;ALL&quot; AND UILevel&gt;=3" />
     </InstallExecuteSequence>

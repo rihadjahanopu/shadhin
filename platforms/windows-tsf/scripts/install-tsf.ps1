@@ -14,6 +14,8 @@ param(
     [switch]$SkipUserActivation,
     [switch]$SkipGuiLaunch,
     [switch]$SkipRunKey,
+    [ValidateSet("RespectConfig", "Enable", "Disable")]
+    [string]$AutostartMode = "RespectConfig",
     [switch]$Doctor
 )
 
@@ -329,15 +331,93 @@ $GuiCandidates = @(
 )
 $GuiExe = $GuiCandidates | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
 
+function Get-ConfiguredRunAtStartup {
+    if (-not (Test-Path -LiteralPath $ConfigPath)) {
+        return $true
+    }
+    try {
+        $lines = Get-Content -Path $ConfigPath -ErrorAction SilentlyContinue
+        if ($lines -match '^\s*run_at_startup\s*=\s*(false|0|no|off)\s*$') {
+            return $false
+        }
+    } catch {
+        Write-Verbose "Could not read run_at_startup: $($_.Exception.Message)"
+    }
+    return $true
+}
+
+function Set-ConfiguredRunAtStartup {
+    param([Parameter(Mandatory = $true)][bool]$Enabled)
+    $valStr = if ($Enabled) { "true" } else { "false" }
+    try {
+        if (-not (Test-Path -LiteralPath $ConfigDir)) {
+            New-Item -ItemType Directory -Path $ConfigDir -Force | Out-Null
+        }
+        $lines = if (Test-Path -LiteralPath $ConfigPath) {
+            @(Get-Content -Path $ConfigPath -ErrorAction SilentlyContinue)
+        } else {
+            @()
+        }
+        $updated = $false
+        $out = New-Object System.Collections.Generic.List[string]
+        foreach ($line in $lines) {
+            if ($line -match '^\s*run_at_startup\s*=') {
+                $out.Add("run_at_startup=$valStr")
+                $updated = $true
+            } else {
+                $out.Add($line)
+            }
+        }
+        if (-not $updated) {
+            $out.Add("run_at_startup=$valStr")
+        }
+        $tmpPath = "$ConfigPath.tmp.$PID"
+        $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+        [System.IO.File]::WriteAllText($tmpPath, (($out -join "`n") + "`n"), $utf8NoBom)
+        Move-Item -Path $tmpPath -Destination $ConfigPath -Force
+        Write-InstallLog "Updated settings.ini run_at_startup=$valStr"
+    } catch {
+        Write-InstallLog "Failed updating run_at_startup=${valStr}: $($_.Exception.Message)"
+    }
+}
+
+function Unregister-ShadhinAutostart {
+    $TaskName = "Shadhin Tray"
+    $RunKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
+    try {
+        $null = & schtasks.exe /Delete /TN $TaskName /F 2>&1
+    } catch {
+        Write-Verbose "Task delete note: $($_.Exception.Message)"
+    }
+    foreach ($val in @("BanglaIME", "Shadhin")) {
+        Remove-ItemProperty -Path $RunKey -Name $val -ErrorAction SilentlyContinue
+    }
+    Write-InstallLog "Unregistered autostart (task '$TaskName' and HKCU Run entries)"
+}
+
 function Register-ShadhinFastAutostart {
     param([Parameter(Mandatory = $true)][string]$ExePath)
     $TaskName = "Shadhin Tray"
     $RunKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
-    $UserId = if ($env:USERDOMAIN -and $env:USERNAME) { "$($env:USERDOMAIN)\$($env:USERNAME)" } elseif ($env:USERNAME) { $env:USERNAME } else { "" }
     $WorkDir = Split-Path -Parent $ExePath
     $Esc = { param([string]$s) [System.Security.SecurityElement]::Escape($s) }
-    $UserXml = if ($UserId) { "      <UserId>$(& $Esc $UserId)</UserId>`r`n" } else { "" }
-    $TaskXml = @"
+
+    $UserCandidates = New-Object System.Collections.Generic.List[string]
+    if ($env:USERDOMAIN -and $env:USERNAME) {
+        $UserCandidates.Add("$($env:USERDOMAIN)\$($env:USERNAME)")
+    }
+    if ($env:USERNAME -and -not $UserCandidates.Contains($env:USERNAME)) {
+        $UserCandidates.Add($env:USERNAME)
+    }
+    if ($UserCandidates.Count -eq 0) {
+        $UserCandidates.Add("")
+    }
+
+    $TaskCreated = $false
+    $MatchedUser = ""
+    foreach ($UserId in $UserCandidates) {
+        $UserXml = if ($UserId) { "      <UserId>$(& $Esc $UserId)</UserId>`r`n" } else { "" }
+        $TaskXml = @"
 <?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
@@ -383,17 +463,20 @@ $UserXml      <LogonType>InteractiveToken</LogonType>
   </Actions>
 </Task>
 "@
-    $TmpXml = Join-Path ([System.IO.Path]::GetTempPath()) "shadhin-task-$PID.xml"
-    $TaskCreated = $false
-    try {
-        [System.IO.File]::WriteAllText($TmpXml, $TaskXml, [System.Text.Encoding]::Unicode)
-        $null = & schtasks.exe /Create /TN $TaskName /XML $TmpXml /F 2>&1
-        $TaskCreated = ($LASTEXITCODE -eq 0)
-    } catch {
-        Write-InstallLog "Task Scheduler registration failed: $($_.Exception.Message)"
-        $TaskCreated = $false
-    } finally {
-        Remove-Item -Path $TmpXml -Force -ErrorAction SilentlyContinue
+        $TmpXml = Join-Path ([System.IO.Path]::GetTempPath()) "shadhin-task-$PID.xml"
+        try {
+            [System.IO.File]::WriteAllText($TmpXml, $TaskXml, [System.Text.Encoding]::Unicode)
+            $null = & schtasks.exe /Create /TN $TaskName /XML $TmpXml /F 2>&1
+            if ($LASTEXITCODE -eq 0) {
+                $TaskCreated = $true
+                $MatchedUser = $UserId
+                break
+            }
+        } catch {
+            Write-InstallLog "Task Scheduler attempt for '$UserId' failed: $($_.Exception.Message)"
+        } finally {
+            Remove-Item -Path $TmpXml -Force -ErrorAction SilentlyContinue
+        }
     }
 
     if (-not (Test-Path $RunKey)) {
@@ -401,9 +484,9 @@ $UserXml      <LogonType>InteractiveToken</LogonType>
     }
     Remove-ItemProperty -Path $RunKey -Name "BanglaIME" -ErrorAction SilentlyContinue
     if ($TaskCreated) {
-        # Remove legacy Run entry so Explorer never queues a duplicate launch ~70 s later.
+        # Remove legacy Run entry strictly AFTER Task Scheduler creation succeeds.
         Remove-ItemProperty -Path $RunKey -Name "Shadhin" -ErrorAction SilentlyContinue
-        Write-InstallLog "Registered fast-lane Task Scheduler task '$TaskName' (AtLogOn, PT0S, Priority=5)"
+        Write-InstallLog "Registered fast-lane Task Scheduler task '$TaskName' (user='$MatchedUser', AtLogOn, PT0S, Priority=5)"
     } else {
         # Fallback for locked-down / GPO environments where Task Scheduler denies creation.
         Set-ItemProperty -Path $RunKey -Name "Shadhin" -Value "`"$ExePath`" --tray"
@@ -413,7 +496,19 @@ $UserXml      <LogonType>InteractiveToken</LogonType>
 
 if ($GuiExe) {
     if (-not $SkipRunKey) {
-        Register-ShadhinFastAutostart -ExePath $GuiExe
+        if ($AutostartMode -eq "Enable") {
+            Set-ConfiguredRunAtStartup -Enabled $true
+            Register-ShadhinFastAutostart -ExePath $GuiExe
+        } elseif ($AutostartMode -eq "Disable") {
+            Set-ConfiguredRunAtStartup -Enabled $false
+            Unregister-ShadhinAutostart
+        } else {
+            if (Get-ConfiguredRunAtStartup) {
+                Register-ShadhinFastAutostart -ExePath $GuiExe
+            } else {
+                Unregister-ShadhinAutostart
+            }
+        }
     }
     if (-not $UserActivationOnly) {
         try {

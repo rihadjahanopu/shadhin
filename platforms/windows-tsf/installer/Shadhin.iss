@@ -66,14 +66,15 @@ Name: "{autodesktop}\Shadhin"; Filename: "{app}\shadhin.exe"; IconFilename: "{ap
 
 [Registry]
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "BanglaIME"; Flags: deletevalue
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "Shadhin"; Flags: deletevalue
 
 [Run]
 Filename: "icacls.exe"; Parameters: """{app}"" /grant ""*S-1-15-2-1:(OI)(CI)(RX)"" /T"; Flags: runhidden waituntilterminated; StatusMsg: "Applying UWP/AppContainer read permissions..."
 Filename: "icacls.exe"; Parameters: """{app}\bangla_windows_tsf.dll"" /setintegritylevel Low"; Flags: runhidden waituntilterminated; StatusMsg: "Setting Low Mandatory Level integrity on TSF DLL..."
 Filename: "regsvr32.exe"; Parameters: "/s ""{app}\bangla_windows_tsf.dll"""; Flags: runhidden waituntilterminated; StatusMsg: "Registering Shadhin TSF COM service..."
 Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\install-tsf.ps1"" -UserActivationOnly -SkipGuiLaunch -SkipRunKey -SkipUserActivation"; Flags: runasoriginaluser runhidden waituntilterminated; StatusMsg: "Applying AppContainer permissions for Shadhin settings..."
-Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\install-tsf.ps1"" -UserActivationOnly -SkipGuiLaunch -SkipUserActivation -SkipConfigAcl"; Tasks: autostart; Flags: runasoriginaluser runhidden waituntilterminated; StatusMsg: "Registering instant zero-delay Shadhin tray startup..."
+Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\install-tsf.ps1"" -UserActivationOnly -SkipGuiLaunch -SkipUserActivation -SkipConfigAcl -AutostartMode RespectConfig"; Check: WizardSilent; Flags: runasoriginaluser runhidden waituntilterminated; StatusMsg: "Preserving Shadhin tray startup setting..."
+Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\install-tsf.ps1"" -UserActivationOnly -SkipGuiLaunch -SkipUserActivation -SkipConfigAcl -AutostartMode Enable"; Check: InteractiveAutostartEnabled; Flags: runasoriginaluser runhidden waituntilterminated; StatusMsg: "Registering instant zero-delay Shadhin tray startup..."
+Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\install-tsf.ps1"" -UserActivationOnly -SkipGuiLaunch -SkipUserActivation -SkipConfigAcl -AutostartMode Disable"; Check: InteractiveAutostartDisabled; Flags: runasoriginaluser runhidden waituntilterminated; StatusMsg: "Updating Shadhin tray startup preference..."
 Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\install-tsf.ps1"" -UserActivationOnly -SkipGuiLaunch -SkipRunKey -SkipConfigAcl"; Tasks: activateim; Flags: runasoriginaluser runhidden waituntilterminated; StatusMsg: "Enabling and switching to Shadhin keyboard layout..."
 Filename: "{app}\shadhin.exe"; Parameters: "--tray"; Description: "Launch Shadhin tray now (Press F12 anywhere to type বাংলা)"; Flags: nowait postinstall runasoriginaluser skipifsilent
 Filename: "{app}\shadhin.exe"; Parameters: "--tray"; Flags: nowait runasoriginaluser skipifnotsilent
@@ -81,6 +82,7 @@ Filename: "{app}\shadhin.exe"; Parameters: "--tray"; Flags: nowait runasoriginal
 [UninstallRun]
 Filename: "taskkill.exe"; Parameters: "/F /IM shadhin.exe"; Flags: runhidden waituntilterminated; RunOnceId: "KillShadhinTray"
 Filename: "schtasks.exe"; Parameters: "/Delete /TN ""Shadhin Tray"" /F"; Flags: runhidden waituntilterminated; RunOnceId: "DeleteShadhinTrayTask"
+Filename: "reg.exe"; Parameters: "delete ""HKCU\Software\Microsoft\Windows\CurrentVersion\Run"" /v ""Shadhin"" /f"; Flags: runhidden waituntilterminated; RunOnceId: "DeleteShadhinRunKey"
 Filename: "regsvr32.exe"; Parameters: "/s /u ""{app}\bangla_windows_tsf.dll"""; Flags: runhidden waituntilterminated; RunOnceId: "UnregisterShadhinTSF"
 
 [UninstallDelete]
@@ -120,6 +122,63 @@ begin
   RenameFile(DllPath, BackupPath);
 end;
 
+function InteractiveAutostartEnabled: Boolean;
+begin
+  Result := (not WizardSilent) and WizardIsTaskSelected('autostart');
+end;
+
+function InteractiveAutostartDisabled: Boolean;
+begin
+  Result := (not WizardSilent) and (not WizardIsTaskSelected('autostart'));
+end;
+
+function SettingsHasRunAtStartupTrue: Boolean;
+var
+  CfgPath: String;
+  Lines: TArrayOfString;
+  I: Integer;
+  S: String;
+begin
+  Result := False;
+  CfgPath := ExpandConstant('{localappdata}\Shadhin\settings.ini');
+  if not FileExists(CfgPath) then
+    Exit;
+  if not LoadStringsFromFile(CfgPath, Lines) then
+    Exit;
+  for I := 0 to GetArrayLength(Lines) - 1 do
+  begin
+    S := Lowercase(Trim(Lines[I]));
+    if Pos('run_at_startup=', S) = 1 then
+    begin
+      S := Trim(Copy(S, Length('run_at_startup=') + 1, Length(S)));
+      Result := (S = 'true') or (S = '1') or (S = 'yes') or (S = 'on');
+      Exit;
+    end;
+  end;
+end;
+
+var
+  AutostartTaskSynced: Boolean;
+
+procedure CurPageChanged(CurPageID: Integer);
+var
+  I: Integer;
+begin
+  { Heal stale Inno Setup "Deselected Tasks" memory once per wizard run when settings.ini says run_at_startup=true. }
+  if (CurPageID = wpSelectTasks) and (not AutostartTaskSynced) then
+  begin
+    AutostartTaskSynced := True;
+    if SettingsHasRunAtStartupTrue then
+    begin
+      for I := 0 to WizardForm.TasksList.Items.Count - 1 do
+      begin
+        if Pos('Start Shadhin tray indicator automatically', WizardForm.TasksList.Items[I]) > 0 then
+          WizardForm.TasksList.Checked[I] := True;
+      end;
+    end;
+  end;
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   ResultCode: Integer;
@@ -129,8 +188,6 @@ begin
   begin
     Exec('taskkill.exe', '/F /IM bangla-gui.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
     Exec('taskkill.exe', '/F /IM shadhin.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-    if not WizardIsTaskSelected('autostart') then
-      Exec('schtasks.exe', '/Delete /TN "Shadhin Tray" /F', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
     AppDir := ExpandConstant('{app}');
     CleanupOldTsfDlls(AppDir);
     MoveLockedTsfDllAside(AppDir);

@@ -149,16 +149,280 @@ fn encode_utf16le_bom(text: &str) -> Vec<u8> {
     bytes
 }
 
+/// Observed OS-level autostart registration state used for diagnostics and self-healing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AutostartStatus {
+    /// Windows Task Scheduler task exists, is enabled, and points to the expected executable.
+    TaskSchedulerActive,
+    /// Windows Task Scheduler task exists but is disabled, malformed, or points to a stale path.
+    TaskSchedulerNeedsRepair,
+    /// Windows `HKCU\...\Run\Shadhin` fallback entry is active.
+    RunKeyFallback { command_matches: bool },
+    /// Linux XDG autostart `.desktop` or macOS `LaunchAgents` plist status.
+    Configured { up_to_date: bool },
+    /// No active OS autostart registration found.
+    Missing,
+}
+
+/// Pure reconciliation decision: never fights an explicit `run_at_startup=false`, and never
+/// spams `schtasks.exe` when a valid `HKCU\...\Run` fallback already matches the running exe.
+pub fn should_repair_autostart(desired_enabled: bool, status: &AutostartStatus) -> bool {
+    if !desired_enabled {
+        return false;
+    }
+    match status {
+        AutostartStatus::TaskSchedulerActive => false,
+        AutostartStatus::RunKeyFallback { command_matches } => !*command_matches,
+        AutostartStatus::Configured { up_to_date } => !*up_to_date,
+        AutostartStatus::TaskSchedulerNeedsRepair | AutostartStatus::Missing => true,
+    }
+}
+
+/// Unescapes basic XML entities produced by `schtasks.exe /Query /XML` and plists.
+fn unescape_xml(raw: &str) -> String {
+    raw.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&amp;", "&")
+}
+
+/// Extracts the inner text of the first `<tag>...</tag>` pair (ASCII case-insensitive tag match).
+fn extract_xml_tag<'a>(xml: &'a str, tag: &str) -> Option<&'a str> {
+    let open = format!("<{tag}>");
+    let close = format!("</{tag}>");
+    let lower = xml.to_ascii_lowercase();
+    let start_idx = lower.find(&open.to_ascii_lowercase())? + open.len();
+    let rest = &lower[start_idx..];
+    let end_rel = rest.find(&close.to_ascii_lowercase())?;
+    Some(&xml[start_idx..start_idx + end_rel])
+}
+
+/// Normalizes executable paths for safe cross-platform equality checks (case-insensitive on Windows).
+#[cfg(any(all(unix, not(target_os = "macos")), test))]
+fn exe_paths_match(a: &str, expected: &Path) -> bool {
+    let lhs = a.trim().trim_matches('"');
+    let rhs = expected.to_string_lossy();
+    let rhs = rhs.trim().trim_matches('"');
+    if lhs.is_empty() || rhs.is_empty() {
+        return false;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        lhs.eq_ignore_ascii_case(rhs)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        lhs == rhs
+    }
+}
+
+/// Checks whether a `HKCU\...\Run\Shadhin` command line points to `expected_exe`.
+pub fn windows_run_value_matches_exe(raw_val: &str, expected_exe: &Path) -> bool {
+    let trimmed = raw_val.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let cmd = if let Some(rest) = trimmed.strip_prefix('"') {
+        rest.split_once('"').map_or(rest, |(p, _)| p)
+    } else {
+        trimmed
+            .split_once(" --")
+            .or_else(|| trimmed.split_once(' '))
+            .map_or(trimmed, |(p, _)| p)
+    };
+    cmd.eq_ignore_ascii_case(&expected_exe.to_string_lossy())
+}
+
+/// Evaluates `schtasks.exe /Query /TN "Shadhin Tray" /XML` output against `expected_exe`.
+pub fn parse_windows_task_xml_health(xml: &str, expected_exe: &Path) -> AutostartStatus {
+    let lower = xml.to_ascii_lowercase();
+    if lower.trim().is_empty() || !lower.contains("<task") {
+        return AutostartStatus::TaskSchedulerNeedsRepair;
+    }
+    // Check both trigger and task settings: any `<Enabled>false</Enabled>` means Windows won't launch it.
+    let mut search = lower.as_str();
+    while let Some(pos) = search.find("<enabled>") {
+        let after = &search[pos + "<enabled>".len()..];
+        if let Some(end) = after.find("</enabled>") {
+            if after[..end].trim() == "false" {
+                return AutostartStatus::TaskSchedulerNeedsRepair;
+            }
+            search = &after[end + "</enabled>".len()..];
+        } else {
+            return AutostartStatus::TaskSchedulerNeedsRepair;
+        }
+    }
+    let Some(raw_cmd) = extract_xml_tag(xml, "Command") else {
+        return AutostartStatus::TaskSchedulerNeedsRepair;
+    };
+    let cmd = unescape_xml(raw_cmd);
+    if cmd
+        .trim()
+        .trim_matches('"')
+        .eq_ignore_ascii_case(&expected_exe.to_string_lossy())
+    {
+        AutostartStatus::TaskSchedulerActive
+    } else {
+        AutostartStatus::TaskSchedulerNeedsRepair
+    }
+}
+
+/// Decodes `schtasks.exe /XML` output whether emitted as UTF-16LE (BOM or no BOM) or UTF-8.
+#[cfg(any(target_os = "windows", test))]
+fn decode_schtasks_xml(bytes: &[u8]) -> String {
+    if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
+        let u16s: Vec<u16> = rest
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&c| u16::from_le_bytes(c))
+            .collect();
+        return String::from_utf16_lossy(&u16s);
+    }
+    if bytes.len() >= 2 && bytes.len().is_multiple_of(2) && bytes[1] == 0 {
+        let u16s: Vec<u16> = bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&c| u16::from_le_bytes(c))
+            .collect();
+        return String::from_utf16_lossy(&u16s);
+    }
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+/// Evaluates Linux XDG autostart state without mutating disk.
+#[cfg(any(all(unix, not(target_os = "macos")), test))]
+fn inspect_xdg_autostart_status(
+    autostart_dir: &Path,
+    system_autostart_dirs: &[&Path],
+    expected_exe: &Path,
+) -> AutostartStatus {
+    let user_file = autostart_dir.join("shadhin.desktop");
+    if user_file.is_file() {
+        let Ok(content) = std::fs::read_to_string(&user_file) else {
+            return AutostartStatus::Configured { up_to_date: false };
+        };
+        let is_hidden = content.lines().any(|line| {
+            let t = line.trim();
+            t.eq_ignore_ascii_case("Hidden=true")
+                || t.eq_ignore_ascii_case("X-GNOME-Autostart-enabled=false")
+        });
+        if is_hidden {
+            return AutostartStatus::Configured { up_to_date: false };
+        }
+        let exec_line = content
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("Exec="))
+            .unwrap_or("");
+        let exec_bin = exec_line
+            .trim()
+            .strip_prefix('"')
+            .and_then(|s| s.split_once('"').map(|(p, _)| p))
+            .unwrap_or_else(|| exec_line.split_whitespace().next().unwrap_or(""));
+        let up_to_date = exe_paths_match(exec_bin, expected_exe)
+            && content.contains("StartupNotify=false")
+            && content.contains("X-GNOME-Autostart-Delay=0");
+        return AutostartStatus::Configured { up_to_date };
+    }
+    for dir in system_autostart_dirs {
+        let sys_file = dir.join("shadhin.desktop");
+        if sys_file.is_file() {
+            return AutostartStatus::Configured { up_to_date: true };
+        }
+    }
+    AutostartStatus::Missing
+}
+
+/// Evaluates macOS `LaunchAgents` plist state without mutating disk.
+#[cfg(any(target_os = "macos", test))]
+fn inspect_launch_agent_status(plist_path: &Path, expected_exe: &Path) -> AutostartStatus {
+    if !plist_path.is_file() {
+        return AutostartStatus::Missing;
+    }
+    let Ok(content) = std::fs::read_to_string(plist_path) else {
+        return AutostartStatus::Configured { up_to_date: false };
+    };
+    let escaped_exe = format!(
+        "<string>{}</string>",
+        escape_xml(&expected_exe.to_string_lossy())
+    );
+    let up_to_date = content.contains(&escaped_exe)
+        && content.contains("<key>ProcessType</key>")
+        && content.contains("<string>Interactive</string>")
+        && content.contains("<key>LimitLoadToSessionType</key>");
+    AutostartStatus::Configured { up_to_date }
+}
+
 #[cfg(target_os = "windows")]
-fn current_windows_user_id() -> String {
+fn windows_user_id_candidates() -> Vec<String> {
     let user = std::env::var("USERNAME").unwrap_or_default();
     let domain = std::env::var("USERDOMAIN").unwrap_or_default();
-    if user.is_empty() {
-        String::new()
-    } else if domain.is_empty() {
-        user
-    } else {
-        format!("{domain}\\{user}")
+    let mut out = Vec::with_capacity(2);
+    if !user.is_empty() && !domain.is_empty() {
+        out.push(format!("{domain}\\{user}"));
+    }
+    if !user.is_empty() && !out.iter().any(|c| c.eq_ignore_ascii_case(&user)) {
+        out.push(user);
+    }
+    if out.is_empty() {
+        out.push(String::new());
+    }
+    out
+}
+
+/// Inspects the live OS autostart status for `expected_exe`.
+pub fn inspect_autostart_status(expected_exe: &Path) -> AutostartStatus {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        if let Ok(output) = std::process::Command::new("schtasks.exe")
+            .args(["/Query", "/TN", WINDOWS_TASK_NAME, "/XML"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            && output.status.success()
+        {
+            let xml = decode_schtasks_xml(&output.stdout);
+            return parse_windows_task_xml_health(&xml, expected_exe);
+        }
+        if let Some(run_val) = read_windows_run_key_shadhin() {
+            return AutostartStatus::RunKeyFallback {
+                command_matches: windows_run_value_matches_exe(&run_val, expected_exe),
+            };
+        }
+        AutostartStatus::Missing
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let Some(autostart_dir) = std::env::var_os("XDG_CONFIG_HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+            .map(|p| p.join("autostart"))
+        else {
+            return AutostartStatus::Missing;
+        };
+        inspect_xdg_autostart_status(
+            &autostart_dir,
+            &[
+                Path::new("/etc/xdg/autostart"),
+                Path::new("/usr/local/etc/xdg/autostart"),
+            ],
+            expected_exe,
+        )
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let Some(home) = std::env::var_os("HOME") else {
+            return AutostartStatus::Missing;
+        };
+        let plist = PathBuf::from(home)
+            .join("Library")
+            .join("LaunchAgents")
+            .join("dev.shadhin.inputmethod.gui.plist");
+        inspect_launch_agent_status(&plist, expected_exe)
     }
 }
 
@@ -166,20 +430,13 @@ fn current_windows_user_id() -> String {
 pub fn autostart_backend_label() -> &'static str {
     #[cfg(target_os = "windows")]
     {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        if std::process::Command::new("schtasks.exe")
-            .args(["/Query", "/TN", WINDOWS_TASK_NAME])
-            .creation_flags(CREATE_NO_WINDOW)
-            .output()
-            .is_ok_and(|o| o.status.success())
-        {
-            return "Task Scheduler (AtLogOn, PT0S, Priority=5)";
+        let exe = std::env::current_exe().unwrap_or_default();
+        match inspect_autostart_status(&exe) {
+            AutostartStatus::TaskSchedulerActive => "Task Scheduler (AtLogOn, PT0S, Priority=5)",
+            AutostartStatus::TaskSchedulerNeedsRepair => "Task Scheduler (Disabled/Stale)",
+            AutostartStatus::RunKeyFallback { .. } => "HKCU Run (fallback)",
+            AutostartStatus::Configured { .. } | AutostartStatus::Missing => "Disabled",
         }
-        if windows_run_key_has_shadhin() {
-            return "HKCU Run (fallback)";
-        }
-        "Disabled"
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
@@ -191,8 +448,32 @@ pub fn autostart_backend_label() -> &'static str {
     }
 }
 
+/// Repairs a missing, disabled, masked, or stale OS autostart registration in the background
+/// when `settings.ini` says `run_at_startup=true`. Never fights `run_at_startup=false`, skips
+/// Flatpak/Snap sandboxes, and returns `Ok(true)` if a repair write occurred.
+pub fn reconcile_autostart_if_needed(desired_enabled: bool) -> Result<bool, String> {
+    if !desired_enabled {
+        return Ok(false);
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    if std::env::var_os("FLATPAK_ID").is_some_and(|v| !v.is_empty())
+        || Path::new("/.flatpak-info").is_file()
+        || std::env::var_os("SNAP").is_some_and(|v| !v.is_empty())
+    {
+        return Ok(false);
+    }
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let persistent_exe = resolve_autostart_exe(exe, std::env::var_os("APPIMAGE"));
+    let status = inspect_autostart_status(&persistent_exe);
+    if !should_repair_autostart(desired_enabled, &status) {
+        return Ok(false);
+    }
+    apply_run_at_startup_for_exe(&persistent_exe, true)?;
+    Ok(true)
+}
+
 #[cfg(target_os = "windows")]
-fn windows_run_key_has_shadhin() -> bool {
+fn read_windows_run_key_shadhin() -> Option<String> {
     use std::os::windows::ffi::OsStrExt;
     use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW};
     use windows::core::PCWSTR;
@@ -207,7 +488,7 @@ fn windows_run_key_has_shadhin() -> bool {
         .collect();
     let mut size: u32 = 0;
     // SAFETY: both pointers are valid NUL-terminated UTF-16 buffers outliving the call.
-    let status = unsafe {
+    let probe = unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
             PCWSTR(subkey.as_ptr()),
@@ -218,7 +499,30 @@ fn windows_run_key_has_shadhin() -> bool {
             Some(&mut size),
         )
     };
-    status.is_ok() && size > 0
+    if probe.is_err() || !(2..=4096).contains(&size) {
+        return None;
+    }
+    let mut buf = vec![0u16; (size as usize).div_ceil(2)];
+    let mut actual_size = (buf.len() * 2) as u32;
+    // SAFETY: `buf` is properly aligned writable storage of `actual_size` bytes.
+    let read = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            PCWSTR(subkey.as_ptr()),
+            PCWSTR(value.as_ptr()),
+            RRF_RT_REG_SZ,
+            None,
+            Some(buf.as_mut_ptr().cast()),
+            Some(&mut actual_size),
+        )
+    };
+    if read.is_err() {
+        return None;
+    }
+    let units = (actual_size as usize) / 2;
+    let slice = buf.get(..units).unwrap_or(&buf);
+    let end = slice.iter().position(|&u| u == 0).unwrap_or(slice.len());
+    Some(String::from_utf16_lossy(&slice[..end]))
 }
 
 /// Resolves the persistent executable path for OS startup registration (respecting AppImage).
@@ -339,32 +643,39 @@ pub fn apply_run_at_startup_for_exe(exe_path: &Path, enabled: bool) -> Result<()
 
         if enabled {
             // Tier 1: Per-user Task Scheduler `AtLogOn` fast lane (`PT0S`, `Priority=5`, zero admin).
-            let user_id = current_windows_user_id();
-            let xml = generate_windows_task_xml(exe_path, &user_id);
-            let tmp_path =
-                std::env::temp_dir().join(format!("shadhin-task-{}.xml", std::process::id()));
-            let task_ok = std::fs::File::create(&tmp_path)
-                .and_then(|mut f| f.write_all(&encode_utf16le_bom(&xml)))
-                .is_ok()
-                && {
-                    let ok = std::process::Command::new("schtasks.exe")
-                        .args([
-                            "/Create",
-                            "/TN",
-                            WINDOWS_TASK_NAME,
-                            "/XML",
-                            &tmp_path.to_string_lossy(),
-                            "/F",
-                        ])
-                        .creation_flags(CREATE_NO_WINDOW)
-                        .status()
-                        .is_ok_and(|s| s.success());
-                    let _ = std::fs::remove_file(&tmp_path);
-                    ok
-                };
+            // Try `DOMAIN\USER` first, then bare `USER` (Microsoft Account / AzureAD compatibility).
+            let mut task_ok = false;
+            for user_id in windows_user_id_candidates() {
+                let xml = generate_windows_task_xml(exe_path, &user_id);
+                let tmp_path =
+                    std::env::temp_dir().join(format!("shadhin-task-{}.xml", std::process::id()));
+                let created = std::fs::File::create(&tmp_path)
+                    .and_then(|mut f| f.write_all(&encode_utf16le_bom(&xml)))
+                    .is_ok()
+                    && {
+                        let ok = std::process::Command::new("schtasks.exe")
+                            .args([
+                                "/Create",
+                                "/TN",
+                                WINDOWS_TASK_NAME,
+                                "/XML",
+                                &tmp_path.to_string_lossy(),
+                                "/F",
+                            ])
+                            .creation_flags(CREATE_NO_WINDOW)
+                            .status()
+                            .is_ok_and(|s| s.success());
+                        let _ = std::fs::remove_file(&tmp_path);
+                        ok
+                    };
+                if created {
+                    task_ok = true;
+                    break;
+                }
+            }
 
             if task_ok {
-                // Remove old Run entries so Explorer never queues a duplicate launch ~70 s later.
+                // Remove old Run entries strictly AFTER task creation succeeds.
                 delete_run_keys();
                 return Ok(());
             }
@@ -489,5 +800,151 @@ mod tests {
 
             let _ = fs::remove_dir_all(&tmp);
         }
+    }
+
+    #[test]
+    fn autostart_reconciliation_and_health_parsers_handle_all_edge_cases() {
+        // Explicit user opt-out (`desired_enabled = false`) must never trigger repair.
+        assert!(!should_repair_autostart(false, &AutostartStatus::Missing));
+        assert!(!should_repair_autostart(
+            false,
+            &AutostartStatus::TaskSchedulerNeedsRepair
+        ));
+        assert!(!should_repair_autostart(
+            false,
+            &AutostartStatus::RunKeyFallback {
+                command_matches: false
+            }
+        ));
+
+        // Desired enabled (`true`): healthy states are no-ops (prevents GPO schtasks spam).
+        assert!(!should_repair_autostart(
+            true,
+            &AutostartStatus::TaskSchedulerActive
+        ));
+        assert!(!should_repair_autostart(
+            true,
+            &AutostartStatus::RunKeyFallback {
+                command_matches: true
+            }
+        ));
+        assert!(!should_repair_autostart(
+            true,
+            &AutostartStatus::Configured { up_to_date: true }
+        ));
+
+        // Missing, disabled, or moved-path states MUST trigger repair.
+        assert!(should_repair_autostart(true, &AutostartStatus::Missing));
+        assert!(should_repair_autostart(
+            true,
+            &AutostartStatus::TaskSchedulerNeedsRepair
+        ));
+        assert!(should_repair_autostart(
+            true,
+            &AutostartStatus::RunKeyFallback {
+                command_matches: false
+            }
+        ));
+        assert!(should_repair_autostart(
+            true,
+            &AutostartStatus::Configured { up_to_date: false }
+        ));
+
+        // Windows Task Scheduler XML parser: healthy, disabled, and stale path.
+        let win_exe = Path::new(r"C:\Program Files\Shadhin & Co\shadhin.exe");
+        let good_xml = generate_windows_task_xml(win_exe, r"PC\user");
+        assert_eq!(
+            parse_windows_task_xml_health(&good_xml, win_exe),
+            AutostartStatus::TaskSchedulerActive
+        );
+        let decoded = decode_schtasks_xml(&encode_utf16le_bom(&good_xml));
+        assert_eq!(
+            parse_windows_task_xml_health(&decoded, win_exe),
+            AutostartStatus::TaskSchedulerActive
+        );
+        let disabled_xml = good_xml.replace("<Enabled>true</Enabled>", "<Enabled>false</Enabled>");
+        assert_eq!(
+            parse_windows_task_xml_health(&disabled_xml, win_exe),
+            AutostartStatus::TaskSchedulerNeedsRepair
+        );
+        let moved_exe = Path::new(r"D:\Portable\shadhin.exe");
+        assert_eq!(
+            parse_windows_task_xml_health(&good_xml, moved_exe),
+            AutostartStatus::TaskSchedulerNeedsRepair
+        );
+
+        // Windows HKCU Run value parser.
+        assert!(windows_run_value_matches_exe(
+            r#""C:\Program Files\Shadhin & Co\shadhin.exe" --tray"#,
+            win_exe
+        ));
+        assert!(windows_run_value_matches_exe(
+            r"c:\program files\shadhin & co\shadhin.exe --tray",
+            win_exe
+        ));
+        assert!(!windows_run_value_matches_exe(
+            r#""D:\Old\shadhin.exe" --tray"#,
+            win_exe
+        ));
+
+        // Linux XDG & macOS LaunchAgent health checks using isolated temp directory.
+        let tmp = std::env::temp_dir().join(format!("shadhin_heal_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let user_auto = tmp.join("user-auto");
+        let sys_auto = tmp.join("sys-auto");
+        std::fs::create_dir_all(&user_auto).expect("mkdir user");
+        std::fs::create_dir_all(&sys_auto).expect("mkdir sys");
+        let unix_exe = Path::new("/opt/shadhin/shadhin");
+
+        assert_eq!(
+            inspect_xdg_autostart_status(&user_auto, &[], unix_exe),
+            AutostartStatus::Missing
+        );
+        std::fs::write(
+            sys_auto.join("shadhin.desktop"),
+            "[Desktop Entry]\nName=Shadhin\n",
+        )
+        .expect("write sys");
+        assert_eq!(
+            inspect_xdg_autostart_status(&user_auto, &[sys_auto.as_path()], unix_exe),
+            AutostartStatus::Configured { up_to_date: true }
+        );
+        std::fs::write(
+            user_auto.join("shadhin.desktop"),
+            "[Desktop Entry]\nHidden=true\n",
+        )
+        .expect("write hidden");
+        assert_eq!(
+            inspect_xdg_autostart_status(&user_auto, &[sys_auto.as_path()], unix_exe),
+            AutostartStatus::Configured { up_to_date: false }
+        );
+        std::fs::write(
+            user_auto.join("shadhin.desktop"),
+            generate_xdg_desktop_entry(unix_exe),
+        )
+        .expect("write good xdg");
+        assert_eq!(
+            inspect_xdg_autostart_status(&user_auto, &[sys_auto.as_path()], unix_exe),
+            AutostartStatus::Configured { up_to_date: true }
+        );
+
+        let plist_path = tmp.join("dev.shadhin.inputmethod.gui.plist");
+        assert_eq!(
+            inspect_launch_agent_status(&plist_path, unix_exe),
+            AutostartStatus::Missing
+        );
+        std::fs::write(&plist_path, "<plist><string>/old/shadhin</string></plist>")
+            .expect("write stale plist");
+        assert_eq!(
+            inspect_launch_agent_status(&plist_path, unix_exe),
+            AutostartStatus::Configured { up_to_date: false }
+        );
+        std::fs::write(&plist_path, generate_launch_agent_plist(unix_exe))
+            .expect("write good plist");
+        assert_eq!(
+            inspect_launch_agent_status(&plist_path, unix_exe),
+            AutostartStatus::Configured { up_to_date: true }
+        );
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

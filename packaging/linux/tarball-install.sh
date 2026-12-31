@@ -106,9 +106,15 @@ else
     "$HERE/share/ibus/component/shadhin.xml" > "$SHARE/ibus/component/shadhin.xml"
   sed "s|^Exec=.*|Exec=$BIN/shadhin|" \
     "$HERE/share/applications/shadhin.desktop" > "$SHARE/applications/shadhin.desktop"
-  printf '[Desktop Entry]\nType=Application\nName=Shadhin\nComment=Offline Bengali Input Method & Voice\nExec="%s/shadhin" --tray\nIcon=shadhin\nTerminal=false\nStartupNotify=false\nCategories=Utility;\nStartupWMClass=shadhin\nX-GNOME-Autostart-enabled=true\nX-GNOME-Autostart-Delay=0\nX-MATE-Autostart-Delay=0\nX-KDE-autostart-phase=2\nX-LXQt-Need-Tray=true\n' \
-    "$BIN" > "$CFG/autostart/shadhin.desktop"
-  chmod 644 "$SHARE/ibus/component/shadhin.xml" "$SHARE/applications/shadhin.desktop" "$CFG/autostart/shadhin.desktop"
+  SHADHIN_SETTINGS="$CFG/shadhin/settings.ini"
+  if [[ -f "$SHADHIN_SETTINGS" ]] && grep -Eqi '^[[:space:]]*run_at_startup[[:space:]]*=[[:space:]]*(false|0|no|off)[[:space:]]*$' "$SHADHIN_SETTINGS"; then
+    echo "Respecting run_at_startup=false in $SHADHIN_SETTINGS (leaving autostart disabled)."
+    chmod 644 "$SHARE/ibus/component/shadhin.xml" "$SHARE/applications/shadhin.desktop"
+  else
+    printf '[Desktop Entry]\nType=Application\nName=Shadhin\nComment=Offline Bengali Input Method & Voice\nExec="%s/shadhin" --tray\nIcon=shadhin\nTerminal=false\nStartupNotify=false\nCategories=Utility;\nStartupWMClass=shadhin\nX-GNOME-Autostart-enabled=true\nX-GNOME-Autostart-Delay=0\nX-MATE-Autostart-Delay=0\nX-KDE-autostart-phase=2\nX-LXQt-Need-Tray=true\n' \
+      "$BIN" > "$CFG/autostart/shadhin.desktop"
+    chmod 644 "$SHARE/ibus/component/shadhin.xml" "$SHARE/applications/shadhin.desktop" "$CFG/autostart/shadhin.desktop"
+  fi
 
   install -m 644 "$HERE/share/shadhin/bn_seed.fst" "$SHARE/shadhin/bn_seed.fst"
   install -m 644 "$HERE/share/icons/hicolor/scalable/apps/shadhin.svg" "$SHARE/icons/hicolor/scalable/apps/shadhin.svg"

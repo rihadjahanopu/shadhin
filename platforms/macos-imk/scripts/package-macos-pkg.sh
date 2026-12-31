@@ -158,9 +158,12 @@ CFG
     launchctl asuser "$CONSOLE_UID" "$APP_DEST/Contents/MacOS/Shadhin" --register-only || true
 
     if [[ -x "$GUI_APP/Contents/MacOS/Shadhin" ]]; then
-      mkdir -p "$AGENTS_DIR"
-      rm -f "$AGENTS_DIR/dev.bangla.inputmethod.gui.plist" 2>/dev/null || true
-      cat > "$PLIST_PATH" <<'PLIST'
+      if [[ -f "$CONF_FILE" ]] && grep -Eqi '^[[:space:]]*run_at_startup[[:space:]]*=[[:space:]]*(false|0|no|off)[[:space:]]*$' "$CONF_FILE"; then
+        rm -f "$AGENTS_DIR/dev.bangla.inputmethod.gui.plist" "$PLIST_PATH" 2>/dev/null || true
+      else
+        mkdir -p "$AGENTS_DIR"
+        rm -f "$AGENTS_DIR/dev.bangla.inputmethod.gui.plist" 2>/dev/null || true
+        cat > "$PLIST_PATH" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -183,9 +186,10 @@ CFG
 </dict>
 </plist>
 PLIST
-      chown "$CONSOLE_USER" "$AGENTS_DIR" "$PLIST_PATH" 2>/dev/null || true
-      if ! launchctl bootstrap "gui/$CONSOLE_UID" "$PLIST_PATH" 2>/dev/null; then
-        launchctl asuser "$CONSOLE_UID" "$GUI_APP/Contents/MacOS/Shadhin" --tray </dev/null >/dev/null 2>&1 &
+        chown "$CONSOLE_USER" "$AGENTS_DIR" "$PLIST_PATH" 2>/dev/null || true
+        if ! launchctl bootstrap "gui/$CONSOLE_UID" "$PLIST_PATH" 2>/dev/null; then
+          launchctl asuser "$CONSOLE_UID" "$GUI_APP/Contents/MacOS/Shadhin" --tray </dev/null >/dev/null 2>&1 &
+        fi
       fi
     fi
   fi

@@ -82,7 +82,7 @@ pub fn render_general_tab(
     .child(toggle_row(
         "gen-run-startup",
         "Run Shadhin at OS startup",
-        "Registers per-user autostart entry (XDG Desktop / Win32 HKCU Run / macOS LaunchAgent).",
+        "Registers per-user zero-delay startup (Task Scheduler w/ Run fallback / XDG Delay=0 / macOS Interactive LaunchAgent).",
         draft.run_at_startup,
         palette,
         {
