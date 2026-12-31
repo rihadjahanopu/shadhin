@@ -153,6 +153,9 @@ bool translateFcitxKey(const fcitx::KeyEvent& event, BanglaKeyEvent* out) {
 
 uint8_t layoutFromEntry(const fcitx::InputMethodEntry& entry) {
     const auto& unique = entry.uniqueName();
+    if (unique.find("sylheti") != std::string::npos) {
+        return BANGLA_LAYOUT_SYLHETI_PHONETIC;
+    }
     if (unique.find("probhat") != std::string::npos) {
         return BANGLA_LAYOUT_PROBHAT;
     }
@@ -405,6 +408,8 @@ std::string BanglaEnginePlugin::subMode(const fcitx::InputMethodEntry&, fcitx::I
         return "English (F12 -> বাংলা)";
     }
     switch (bangla_engine_get_layout(session->handle())) {
+    case BANGLA_LAYOUT_SYLHETI_PHONETIC:
+        return "Sylheti Phonetic";
     case BANGLA_LAYOUT_PROBHAT:
         return "বাংলা Probhat";
     case BANGLA_LAYOUT_JATIYA:

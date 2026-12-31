@@ -188,7 +188,7 @@ pub unsafe extern "C" fn bangla_engine_free(engine: *mut BanglaEngine) {
     }));
 }
 
-/// Sets active layout (`0 = Phonetic`, `1 = Probhat`, `2 = Jatiya`).
+/// Sets active layout (`0 = Phonetic`, `1 = Probhat`, `2 = Jatiya`, `7 = SylhetiPhonetic`).
 ///
 /// # Safety
 /// `engine` must be a valid non-null pointer to `BanglaEngine`.
@@ -209,7 +209,7 @@ pub unsafe extern "C" fn bangla_engine_set_layout(engine: *mut BanglaEngine, lay
     .unwrap_or(BANGLA_ERR_PANIC)
 }
 
-/// Returns active layout (`0 = Phonetic`, `1 = Probhat`, `2 = Jatiya`) or negative error code.
+/// Returns active layout (`0 = Phonetic`, `1 = Probhat`, `2 = Jatiya`, `7 = SylhetiPhonetic`) or negative error code.
 ///
 /// # Safety
 /// `engine` must be a valid non-null pointer to `BanglaEngine`.

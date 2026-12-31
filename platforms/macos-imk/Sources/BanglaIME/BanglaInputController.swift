@@ -95,6 +95,14 @@ final class BanglaInputController: IMKInputController {
         phonetic.target = self
         phonetic.state = current == BANGLA_LAYOUT_PHONETIC ? .on : .off
 
+        let sylheti = NSMenuItem(
+            title: "Shadhin Sylheti Phonetic",
+            action: #selector(selectSylhetiPhonetic(_:)),
+            keyEquivalent: ""
+        )
+        sylheti.target = self
+        sylheti.state = current == BANGLA_LAYOUT_SYLHETI_PHONETIC ? .on : .off
+
         let probhat = NSMenuItem(
             title: "Shadhin Probhat",
             action: #selector(selectProbhat(_:)),
@@ -112,6 +120,7 @@ final class BanglaInputController: IMKInputController {
         jatiya.state = current == BANGLA_LAYOUT_JATIYA ? .on : .off
 
         menu.addItem(phonetic)
+        menu.addItem(sylheti)
         menu.addItem(probhat)
         menu.addItem(jatiya)
         return menu
@@ -131,6 +140,10 @@ final class BanglaInputController: IMKInputController {
 
     @objc private func selectPhonetic(_ sender: Any?) {
         BanglaSessionPool.shared.setLayout(BANGLA_LAYOUT_PHONETIC)
+    }
+
+    @objc private func selectSylhetiPhonetic(_ sender: Any?) {
+        BanglaSessionPool.shared.setLayout(BANGLA_LAYOUT_SYLHETI_PHONETIC)
     }
 
     @objc private func selectProbhat(_ sender: Any?) {

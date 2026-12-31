@@ -18,7 +18,11 @@ pub fn render_phonetic_tab(
     let st_read = state.read(cx);
     let draft = &st_read.draft;
     let ph = draft.phonetic;
-    let ui_font: SharedString = draft.ui_font.clone().into();
+    let ui_font: SharedString = if draft.layout == LayoutKind::SylhetiPhonetic {
+        draft.syloti_font.clone().into()
+    } else {
+        draft.ui_font.clone().into()
+    };
 
     let cache_stats = st_read.playground_engine.cache_stats();
     let lm_badge = if st_read.playground_engine.has_bigram_model() {
@@ -36,9 +40,14 @@ pub fn render_phonetic_tab(
 
     // Live phonetic evaluation using current draft rules on `bangla-core::Engine`!
     let sample_roman = phonetic_test_input.read(cx).text().to_owned();
+    let active_phonetic_layout = if draft.layout == LayoutKind::SylhetiPhonetic {
+        LayoutKind::SylhetiPhonetic
+    } else {
+        LayoutKind::Phonetic
+    };
     let mut temp_engine = Engine::new();
     temp_engine.apply_config(draft);
-    temp_engine.set_layout(LayoutKind::Phonetic);
+    temp_engine.set_layout(active_phonetic_layout);
     let mut preview_cands = Vec::new();
     let mut committed = String::new();
     for ch in sample_roman.chars() {

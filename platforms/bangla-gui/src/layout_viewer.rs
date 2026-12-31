@@ -1,15 +1,32 @@
 use std::fs;
 use std::path::PathBuf;
 
-use bangla_core::{KeycapSpec, LayoutKind, layout_keycaps};
+use bangla_core::{KeycapSpec, LayoutKind, layout_keycaps, search_syloti_conjuncts};
 use gpui::{ClipboardItem, Context, Entity, SharedString, Window, div, prelude::*, px, relative};
 use xgpui_shader::painted;
 
-use crate::app_state::AppState;
+use crate::app_state::{AppState, SylotiFontInstallState};
 use crate::text_field::{TextField, render_text_field};
 use crate::ui_widgets::{action_button, pill_chip, section_card, shadhin_svg_logo};
 use bangla_gui_support::gpu_surface::make_gpu_paint_dynamic;
 use bangla_gui_support::theme::ThemePalette;
+
+const SYLOTI_NUMBER_FORMS: &[(&str, &str)] = &[
+    ("꠰", "¼"),
+    ("꠱", "½"),
+    ("꠲", "¾"),
+    ("꠳", "¹⁄₁₆"),
+    ("꠴", "⅛"),
+    ("꠵", "³⁄₁₆"),
+    ("꠶", "qtr"),
+    ("꠷", "ph"),
+    ("꠸", "₹"),
+    ("꠹", "qty"),
+    ("꠨", "p1"),
+    ("꠩", "p2"),
+    ("꠪", "p3"),
+    ("꠫", "p4"),
+];
 
 const AVRO_MULTIKEY_CHEATS: &[(&str, &str, &str)] = &[
     ("rri", "ঋ / ৃ", "ঋ"),
@@ -368,14 +385,20 @@ impl LayoutViewerWindow {
 
 impl gpui::Render for LayoutViewerWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (palette, avro_mouse_mode, shader, ui_font, ui_phase) = {
+        let (palette, avro_mouse_mode, shader, ui_font, ui_phase, syl_font_state) = {
             let st = self.state.read(cx);
+            let active_font = if self.viewer_layout == LayoutKind::SylhetiPhonetic {
+                st.draft.syloti_font.clone()
+            } else {
+                st.draft.ui_font.clone()
+            };
             (
                 st.palette(),
                 st.avro_mouse_mode,
                 st.shader_surface.clone(),
-                SharedString::from(st.draft.ui_font.clone()),
+                SharedString::from(active_font),
                 st.ui_phase,
+                st.syloti_font_state.clone(),
             )
         };
         let deck_border = shader
@@ -678,6 +701,81 @@ impl gpui::Render for LayoutViewerWindow {
             }
         }
 
+        let is_syloti = self.viewer_layout == LayoutKind::SylhetiPhonetic;
+        let mut syloti_conjunct_chips = div().w_full().min_w_0().flex().flex_wrap().gap_1p5();
+        let mut syloti_num_chips = div().w_full().min_w_0().flex().flex_wrap().gap_1p5();
+        if is_syloti {
+            for entry in search_syloti_conjuncts(&query).into_iter().take(64) {
+                let glyph_owned = entry.glyph.to_owned();
+                syloti_conjunct_chips = syloti_conjunct_chips.child(
+                    div()
+                        .id(format!("lv-syl-conj-{}", entry.roman))
+                        .px_2p5()
+                        .py_1()
+                        .rounded_md()
+                        .cursor_pointer()
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .bg(palette.bg_keycap)
+                        .border_1()
+                        .border_color(palette.border)
+                        .hover(|s| s.bg(palette.bg_keycap_hover).border_color(palette.accent))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.push_glyph(&glyph_owned, cx);
+                        }))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(palette.text_secondary)
+                                .child(entry.roman),
+                        )
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_family(ui_font.clone())
+                                .font_weight(gpui::FontWeight::BOLD)
+                                .text_color(palette.accent_secondary)
+                                .child(entry.glyph),
+                        ),
+                );
+            }
+            for &(glyph, label) in SYLOTI_NUMBER_FORMS {
+                let glyph_owned = glyph.to_owned();
+                syloti_num_chips = syloti_num_chips.child(
+                    div()
+                        .id(format!("lv-syl-num-{label}"))
+                        .px_2()
+                        .py_1()
+                        .rounded_md()
+                        .cursor_pointer()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .bg(palette.bg_keycap)
+                        .border_1()
+                        .border_color(palette.border)
+                        .hover(|s| s.bg(palette.bg_keycap_hover).border_color(palette.accent))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.push_glyph(&glyph_owned, cx);
+                        }))
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(palette.text_primary)
+                                .child(glyph),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(palette.text_secondary)
+                                .child(label),
+                        ),
+                );
+            }
+        }
+        let st_lv_font = self.state.clone();
+
         let scroll_content = div()
             .w_full()
             .min_w_0()
@@ -709,6 +807,46 @@ impl gpui::Render for LayoutViewerWindow {
                         &palette,
                     )
                     .child(cheat_chips),
+                )
+            })
+            .when(is_syloti && !matches!(syl_font_state, SylotiFontInstallState::Installed), |el| {
+                el.child(
+                    section_card(
+                        "Noto Sans Syloti Nagri Font Missing",
+                        Some("Install Google Noto Sans Syloti Nagri (67 KB, SIL OFL 1.1) so Syloti Nagri letters & conjuncts render cleanly."),
+                        &palette,
+                    )
+                    .child(action_button(
+                        "lv-syl-font-install",
+                        if matches!(syl_font_state, SylotiFontInstallState::Installing) {
+                            "Installing..."
+                        } else {
+                            "Install Font (One Click)"
+                        },
+                        true,
+                        &palette,
+                        move |_, _, cx| {
+                            st_lv_font.update(cx, |s, cx| s.install_syloti_font(cx));
+                        },
+                    )),
+                )
+            })
+            .when(is_syloti, |el| {
+                el.child(
+                    section_card(
+                        "Syloti Nagri Conjuncts (Juktakhor) — Click to Type",
+                        Some("Adjacent consonants join with U+A806 (`꠆`); use `,,` for manual Hasanta or `` ` `` for pure killer `꠬` (U+A82C)."),
+                        &palette,
+                    )
+                    .child(syloti_conjunct_chips),
+                )
+                .child(
+                    section_card(
+                        "Common Indic Number Forms (U+A830..U+A839) & Poetry Marks (U+A828..U+A82B)",
+                        Some("Unicode 16/17 uses Bengali digits ০–৯ or ASCII 0–9 for Syloti Nagri numerals; click below for historic fractions & poetry marks."),
+                        &palette,
+                    )
+                    .child(syloti_num_chips),
                 )
             })
             .child(composer_card)

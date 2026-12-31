@@ -25,6 +25,7 @@ use crate::predict::{
 };
 use crate::smart_cache::{current_unix_secs, SmartCache, SmartCacheStats, SMART_CACHE_FILENAME};
 use crate::snippets::{expand_snippet_placeholders, to_ascii_digits};
+use crate::syloti::SylotiTransliterator;
 use crate::voice_ipc::{
     publish_live_ime_status_full, read_live_ime_status_full, VoiceInboundCommand,
 };
@@ -124,6 +125,7 @@ pub struct EngineConfig {
     pub track_mode_per_window: bool,
     pub numeral_mode: NumeralMode,
     pub enabled_phonetic: bool,
+    pub enabled_sylheti_phonetic: bool,
     pub enabled_probhat: bool,
     pub enabled_jatiya: bool,
     pub respect_secure_fields: bool,
@@ -147,6 +149,7 @@ impl Default for EngineConfig {
             track_mode_per_window: false,
             numeral_mode: NumeralMode::Bengali,
             enabled_phonetic: true,
+            enabled_sylheti_phonetic: false,
             enabled_probhat: true,
             enabled_jatiya: true,
             respect_secure_fields: true,
@@ -183,10 +186,12 @@ struct LastCommitInfo {
 #[derive(Debug)]
 pub struct Engine {
     dict: Arc<Dict>,
+    syloti_dict: Option<Arc<Dict>>,
     bigram_model: Option<Arc<BigramModel>>,
     bigram_mtime: Option<SystemTime>,
     overlay_mtime: Option<SystemTime>,
     transliterator: PhoneticTransliterator,
+    syloti_transliterator: SylotiTransliterator,
     config: EngineConfig,
     raw_buffer: String,
     preedit: String,
@@ -244,10 +249,12 @@ impl Engine {
     pub fn with_dict(dict: Arc<Dict>, config: EngineConfig) -> Self {
         Self {
             dict,
+            syloti_dict: None,
             bigram_model: None,
             bigram_mtime: None,
             overlay_mtime: None,
             transliterator: PhoneticTransliterator,
+            syloti_transliterator: SylotiTransliterator,
             config,
             raw_buffer: String::with_capacity(MAX_RAW_BUFFER_LEN),
             preedit: String::new(),
@@ -512,7 +519,7 @@ impl Engine {
 
     pub fn set_phonetic_options(&mut self, opts: PhoneticOptions) {
         self.config.phonetic = opts;
-        if self.config.layout == LayoutKind::Phonetic && !self.raw_buffer.is_empty() {
+        if self.config.layout.is_phonetic() && !self.raw_buffer.is_empty() {
             self.recompute_phonetic();
         }
     }
@@ -532,9 +539,8 @@ impl Engine {
             self.reset();
             self.config.layout = cfg.layout;
         }
-        let recompute_active = !layout_changed
-            && self.config.layout == LayoutKind::Phonetic
-            && !self.raw_buffer.is_empty();
+        let recompute_active =
+            !layout_changed && self.config.layout.is_phonetic() && !self.raw_buffer.is_empty();
         self.config.max_candidates = cfg.max_candidates.clamp(1, MAX_CANDIDATES);
         self.config.phonetic = cfg.phonetic;
         if cfg.fixed.modern_kar_reorder {
@@ -552,6 +558,7 @@ impl Engine {
         self.config.track_mode_per_window = cfg.track_mode_per_window;
         self.config.numeral_mode = cfg.numeral_mode;
         self.config.enabled_phonetic = cfg.enabled_phonetic;
+        self.config.enabled_sylheti_phonetic = cfg.enabled_sylheti_phonetic;
         self.config.enabled_probhat = cfg.enabled_probhat;
         self.config.enabled_jatiya = cfg.enabled_jatiya;
         self.config.respect_secure_fields = cfg.activation.respect_secure_fields;
@@ -785,6 +792,32 @@ impl Engine {
         (self.dict.seed_len(), self.dict.overlay_len())
     }
 
+    /// Returns the number of entries in the embedded Syloti Nagri seed FST dictionary.
+    pub fn syloti_dict_len(&self) -> usize {
+        self.syloti_dict
+            .as_deref()
+            .unwrap_or_else(|| Dict::embedded_syloti())
+            .seed_len()
+    }
+
+    fn ensure_syloti_dict(&mut self) -> Arc<Dict> {
+        if let Some(d) = &self.syloti_dict {
+            return Arc::clone(d);
+        }
+        let d = Arc::new(Dict::embedded_syloti().clone());
+        self.syloti_dict = Some(Arc::clone(&d));
+        d
+    }
+
+    fn transliterate_for_active_layout(&self, input: &str, opts: PhoneticOptions) -> String {
+        if self.config.layout == LayoutKind::SylhetiPhonetic {
+            self.syloti_transliterator
+                .transliterate_with_options(input, opts)
+        } else {
+            self.transliterator.transliterate_with_options(input, opts)
+        }
+    }
+
     fn sync_overlay_from_dir(&mut self, dir: &Path) {
         let overlay_path = dir.join(USER_OVERLAY_FST_FILENAME);
         if let Ok(meta) = fs::metadata(&overlay_path) {
@@ -876,12 +909,15 @@ impl Engine {
         self.config.layout = layout;
     }
 
-    /// Cycles through enabled layouts (`Phonetic -> Probhat -> Jatiya`), flushing active
-    /// preedit text before switching and publishing updated state over IPC when enabled.
+    /// Cycles through enabled layouts (`Phonetic -> SylhetiPhonetic -> Probhat -> Jatiya`),
+    /// flushing active preedit text before switching and publishing updated state over IPC.
     pub fn cycle_enabled_layout(&mut self) -> EngineAction {
-        let mut enabled = Vec::with_capacity(3);
+        let mut enabled = Vec::with_capacity(4);
         if self.config.enabled_phonetic {
             enabled.push(LayoutKind::Phonetic);
+        }
+        if self.config.enabled_sylheti_phonetic {
+            enabled.push(LayoutKind::SylhetiPhonetic);
         }
         if self.config.enabled_probhat {
             enabled.push(LayoutKind::Probhat);
@@ -1089,7 +1125,7 @@ impl Engine {
             return self.current_unconsumed_action();
         }
 
-        if self.config.layout != LayoutKind::Phonetic {
+        if !self.config.layout.is_phonetic() {
             return self.process_fixed_layout(ev);
         }
 
@@ -1740,11 +1776,8 @@ impl Engine {
                             seg_prefix.push_str(seg);
                             seg_prefix.push('.');
                         } else {
-                            seg_prefix.push_str(
-                                &self
-                                    .transliterator
-                                    .transliterate_with_options(seg, eff_opts),
-                            );
+                            seg_prefix
+                                .push_str(&self.transliterate_for_active_layout(seg, eff_opts));
                             seg_prefix.push('।');
                         }
                     }
@@ -1761,10 +1794,7 @@ impl Engine {
         let preserved_ac = autocorrect_hit.map(|hit| format!("{seg_prefix}{hit}{punct_tail}"));
         if !seg_prefix.is_empty() || !punct_tail.is_empty() {
             if cands.is_empty() {
-                cands.push(
-                    self.transliterator
-                        .transliterate_with_options(rank_stem, eff_opts),
-                );
+                cands.push(self.transliterate_for_active_layout(rank_stem, eff_opts));
             }
             for c in &mut cands {
                 if !seg_prefix.is_empty() {
@@ -1775,7 +1805,8 @@ impl Engine {
                 }
             }
         }
-        if self.smart_emoji_inline_active()
+        if self.config.layout != LayoutKind::SylhetiPhonetic
+            && self.smart_emoji_inline_active()
             && eff_opts.show_preview
             && punct_tail.is_empty()
             && seg_prefix.is_empty()
@@ -1799,13 +1830,12 @@ impl Engine {
         self.scratch.stem_buf = stem_buf;
 
         let primary_or_best = if !eff_opts.show_preview {
-            self.transliterator
-                .transliterate_with_options(&self.raw_buffer, eff_opts)
+            self.transliterate_for_active_layout(&self.raw_buffer, eff_opts)
         } else {
-            cands.first().cloned().unwrap_or_else(|| {
-                self.transliterator
-                    .transliterate_with_options(&self.raw_buffer, eff_opts)
-            })
+            cands
+                .first()
+                .cloned()
+                .unwrap_or_else(|| self.transliterate_for_active_layout(&self.raw_buffer, eff_opts))
         };
         let primary_or_best = if self.config.numeral_mode == NumeralMode::Ascii {
             for c in &mut cands {
@@ -1837,6 +1867,25 @@ impl Engine {
         opts: PhoneticOptions,
     ) -> (Vec<String>, Option<String>) {
         let now = current_unix_secs();
+        if self.config.layout == LayoutKind::SylhetiPhonetic {
+            let syl_dict = self.ensure_syloti_dict();
+            let cache_opt = self
+                .config
+                .phonetic
+                .smart_cache_enabled
+                .then_some(&mut self.smart_cache);
+            let scored = self.syloti_transliterator.scored_candidates_with_context(
+                raw_stem,
+                &syl_dict,
+                &self.user_dict,
+                cache_opt,
+                now,
+                max_cands,
+                opts,
+            );
+            let words: Vec<String> = scored.into_iter().map(|s| s.word).collect();
+            return (words, None);
+        }
         let scored_cands = self.transliterator.scored_candidates_with_context(
             raw_stem,
             &self.dict,
@@ -1945,6 +1994,9 @@ impl Engine {
 
     fn populate_next_word_standby(&mut self) {
         self.clear_standby();
+        if self.config.layout == LayoutKind::SylhetiPhonetic {
+            return;
+        }
         if !self.config.phonetic.show_preview || self.prev_committed_word.is_empty() {
             return;
         }
@@ -2132,9 +2184,7 @@ impl Engine {
                 self.last_commit_info = None;
                 return;
             }
-            let raw_render = self
-                .transliterator
-                .transliterate_with_options(clean_raw, self.config.phonetic);
+            let raw_render = self.transliterate_for_active_layout(clean_raw, self.config.phonetic);
             let auto_replaced = clean_tok != raw_render;
             self.last_commit_info = Some(LastCommitInfo {
                 raw_ascii: clean_raw.to_owned(),
@@ -2256,14 +2306,13 @@ impl Engine {
             .get(self.selected_candidate)
             .map(String::as_str)
             .unwrap_or("");
-        self.preedit =
-            if self.config.layout != LayoutKind::Phonetic && !self.shadow_fixed_word.is_empty() {
-                cand.strip_prefix(&self.shadow_fixed_word)
-                    .unwrap_or(cand)
-                    .to_owned()
-            } else {
-                cand.to_owned()
-            };
+        self.preedit = if !self.config.layout.is_phonetic() && !self.shadow_fixed_word.is_empty() {
+            cand.strip_prefix(&self.shadow_fixed_word)
+                .unwrap_or(cand)
+                .to_owned()
+        } else {
+            cand.to_owned()
+        };
         self.action_with_candidates(true, String::new())
     }
 
@@ -2273,15 +2322,15 @@ impl Engine {
             .get(self.selected_candidate)
             .cloned()
             .unwrap_or_default();
-        let mut commit =
-            if self.config.layout != LayoutKind::Phonetic && !self.shadow_fixed_word.is_empty() {
-                full_word
-                    .strip_prefix(&self.shadow_fixed_word)
-                    .unwrap_or(&full_word)
-                    .to_owned()
-            } else {
-                full_word.clone()
-            };
+        let mut commit = if !self.config.layout.is_phonetic() && !self.shadow_fixed_word.is_empty()
+        {
+            full_word
+                .strip_prefix(&self.shadow_fixed_word)
+                .unwrap_or(&full_word)
+                .to_owned()
+        } else {
+            full_word.clone()
+        };
         let is_emoji = lookup_entry_by_glyph(&full_word).is_some();
         if !is_emoji {
             self.record_recent_pick(&full_word);

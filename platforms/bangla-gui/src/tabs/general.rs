@@ -1,7 +1,7 @@
 use bangla_core::LayoutKind;
 use gpui::{AnyElement, Entity, div, prelude::*};
 
-use crate::app_state::{AppState, SettingsTab, open_emoji_picker};
+use crate::app_state::{AppState, SettingsTab, SylotiFontInstallState, open_emoji_picker};
 use crate::self_update::UpdateState;
 use crate::ui_widgets::{
     action_button, info_banner, pill_chip, radio_row, section_card, toggle_row,
@@ -231,6 +231,31 @@ pub fn render_general_tab(
         ));
     }
 
+    let syl_font_state = state.read(cx).syloti_font_state.clone();
+    let (syl_font_btn, syl_font_primary, syl_font_desc) = match &syl_font_state {
+        SylotiFontInstallState::Installed => (
+            "Repair Font",
+            false,
+            "Noto Sans Syloti Nagri installed — Syloti Nagri glyphs render crisply.",
+        ),
+        SylotiFontInstallState::Installing => (
+            "Installing...",
+            false,
+            "Installing Noto Sans Syloti Nagri (SIL OFL 1.1) per-user...",
+        ),
+        SylotiFontInstallState::Error(_) => (
+            "Retry Font Install",
+            true,
+            "Font install failed — retry to copy offline or download with SHA-256 verification.",
+        ),
+        SylotiFontInstallState::Missing => (
+            "Install Font",
+            true,
+            "Install Google Noto Sans Syloti Nagri (67 KB, SIL OFL 1.1) so Syloti Nagri never breaks.",
+        ),
+    };
+    let st_syl_font = state.clone();
+
     let layouts_card = section_card(
         "Active Keyboard Layouts in Switcher",
         Some("Choose default active layout and which layouts appear in Tray and Top Bar menus."),
@@ -267,6 +292,47 @@ pub fn render_general_tab(
             }
         },
     ))
+    .child(toggle_row(
+        "gen-en-sylheti",
+        "Sylheti Phonetic (Syloti Nagri)",
+        "Avro-aligned Syloti Nagri (U+A800..U+A82C), conjuncts, and 95k converted Syloti dictionary.",
+        draft.enabled_sylheti_phonetic,
+        palette,
+        {
+            let st = state.clone();
+            move |_, _, cx| {
+                st.update(cx, |s, cx| {
+                    s.draft.enabled_sylheti_phonetic = !s.draft.enabled_sylheti_phonetic;
+                    cx.notify();
+                })
+            }
+        },
+    ))
+    .child(
+        div()
+            .w_full()
+            .pt_1()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(palette.text_secondary)
+                    .child(syl_font_desc),
+            )
+            .child(action_button(
+                "gen-syl-font-btn",
+                syl_font_btn,
+                syl_font_primary,
+                palette,
+                move |_, _, cx| {
+                    st_syl_font.update(cx, |s, cx| s.install_syloti_font(cx));
+                },
+            )),
+    )
     .child(toggle_row(
         "gen-en-probhat",
         "Probhat Fixed Layout",

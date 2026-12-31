@@ -43,7 +43,7 @@
 <!-- AUTO:STATS:START -->
 | Seed Lexicon | Unicode Layouts | Conjunct Catalog | Searchable Emojis | Global Hooks | Cloud Typing Calls |
 | :---: | :---: | :---: | :---: | :---: | :---: |
-| **`99,535`** words | **`7`** layouts | **`238`** entries | **`204`** glyphs | **`0`** | **`0`** |
+| **`99,535`** words | **`8`** layouts | **`238`** entries | **`204`** glyphs | **`0`** | **`0`** |
 <!-- AUTO:STATS:END -->
 
 </div>
@@ -56,7 +56,7 @@
   </picture>
 </p>
 
-Shadhin is a native Bengali Input Method Engine (IME) and offline voice-dictation companion built around a single safe-Rust language core (`bangla-core`). Whether you type in **Avro Phonetic**, **Probhat**, **National (Jatiya)**, **UniJoy**, **InScript**, **Munir Optima**, or **Bornona**, every keystroke is processed locally, normalized to Unicode NFC, and delivered through native OS text-service APIs—without background daemons or OS-wide keyboard hooks.
+Shadhin is a native Bengali Input Method Engine (IME) and offline voice-dictation companion built around a single safe-Rust language core (`bangla-core`). Whether you type in **Avro Phonetic**, **Sylheti Phonetic (Syloti Nagri)**, **Probhat**, **National (Jatiya)**, **UniJoy**, **InScript**, **Munir Optima**, or **Bornona**, every keystroke is processed locally, normalized to Unicode NFC, and delivered through native OS text-service APIs—without background daemons or OS-wide keyboard hooks.
 
 > [!NOTE]
 > **Actively developed.** Package availability and desktop integration depend on your operating system, compositor, and input framework. See [Supported Platforms](#supported-platforms) and [Troubleshooting](#troubleshooting) for platform notes.
@@ -223,6 +223,7 @@ Shadhin is a native Bengali Input Method Engine (IME) and offline voice-dictatio
 - [Quick Start](#quick-start)
 - [Avro Phonetic Typing Guide](#avro-phonetic-typing-guide)
 - [Fixed Layout Guides: Probhat & Jatiya](#fixed-layout-guides-probhat--jatiya)
+- [Sylheti Phonetic (Syloti Nagri)](#sylheti-phonetic-syloti-nagri)
 - [Offline Voice Dictation](#offline-voice-dictation)
 - [Desktop Companion & Smart Tools](#desktop-companion--smart-tools)
 - [Architecture](#architecture)
@@ -928,7 +929,7 @@ Prefer fixed touch-typing positions instead of phonetic spelling? Shadhin ships 
 | Intermediate | `ca>q quHK hTa*` | `চাঁদ দুঃখ হঠাৎ` | `>` (`ঁ`), `H` (`ঃ`), `*` (`ৎ`) |
 | Advanced | `bij/&an` | `বিজ্ঞান` | Conjunct `j/&` (`জ্ঞ`) using Shift `&` (`ঞ`) |
 | Advanced | `bix/bbiq/Zalz` | `বিশ্ববিদ্যালয়` | Multiple conjuncts + `Z` (`য`) vs `z` (`য়`) |
-| Master | <code>r`/Zab $500</code> | `র‍্যাব ৳৫০০` | ZWJ (<code>&#96;</code>) for `র‍্য` + Taka `$` + digits |
+| Master | <code>r&#96;/Zab $500</code> | `র‍্যাব ৳৫০০` | ZWJ (<code>&#96;</code>) for `র‍্য` + Taka `$` + digits |
 <!-- AUTO:PROBHAT_DRILLS:END -->
 
 </details>
@@ -1031,6 +1032,287 @@ Prefer fixed touch-typing positions instead of phonetic spelling? Shadhin ships 
 | Advanced | `rzZfjtdn` | `প্র্যাকটিস` | Built-in `z` (`্র`) + `Z` (`্য`) phalas |
 | Master | `raKdhD FQgj jAm` | `পৃথিবী অঙ্ক কর্ম` | `a` (`ৃ`), `Q` (`ঙ`), and built-in `A` (`র্` Reph) |
 <!-- AUTO:JATIYA_DRILLS:END -->
+
+</details>
+
+<p align="right"><sub><a href="#shadhin">↑ Back to top</a></sub></p>
+
+---
+
+## Sylheti Phonetic (Syloti Nagri)
+
+Shadhin includes an Avro-aligned **Sylheti Phonetic** (`ꠍꠤꠟꠐꠤ ꠘꠣꠉꠞꠤ`, Unicode `U+A800..=U+A82C`) layout backed by a converted **95,355-entry** offline `SYFST001` dictionary (`data/syloti_seed.fst`, built from `data/bn_words.tsv` + clean-room `data/syloti_core_words.tsv`). If you already know **Avro Phonetic**, you can start writing Syloti Nagri in under two minutes—enable **Sylheti Phonetic** in **Settings → General**, switch directly from the Top Bar / System Tray, or cycle with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>L</kbd>.
+
+> [!IMPORTANT]
+> **Key differences from Avro Phonetic to learn first:**
+>
+> - **Lowercase `o` is silent/inherent after a consonant** (`chiloTi` → `ꠌꠤꠟꠐꠤ`); use **capital `O`** to write explicit `ꠧ` (`chilOTi` → `ꠌꠤꠟꠧꠐꠤ`, `sOnar` → `ꠡꠧꠘꠣꠞ`).
+> - **`s` / `sh` / `S` default to `ꠡ`**, with authentic **`ꠍ`** offered at `#2+` when in the dictionary (`siloTi` → `1. ꠡꠤꠟꠐꠤ`, `2. ꠍꠤꠟꠐꠤ`). Type **`C`** or **`chh`** to emit `ꠍ` directly (`CiloTi` → `ꠍꠤꠟꠐꠤ`).
+> - **Backtick (<code>&#96;</code>) after a consonant inserts pure killer `꠬` (`U+A82C`)** instead of Avro's invisible break (<code>k&#96;</code> → `ꠇ꠬`, <code>t&#96;&#96;</code> → `ꠔ꠬`).
+> - **Case sensitivity matters** on `o`/`O`, `k`/`K`, `q`/`Q`, `g`/`G`, `c`/`C`, `j`/`J`, `z`/`Z`, `t`/`T`, `d`/`D`, `p`/`P`, `b`/`B`, and `r`/`R`. All other uppercase letters behave identically to lowercase.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="data/assets/sylheti-keymap-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="data/assets/sylheti-keymap-light.svg">
+    <img src="data/assets/sylheti-keymap-dark.svg" alt="Full 4-row Sylheti Phonetic (Syloti Nagri) QWERTY key guide diagram" width="100%">
+  </picture>
+</p>
+
+### Sylheti Phonetic vs. Avro Phonetic at a Glance
+
+| Feature | Avro Phonetic (Bengali) | Sylheti Phonetic (Syloti Nagri) |
+| --- | --- | --- |
+| **Unicode block** | `U+0980..=U+09FF` | `U+A800..=U+A82C` *(plus `০–৯` / `0–9` & `U+A830..=U+A839`)* |
+| **Offline dictionary** | `99,535` words (`bn_seed.fst`) | `95,355` words (`syloti_seed.fst` + core Sylheti terms) |
+| **Joining Hasanta** | `,,` → `্` (`U+09CD`) | Auto between consonants or `,,` → `꠆` (`U+A806`) |
+| **Pure vowel killer / break** | <code>&#96;</code> (invisible break) · <code>t&#96;&#96;</code> → `ৎ` | <code>&#96;</code> → `꠬` (`U+A82C`) · <code>t&#96;&#96;</code> → `ꠔ꠬` |
+| **Sibilants (`s` / `sh` / `S`)** | `s` → `স`, `S`/`sh` → `শ`, `Sh` → `ষ` | `s`/`sh`/`S`/`Sh`/`shh` → `ꠡ` *(with `ꠍ` `#2+` alternates)* |
+| **Diphthongs (`OI` / `OU`)** | `ঐ`/`ৈ` and `ঔ`/`ৌ` | `oi`/`OI` → `ꠂ` (`U+A802`) · `ou`/`OU` → `ꠧꠃ` |
+| **Digits & historic marks** | `০`–`৯` / `0`–`9` | `০`–`৯` / `0`–`9` + `#2+` fraction hints (`1/2` → `꠱`) |
+| **Layout Viewer (`F9`)** | 238 Bengali conjuncts & cheatsheet | **63** Syloti conjuncts + 14 Indic/Poetry mark buttons |
+
+### Step 1 — Your First 6 Syloti Words
+
+| Type | Output | What You Just Learned |
+| --- | :---: | --- |
+| `ami` | `ꠀꠝꠤ` | Word-start `a` → `ꠀ`, consonant + `i` → `ꠤ` |
+| `bangla` | `ꠛꠣꠋꠟꠣ` | Contextual `ng` becomes `ꠋ` (`U+A80B` Anusvara) |
+| `chiloTi` | `ꠌꠤꠟꠐꠤ` | Lowercase `o` is inherent (no `ꠧ` emitted) |
+| `chilOTi` | `ꠌꠤꠟꠧꠐꠤ` | Capital **`O`** forces explicit `ꠧ` (`U+A827`) |
+| `CiloTi` | `ꠍꠤꠟꠐꠤ` | Capital **`C`** (or `chh`) emits authentic `ꠍ` directly |
+| `amar sOnar bangla.` | `ꠀꠝꠣꠞ ꠡꠧꠘꠣꠞ ꠛꠣꠋꠟꠣ।` | `O` → `ꠧ` and `.` → Dari (`।`) |
+
+### Step 2 — Vowels, Matras & Diphthongs
+
+At the start of a word or right after another vowel, a vowel key produces its **independent letter** (`ꠀ`, `ꠁ`, `ꠃ`, `ꠄ`, `ꠅ`). Immediately after a consonant, it attaches as a **dependent matra** (`ꠣ`, `ꠤ`, `ꠥ`, `ꠦ`, `ꠧ`).
+
+| Key(s) | Independent | After Consonant | Verified Example |
+| --- | :---: | :---: | --- |
+| `a` / `A` / `aa` | `ꠀ` | `ꠣ` (`U+A823`) | `amar` → `ꠀꠝꠣꠞ` |
+| `i` / `I` / `ee` / `ii` | `ꠁ` | `ꠤ` (`U+A824`) | `din` → `ꠖꠤꠘ`, `nodi` → `ꠘꠖꠤ` |
+| `u` / `U` / `oo` / `uu` | `ꠃ` | `ꠥ` (`U+A825`) | `kintu` → `ꠇꠤꠘ꠆ꠔꠥ` |
+| `e` / `E` | `ꠄ` | `ꠦ` (`U+A826`) | `desh` → `ꠖꠦꠡ` |
+| `o` | `ꠅ` | *(inherent — omitted)* | `koto` → `ꠇꠔ`, `chiloTi` → `ꠌꠤꠟꠐꠤ` |
+| `O` | `ꠅ` | `ꠧ` (`U+A827`) | `sOnar` → `ꠡꠧꠘꠣꠞ`, `chilOTi` → `ꠌꠤꠟꠧꠐꠤ` |
+| `oi` / `OI` | `ꠅꠁ` | `ꠂ` (`U+A802` Dvisvara) | `kOI` → `ꠇꠂ`, `bOIshakh` → `ꠛꠂꠡꠣꠈ` |
+| `ou` / `OU` | `ꠅꠃ` | `ꠧꠃ` | `nOUka` → `ꠘꠧꠃꠇꠣ`, `OU` → `ꠅꠃ` |
+| `rri` | `ꠞꠤ` | `꠆ꠞꠤ` | `krri` → `ꠇ꠆ꠞꠤ` |
+
+### Step 3 — Complete Consonant Grid & Contextual Keys
+
+Syloti Nagri merges aspirated/sibilant/nasal distinctions from Bengali into a compact alphabet while keeping familiar Avro keystrokes:
+
+| Group | Mappings (`Key` → `Syloti Nagri`) |
+| --- | --- |
+| **Velar** | `k` / `q` → `ꠇ` · `K` / `Q` / `kh` → `ꠈ` · `g` → `ꠉ` · `G` / `gh` → `ꠊ` · `ng` / `Ng` / `NG` → `ꠋ` |
+| **Palatal** | `c` / `ch` → `ꠌ` · `C` / `chh` / `Chh` → `ꠍ` · `j` / `z` → `ꠎ` · `J` / `jh` → `ꠏ` |
+| **Retroflex** | `T` → `ꠐ` · `Th` / `TTh` → `ꠑ` · `D` → `ꠒ` · `Dh` / `DDh` → `ꠓ` · `N` → `ꠘ` |
+| **Dental** | `t` → `ꠔ` · `th` / `tth` → `ꠕ` · `d` → `ꠖ` · `dh` → `ꠗ` · `n` → `ꠘ` |
+| **Labial** | `p` → `ꠙ` · `P` / `f` / `F` / `ph` → `ꠚ` · `b` → `ꠛ` · `B` / `v` / `V` / `bh` → `ꠜ` · `m` / `M` → `ꠝ` |
+| **Liquids & Sibilants** | `r` → `ꠞ` · `l` / `L` → `ꠟ` · `R` / `Rh` → `ꠠ` · `s` / `S` / `sh` / `Sh` / `shh` → `ꠡ` · `h` / `H` → `ꠢ` |
+| **Contextual `w` / `y` / `Z`** | `w`/`W`: start → `ꠅ`, after consonant → `꠆ꠛ`, else → `ꠛ` · `y`/`Y`: start → `ꠎ`, after consonant → `꠆ꠎ`, else → `ꠄ` · `Z`: forced jophola (`꠆ꠎ`) |
+| **Digraph Clusters** | `kkh` → `ꠇ꠆ꠇ` · `x`/`X` → `ꠇ꠆ꠡ` · `jNG` → `ꠉ꠆ꠉ` · `chch` → `ꠌ꠆ꠌ` · `chchh` → `ꠌ꠆ꠍ` · `ddh` → `ꠖ꠆ꠗ` · `ngg` → `ꠋꠉ` · `ngk` → `ꠋꠇ` |
+
+> [!TIP]
+> **How `s` ↔ `ꠍ` alternates work:** Typing `siloTi` always shows raw **`ꠡꠤꠟꠐꠤ`** at `#1` in the default **Literal-First** mode, while the core Sylheti dictionary supplies authentic **`ꠍꠤꠟꠐꠤ`** right at `#2+` (press <kbd>Tab</kbd> or <kbd>2</kbd> to pick it). Prefer `ꠍꠤꠟꠐꠤ` automatically at `#1`? Switch to **Smart Dictionary** mode in **Settings → Phonetic**, or type `CiloTi` / `chhiloTi`.
+
+### Step 4 — Conjuncts (`Juktakhor`), Joining `꠆` & Pure Killer `꠬`
+
+Syloti Nagri has **two distinct virama marks**, and Shadhin handles both cleanly:
+
+| Mechanism | Key(s) | Unicode | Behavior & Verified Example |
+| --- | :---: | :---: | --- |
+| **Auto-conjunct** | Adjacent consonants | `꠆` (`U+A806`) | Joins automatically: `kto` → `ꠇ꠆ꠔ`, `rlo` → `ꠞ꠆ꠟ` *(historic `rl`)*, `swadhin` → `ꠡ꠆ꠛꠣꠗꠤꠘ` |
+| **Separate syllables** | Lowercase `o` | *(none)* | Suppresses conjunct without emitting `ꠧ`: `koto` → `ꠇꠔ`, `koro` → `ꠇꠞ` |
+| **Manual joining Hasanta** | `,,` | `꠆` (`U+A806`) | Forces joining virama explicitly: `k,,t` → `ꠇ꠆ꠔ` |
+| **Pure vowel killer** | <code>&#96;</code> | `꠬` (`U+A82C`) | Non-joining killer after a consonant: <code>k&#96;</code> → `ꠇ꠬` · <code>t&#96;&#96;</code> → `ꠔ꠬` *(like `ৎ`)* |
+| **Reph (`rr`)** | `rr` *(before consonant)* | `ꠞ꠆` | Explicit Reph: `arrko` → `ꠀꠞ꠆ꠇ`, `barta` → `ꠛꠣꠞ꠆ꠔꠣ` *(before a vowel, `rr` stays `r`+`r`)* |
+
+Browse and click all **63 verified conjuncts** anytime inside **Layout Viewer (<kbd>F9</kbd>)**, or expand the auto-verified table below.
+
+### Step 5 — Numerals, Indic Number Forms, Poetry Marks & Punctuation
+
+- **Digits (`০–৯` / `0–9`):** Unicode 16/17 has **not** yet encoded native Syloti Nagri digits (draft proposals are still unallocated). Rather than emitting fake Private Use Area characters that break copy-paste, `0–9` emit Bengali digits **`০–৯` (`U+09E6..=U+09EF`)** in Bengali Numeral Mode or ASCII **`0–9`** when toggled via the Top Bar **`১২`/`12`** button.
+
+#### Punctuation & Currency
+
+| Key(s) | Output | Notes |
+| --- | :---: | --- |
+| `.` | `।` | Bengali Dari *(used in modern Syloti Nagri prose)* |
+| <code>.&#96;</code> | `.` | Literal ASCII period |
+| `...` | `…` | Ellipsis |
+| <code>&#124;</code> | `.` *(default)* / `꠨` | Emits ASCII `.` when `pipe_to_dot = true` *(default)*; turn `pipe_to_dot` **off** for Poetry Mark 1 (`꠨`, `U+A828`) |
+| <code>&#124;&#124;</code> | `꠩` | Poetry Mark 2 (`U+A829`) — works even while `pipe_to_dot = true` |
+| `$` | `৳` | Bangladeshi Taka symbol (`$2026` → `৳২০২৬`) |
+
+- **Common Indic Number Forms (`U+A830..=U+A839`) & Poetry Marks (`U+A828..=U+A82B`):**
+  - Type **`1/4`**, **`1/2`**, **`3/4`**, **`1/16`**, **`1/8`**, or **`3/16`** to receive **`꠰`**, **`꠱`**, **`꠲`**, **`꠳`**, **`꠴`**, or **`꠵`** safely at **`#2+`** (never hijacking normal math at `#1`).
+  - All 10 Indic Number Forms (`꠰ ¼`, `꠱ ½`, `꠲ ¾`, `꠳ ¹⁄₁₆`, `꠴ ⅛`, `꠵ ³⁄₁₆`, `꠶ qtr`, `꠷ ph`, `꠸ ₹`, `꠹ qty`) and all 4 Poetry Marks (`꠨`, `꠩`, `꠪`, `꠫`) are also available as one-click buttons in **Layout Viewer (<kbd>F9</kbd>)**.
+
+> [!NOTE]
+> **Font rendering note:** `Noto Sans Syloti Nagri` (`67 KB`, `SIL OFL 1.1`) covers every assigned Syloti Nagri letter, matra, virama, and poetry mark in `U+A800..=U+A82C`. Historic Common Indic Number Forms (`U+A830..=U+A839`) rely on OS fallback fonts if installed on your system.
+
+### Step 6 — Common Trap vs. Pro Trick
+
+| Goal | Common Trap | Pro Trick | Result |
+| --- | --- | --- | :---: |
+| Write `ꠌꠤꠟꠧꠐꠤ` (with `ꠧ`) | `chiloTi` → `ꠌꠤꠟꠐꠤ` *(inherent `o`)* | Use capital **`O`**: `chilOTi` | `ꠌꠤꠟꠧꠐꠤ` |
+| Type authentic `ꠍꠤꠟꠐꠤ` directly | `siloTi` puts `ꠡꠤꠟꠐꠤ` at `#1` | Pick `#2` with <kbd>Tab</kbd>, or type `CiloTi` / `chhiloTi` | `ꠍꠤꠟꠐꠤ` |
+| Keep two consonants unjoined | `kto` auto-joins `ꠇ꠆ꠔ` | Put lowercase **`o`** between them: `koto` | `ꠇꠔ` |
+| Type pure killer `꠬` (not joining `꠆`) | `k,,t` joins (`ꠇ꠆ꠔ`) | Use backtick <code>&#96;</code>: <code>t&#96;&#96;</code> or <code>k&#96;</code> | `ꠔ꠬` / `ꠇ꠬` |
+| Insert Poetry Mark `꠨` (`U+A828`) | With `pipe_to_dot = true`, single <code>&#124;</code> gives `.` | Use <strong><code>&#124;&#124;</code></strong> → `꠩`, click `꠨` in `F9` Layout Viewer, or turn `pipe_to_dot` off | `꠨` / `꠩` |
+| Type URLs & emails mid-sentence | Worrying `google.com` turns into Nagri | Keep typing! Live codemix pass-through preserves URLs, emails & acronyms | `google.com` |
+
+### Step 7 — Live Pass-Through, Converter & Font Setup
+
+- **Literal-First vs. Smart Dictionary:** Controlled by the same **Settings → Phonetic** toggle as Avro Phonetic. Default **Literal-First** keeps your exact transliteration at `#1`; **Smart Dictionary** promotes high-frequency `syloti_seed.fst` matches (such as `ꠍꠤꠟꠐꠤ` for `siloTi`) to `#1`.
+- **Live English / URL pass-through:** Domains (`google.com`), emails, and acronyms stay intact automatically even while typing in Sylheti Phonetic.
+- **Live Bengali → Syloti Nagri converter:** Paste Bengali text into the Spell Checker box in **Settings → Tools** to preview **Bengali -> Syloti Nagri Converter (Live)** output normalized to Unicode NFC. *(Bengali-only inline emoji hints and Bengali-only next-word standby predictions are paused automatically while Sylheti Phonetic is active.)*
+- **Zero-tofu font setup:** Shadhin installers bundle and register **Google `Noto Sans Syloti Nagri`** (`SIL OFL 1.1`, `67 KB`) per-user automatically. Portable / Flatpak users can click **Install Font (One Click)** inside **Settings → Interface & Skins**, **Settings → General**, or **Layout Viewer (<kbd>F9</kbd>)** *(offline-first with SHA-256-verified HTTPS fallback only when clicked)*.
+
+<details>
+<summary>Complete Sylheti Phonetic Key Reference (Auto-Generated from layout/mod.rs)</summary>
+
+<!-- AUTO:SYLOTI_KEYMAP:START -->
+| Row | Key | Normal | Shift Key | Shift | Notes |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| Row 0 (Numbers) | <code>&#96;</code> | `꠬` | — | — | Pure vowel killer (U+A82C) |
+| Row 0 (Numbers) | `1` | `১` | — | — | Bengali digit (or 0–9 in ASCII mode) |
+| Row 0 (Numbers) | `2` | `২` | — | — | Bengali digit (or 0–9 in ASCII mode) |
+| Row 0 (Numbers) | `3` | `৩` | — | — | Bengali digit (or 0–9 in ASCII mode) |
+| Row 0 (Numbers) | `4` | `৪` | `$` | `৳` | Bangladeshi Taka symbol |
+| Row 0 (Numbers) | `5` | `৫` | — | — | Bengali digit (or 0–9 in ASCII mode) |
+| Row 0 (Numbers) | `6` | `৬` | — | — | Bengali digit (or 0–9 in ASCII mode) |
+| Row 0 (Numbers) | `7` | `৭` | — | — | Bengali digit (or 0–9 in ASCII mode) |
+| Row 0 (Numbers) | `8` | `৮` | — | — | Bengali digit (or 0–9 in ASCII mode) |
+| Row 0 (Numbers) | `9` | `৯` | — | — | Bengali digit (or 0–9 in ASCII mode) |
+| Row 0 (Numbers) | `0` | `০` | — | — | Bengali digit (or 0–9 in ASCII mode) |
+| Row 1 (Top) | `q` | `ꠇ` | `Q` | `ꠈ` | Shift K/Q: ꠈ (same as kh) |
+| Row 1 (Top) | `w` | `ꠅ/ꠛ` | `W` | `ꠅ/ꠛ` | Start: ꠅ, after C: ꠆ꠛ, else: ꠛ |
+| Row 1 (Top) | `e` | `ꠄ/ꠦ` | `E` | `ꠄ/ꠦ` | Case-insensitive |
+| Row 1 (Top) | `r` | `ꠞ` | `R` | `ꠠ` | Shift R: ꠠ; rr before C: Reph (ꠞ꠆) |
+| Row 1 (Top) | `t` | `ꠔ` | `T` | `ꠐ` | — |
+| Row 1 (Top) | `y` | `ꠄ/ꠎ` | `Y` | `ꠄ/ꠎ` | Start: ꠎ, after C: ꠆ꠎ, else: ꠄ |
+| Row 1 (Top) | `u` | `ꠃ/ꠥ` | `U` | `ꠃ/ꠥ` | Case-insensitive |
+| Row 1 (Top) | `i` | `ꠁ/ꠤ` | `I` | `ꠁ/ꠤ` | Case-insensitive |
+| Row 1 (Top) | `o` | `ꠅ` | `O` | `ꠅ/ꠧ` | Inherent after C; Shift O forces ꠧ |
+| Row 1 (Top) | `p` | `ꠙ` | `P` | `ꠚ` | — |
+| Row 1 (Top) | <code>&#92;</code> | — | <code>&#124;</code> | `꠨` | Dot when pipe_to_dot=true; ꠨ when false; <code>&#124;&#124;</code> → ꠩ |
+| Row 2 (Home) | `a` | `ꠀ/ꠣ` | `A` | `ꠀ/ꠣ` | Case-insensitive |
+| Row 2 (Home) | `s` | `ꠡ` | `S` | `ꠡ` | ꠡ #1; authentic ꠍ offered at #2+ |
+| Row 2 (Home) | `d` | `ꠖ` | `D` | `ꠒ` | — |
+| Row 2 (Home) | `f` | `ꠚ` | `F` | `ꠚ` | Case-insensitive |
+| Row 2 (Home) | `g` | `ꠉ` | `G` | `ꠊ` | — |
+| Row 2 (Home) | `h` | `ꠢ` | `H` | `ꠢ` | Case-insensitive |
+| Row 2 (Home) | `j` | `ꠎ` | `J` | `ꠏ` | Shift J: ꠏ (same as jh) |
+| Row 2 (Home) | `k` | `ꠇ` | `K` | `ꠈ` | Shift K/Q: ꠈ (same as kh) |
+| Row 2 (Home) | `l` | `ꠟ` | `L` | `ꠟ` | Case-insensitive |
+| Row 3 (Bottom) | `z` | `ꠎ` | `Z` | `꠆ꠎ` | Shift Z forces jophola (꠆ꠎ) |
+| Row 3 (Bottom) | `x` | `ꠇ꠆ꠡ` | `X` | `ꠇ꠆ꠡ` | Conjunct ꠇ꠆ꠡ (k + ꠆ + s) |
+| Row 3 (Bottom) | `c` | `ꠌ` | `C` | `ꠍ` | Shift C emits ꠍ (same as chh) |
+| Row 3 (Bottom) | `v` | `ꠜ` | `V` | `ꠜ` | Case-insensitive |
+| Row 3 (Bottom) | `b` | `ꠛ` | `B` | `ꠜ` | — |
+| Row 3 (Bottom) | `n` | `ꠘ` | `N` | `ꠘ` | Case-insensitive |
+| Row 3 (Bottom) | `m` | `ꠝ` | `M` | `ꠝ` | Case-insensitive |
+| Row 3 (Bottom) | `,` | `꠆ (,,)` | — | — | Type ,, for manual Hasanta (U+A806) |
+| Row 3 (Bottom) | `.` | `।` | — | — | Dari; type .` for literal ASCII dot |
+<!-- AUTO:SYLOTI_KEYMAP:END -->
+
+</details>
+
+<details>
+<summary>Complete 63 Syloti Nagri Conjuncts (Auto-Verified Against SYLOTI_RULES)</summary>
+
+<!-- AUTO:SYLOTI_CONJUNCTS:START -->
+| Conjunct | Roman Key | Components | Category | Example | Meaning |
+| :---: | :---: | :---: | :---: | :---: | --- |
+| `ꠇ꠆ꠇ` | `kkh` | ꠇ + ꠆ + ꠇ | Special | `ꠡꠤꠇ꠆ꠇꠣ` | Shikkha (education) |
+| `ꠉ꠆ꠉ` | `jNG` | ꠉ + ꠆ + ꠉ | Special | `ꠛꠤꠉ꠆ꠉꠣꠘ` | Biggan (science) |
+| `ꠛ꠆ꠎ` | `bZ` | ꠛ + ꠆ + ꠎ | Special | `ꠛ꠆ꠎꠣꠛꠢꠣꠞ` | Byabohar (use) |
+| `ꠞ꠆ꠔ` | `rrt` | ꠞ + ꠆ + ꠔ | Special | `ꠛꠣꠞ꠆ꠔꠣ` | Barta (message) |
+| `ꠘ꠆ꠔ` | `nt` | ꠘ + ꠆ + ꠔ | Nasal | `ꠇꠤꠘ꠆ꠔꠥ` | Kintu (but) |
+| `ꠘ꠆ꠕ` | `nth` | ꠘ + ꠆ + ꠕ | Nasal | `ꠙꠘ꠆ꠕꠣ` | Pontha (way) |
+| `ꠘ꠆ꠖ` | `nd` | ꠘ + ꠆ + ꠖ | Nasal | `ꠡꠥꠘ꠆ꠖꠞ` | Shundor (beautiful) |
+| `ꠘ꠆ꠗ` | `ndh` | ꠘ + ꠆ + ꠗ | Nasal | `ꠛꠘ꠆ꠗꠥ` | Bondhu (friend) |
+| `ꠘ꠆ꠐ` | `nT` | ꠘ + ꠆ + ꠐ | Nasal | `ꠊꠘ꠆ꠐꠣ` | Ghonta (hour) |
+| `ꠘ꠆ꠑ` | `nTh` | ꠘ + ꠆ + ꠑ | Nasal | `ꠇꠘ꠆ꠑ` | Kontho (voice) |
+| `ꠘ꠆ꠒ` | `nD` | ꠘ + ꠆ + ꠒ | Nasal | `ꠑꠣꠘ꠆ꠒꠣ` | Thanda (cold) |
+| `ꠘ꠆ꠘ` | `nn` | ꠘ + ꠆ + ꠘ | Nasal | `ꠀꠘ꠆ꠘ` | Anno (other) |
+| `ꠘ꠆ꠝ` | `nm` | ꠘ + ꠆ + ꠝ | Nasal | `ꠎꠘ꠆ꠝ` | Jonmo (birth) |
+| `ꠝ꠆ꠙ` | `mp` | ꠝ + ꠆ + ꠙ | Nasal | `ꠡꠝ꠆ꠙꠖ` | Shompod (wealth) |
+| `ꠝ꠆ꠚ` | `mf` | ꠝ + ꠆ + ꠚ | Nasal | `ꠟꠝ꠆ꠚ` | Lomfo (jump) |
+| `ꠝ꠆ꠛ` | `mb` | ꠝ + ꠆ + ꠛ | Nasal | `ꠟꠝ꠆ꠛꠣ` | Lomba (long) |
+| `ꠝ꠆ꠜ` | `mv` | ꠝ + ꠆ + ꠜ | Nasal | `ꠡꠝ꠆ꠜꠛ` | Shombhob (possible) |
+| `ꠝ꠆ꠝ` | `mm` | ꠝ + ꠆ + ꠝ | Nasal | `ꠡꠝ꠆ꠝꠣꠘ` | Shomman (respect) |
+| `ꠋꠉ` | `ngg` | ꠋ + ꠉ | Nasal | `ꠡꠋꠉ` | Shonggo (company) |
+| `ꠋꠇ` | `ngk` | ꠋ + ꠇ | Nasal | `ꠅꠋꠇ` | Ongko (math) |
+| `ꠇ꠆ꠇ` | `kk` | ꠇ + ꠆ + ꠇ | Double | `ꠝꠇ꠆ꠇꠣ` | Mokka |
+| `ꠉ꠆ꠉ` | `gg` | ꠉ + ꠆ + ꠉ | Double | `ꠀꠉ꠆ꠉꠣ` | Agga (order) |
+| `ꠌ꠆ꠌ` | `cc` | ꠌ + ꠆ + ꠌ | Double | `ꠛꠣꠌ꠆ꠌꠣ` | Baccha (child) |
+| `ꠌ꠆ꠍ` | `cC` | ꠌ + ꠆ + ꠍ | Double | `ꠀꠌ꠆ꠍꠣ` | Accha (okay) |
+| `ꠎ꠆ꠎ` | `jj` | ꠎ + ꠆ + ꠎ | Double | `ꠟꠎ꠆ꠎꠣ` | Lojja (shyness) |
+| `ꠐ꠆ꠐ` | `TT` | ꠐ + ꠆ + ꠐ | Double | `ꠌꠐ꠆ꠐꠉ꠆ꠞꠣꠝ` | Chottogram |
+| `ꠒ꠆ꠒ` | `DD` | ꠒ + ꠆ + ꠒ | Double | `ꠀꠒ꠆ꠒꠣ` | Adda (chat) |
+| `ꠔ꠆ꠔ` | `tt` | ꠔ + ꠆ + ꠔ | Double | `ꠃꠔ꠆ꠔꠞ` | Uttor (north/answer) |
+| `ꠖ꠆ꠖ` | `dd` | ꠖ + ꠆ + ꠖ | Double | `ꠃꠖ꠆ꠖꠦꠡ` | Uddesh (aim) |
+| `ꠙ꠆ꠙ` | `pp` | ꠙ + ꠆ + ꠙ | Double | `ꠉꠙ꠆ꠙ` | Goppo (story) |
+| `ꠛ꠆ꠛ` | `bb` | ꠛ + ꠆ + ꠛ | Double | `ꠀꠛ꠆ꠛꠣ` | Abba (father) |
+| `ꠟ꠆ꠟ` | `ll` | ꠟ + ꠆ + ꠟ | Double | `ꠝꠢꠟ꠆ꠟꠣ` | Moholla (area) |
+| `ꠡ꠆ꠇ` | `sk` | ꠡ + ꠆ + ꠇ | Sibilant | `ꠡ꠆ꠇꠥꠟ` | School |
+| `ꠡ꠆ꠐ` | `sT` | ꠡ + ꠆ + ꠐ | Sibilant | `ꠇꠡ꠆ꠐ` | Kosto (pain) |
+| `ꠡ꠆ꠑ` | `sTh` | ꠡ + ꠆ + ꠑ | Sibilant | `ꠡ꠆ꠑꠣꠘ` | Sthan |
+| `ꠡ꠆ꠔ` | `st` | ꠡ + ꠆ + ꠔ | Sibilant | `ꠞꠣꠡ꠆ꠔꠣ` | Rasta (road) |
+| `ꠡ꠆ꠕ` | `sth` | ꠡ + ꠆ + ꠕ | Sibilant | `ꠅꠛꠡ꠆ꠕꠣ` | Obostha (state) |
+| `ꠡ꠆ꠙ` | `sp` | ꠡ + ꠆ + ꠙ | Sibilant | `ꠡ꠆ꠙꠡ꠆ꠐ` | Sposto (clear) |
+| `ꠡ꠆ꠚ` | `sf` | ꠡ + ꠆ + ꠚ | Sibilant | `ꠡ꠆ꠚꠥꠞ꠆ꠔꠤ` | Sfurti (joy) |
+| `ꠡ꠆ꠝ` | `sm` | ꠡ + ꠆ + ꠝ | Sibilant | `ꠡ꠆ꠝꠞꠘ` | Smoron (memory) |
+| `ꠡ꠆ꠟ` | `sl` | ꠡ + ꠆ + ꠟ | Sibilant | `ꠁꠡ꠆ꠟꠣꠝ` | Islam |
+| `ꠡ꠆ꠛ` | `sw` | ꠡ + ꠆ + ꠛ | Sibilant | `ꠡ꠆ꠛꠣꠗꠤꠘ` | Swadhin (free) |
+| `ꠇ꠆ꠞ` | `kr` | ꠇ + ꠆ + ꠞ | R/L Cluster | `ꠇ꠆ꠞꠝ` | Krom (order) |
+| `ꠉ꠆ꠞ` | `gr` | ꠉ + ꠆ + ꠞ | R/L Cluster | `ꠉ꠆ꠞꠣꠝ` | Gram (village) |
+| `ꠔ꠆ꠞ` | `tr` | ꠔ + ꠆ + ꠞ | R/L Cluster | `ꠝꠣꠔ꠆ꠞ` | Matro (only) |
+| `ꠖ꠆ꠞ` | `dr` | ꠖ + ꠆ + ꠞ | R/L Cluster | `ꠖ꠆ꠞꠥꠔ` | Druto (fast) |
+| `ꠙ꠆ꠞ` | `pr` | ꠙ + ꠆ + ꠞ | R/L Cluster | `ꠙ꠆ꠞꠔꠤꠖꠤꠘ` | Protidin (daily) |
+| `ꠛ꠆ꠞ` | `br` | ꠛ + ꠆ + ꠞ | R/L Cluster | `ꠛ꠆ꠞꠤꠡ꠆ꠐꠤ` | Bristi (rain) |
+| `ꠜ꠆ꠞ` | `vr` | ꠜ + ꠆ + ꠞ | R/L Cluster | `ꠜ꠆ꠞꠝꠘ` | Bhromon (travel) |
+| `ꠡ꠆ꠞ` | `sr` | ꠡ + ꠆ + ꠞ | R/L Cluster | `ꠡ꠆ꠞꠝ` | Shrom (labor) |
+| `ꠇ꠆ꠟ` | `kl` | ꠇ + ꠆ + ꠟ | R/L Cluster | `ꠇ꠆ꠟꠣꠘ꠆ꠔ` | Klanto (tired) |
+| `ꠉ꠆ꠟ` | `gl` | ꠉ + ꠆ + ꠟ | R/L Cluster | `ꠉ꠆ꠟꠣꠡ` | Glass |
+| `ꠙ꠆ꠟ` | `pl` | ꠙ + ꠆ + ꠟ | R/L Cluster | `ꠙ꠆ꠟꠣꠛꠘ` | Plabon (flood) |
+| `ꠞ꠆ꠟ` | `rl` | ꠞ + ꠆ + ꠟ | R/L Cluster | `ꠞ꠆ꠟ` | Historic Syloti cluster |
+| `ꠟ꠆ꠇ` | `lk` | ꠟ + ꠆ + ꠇ | R/L Cluster | `ꠢꠣꠟ꠆ꠇꠣ` | Halka (light) |
+| `ꠟ꠆ꠙ` | `lp` | ꠟ + ꠆ + ꠙ | R/L Cluster | `ꠉꠟ꠆ꠙ` | Golpo (story) |
+| `ꠇ꠆ꠔ` | `kt` | ꠇ + ꠆ + ꠔ | Stop / H | `ꠞꠇ꠆ꠔ` | Rokto (blood) |
+| `ꠉ꠆ꠗ` | `gdh` | ꠉ + ꠆ + ꠗ | Stop / H | `ꠝꠥꠉ꠆ꠗ` | Mugdho (charmed) |
+| `ꠔ꠆ꠝ` | `tm` | ꠔ + ꠆ + ꠝ | Stop / H | `ꠀꠔ꠆ꠝꠣ` | Atma (soul) |
+| `ꠖ꠆ꠗ` | `ddh` | ꠖ + ꠆ + ꠗ | Stop / H | `ꠛꠥꠖ꠆ꠗꠤ` | Buddhi (intellect) |
+| `ꠙ꠆ꠔ` | `pt` | ꠙ + ꠆ + ꠔ | Stop / H | `ꠡꠙ꠆ꠔꠣꠢ` | Shoptaho (week) |
+| `ꠛ꠆ꠖ` | `bd` | ꠛ + ꠆ + ꠖ | Stop / H | `ꠡꠛ꠆ꠖ` | Shobdo (word) |
+| `ꠢ꠆ꠝ` | `hm` | ꠢ + ꠆ + ꠝ | Stop / H | `ꠛ꠆ꠞꠣꠢ꠆ꠝꠘ` | Brahmon |
+<!-- AUTO:SYLOTI_CONJUNCTS:END -->
+
+</details>
+
+<details>
+<summary>Sylheti Phonetic Practice Drills — Beginner to Master (Auto-Verified)</summary>
+
+<!-- AUTO:SYLOTI_DRILLS:START -->
+| Level | Exact Key Sequence | Expected Output | Skill Practiced |
+| :---: | --- | :---: | --- |
+| Beginner | `ami` | `ꠀꠝꠤ` | Word-start `a` (`ꠀ`) + `m` + `i` (`ꠤ`) |
+| Beginner | `bangla` | `ꠛꠣꠋꠟꠣ` | Contextual `ng` emits `ꠋ` (`U+A80B`) |
+| Beginner | `amar sOnar bangla.` | `ꠀꠝꠣꠞ ꠡꠧꠘꠣꠞ ꠛꠣꠋꠟꠣ।` | Capital `O` (`ꠧ`) + `.` (`।`) |
+| Beginner | `chiloTi` | `ꠌꠤꠟꠐꠤ` | Lowercase `o` is inherent after consonants |
+| Intermediate | `chilOTi` | `ꠌꠤꠟꠧꠐꠤ` | Uppercase `O` forces explicit `ꠧ` (`U+A827`) |
+| Intermediate | `CiloTi` | `ꠍꠤꠟꠐꠤ` | Capital `C` (or `chh`) types authentic `ꠍ` directly |
+| Intermediate | `bOIshakh nOUka` | `ꠛꠂꠡꠣꠈ ꠘꠧꠃꠇꠣ` | Diphthongs `OI` (`ꠂ`) and `OU` (`ꠧꠃ`) |
+| Intermediate | `kOI o OU` | `ꠇꠂ ꠅ ꠅꠃ` | Post-consonant `OI` vs standalone `o` / `OU` |
+| Advanced | `kto koto k,,t` | `ꠇ꠆ꠔ ꠇꠔ ꠇ꠆ꠔ` | Auto-virama vs inherent `o` vs manual `,,` |
+| Advanced | `shikkha bijNGan rlo` | `ꠡꠤꠇ꠆ꠇꠣ ꠛꠤꠉ꠆ꠉꠣꠘ ꠞ꠆ꠟ` | `kkh`, `jNG` (`ꠉ꠆ꠉ`), and historic `rl` (`ꠞ꠆ꠟ`) |
+| Advanced | `arrko barta swadhinOta` | `ꠀꠞ꠆ꠇ ꠛꠣꠞ꠆ꠔꠣ ꠡ꠆ꠛꠣꠗꠤꠘꠧꠔꠣ` | `rr` Reph, `r+t`, and `sw` (`ꠡ꠆ꠛ`) |
+| Master | <code>hoThat&#96;&#96; $2026 ami... &#124;&#124;</code> | `ꠢꠑꠣꠔ꠬ ৳২০২৬ ꠀꠝꠤ… ꠩` | Pure killer <code>t&#96;&#96;</code> (`꠬`), Taka, digits, ellipsis, <code>&#124;&#124;</code> (`꠩`) |
+<!-- AUTO:SYLOTI_DRILLS:END -->
 
 </details>
 

@@ -56,6 +56,8 @@ Source: "..\..\..\target\bn_seed.fst"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\res\shadhin.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\..\data\icons\shadhin.svg"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\scripts\install-tsf.ps1"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\..\data\fonts\NotoSansSylotiNagri-Regular.ttf"; DestDir: "{autofonts}"; FontInstall: "Noto Sans Syloti Nagri"; Flags: onlyifdoesntexist uninsneveruninstall
+Source: "..\..\..\data\fonts\OFL-NotoSansSylotiNagri.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\Shadhin"; Filename: "{app}\shadhin.exe"; IconFilename: "{app}\shadhin.ico"

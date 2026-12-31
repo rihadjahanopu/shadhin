@@ -658,6 +658,7 @@ dependencies = [
  "tray-icon",
  "unicode-normalization",
  "wgpu",
+ "windows 0.62.2",
  "xgpui",
  "xgpui-shader",
 ]

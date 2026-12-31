@@ -5,7 +5,8 @@
 //! - Local RAM-only Clipboard Manager with Pinning & Unicode <-> Bijoy convert
 
 use bangla_core::{
-    parse_and_spell_bengali_number, rescore_asr_sentence, search_conjuncts, to_bengali_digits,
+    bengali_to_syloti, parse_and_spell_bengali_number, rescore_asr_sentence, search_conjuncts,
+    to_bengali_digits,
 };
 use gpui::{AnyElement, ClipboardItem, Entity, SharedString, Window, div, prelude::*};
 
@@ -30,6 +31,7 @@ pub fn render_tools_tab(
 ) -> AnyElement {
     let st = state.read(cx);
     let ui_font: SharedString = st.draft.ui_font.clone().into();
+    let syloti_font: SharedString = st.draft.syloti_font.clone().into();
     let dict = st.cached_dict.clone();
 
     // 1. Offline Spell Checker
@@ -38,6 +40,8 @@ pub fn render_tools_tab(
     let autocorrect = st.draft.autocorrect_rules.clone();
     let checked = rescore_asr_sentence(&spell_src, &dict, &user_words, &autocorrect, None);
     let fixed_text = checked.text.clone();
+    let syloti_converted = bengali_to_syloti(&fixed_text);
+    let syloti_copy = syloti_converted.clone();
     let spell_summary = format!(
         "Verified {}/{} words ({:.0}%) · {} suggested fix(es)",
         checked.verified_words,
@@ -350,6 +354,43 @@ pub fn render_tools_tab(
     )
     .child(clip_list);
 
+    let syloti_card = section_card(
+        "Bengali -> Syloti Nagri Converter (Live)",
+        Some("Converts the Bengali text from the Spell Checker box above into NFC Syloti Nagri (U+A800..U+A82C)."),
+        palette,
+    )
+    .child(
+        div()
+            .w_full()
+            .p_2p5()
+            .rounded_md()
+            .bg(palette.bg_input)
+            .border_1()
+            .border_color(palette.border)
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .child(
+                div()
+                    .min_w_0()
+                    .text_base()
+                    .font_family(syloti_font)
+                    .text_color(palette.text_primary)
+                    .child(syloti_converted),
+            )
+            .child(action_button(
+                "tool-syloti-copy",
+                "Copy Syloti",
+                false,
+                palette,
+                move |_, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(syloti_copy.clone()));
+                },
+            )),
+    );
+
     div()
         .w_full()
         .min_w_0()
@@ -357,6 +398,7 @@ pub fn render_tools_tab(
         .flex_col()
         .gap_4()
         .child(spell_card)
+        .child(syloti_card)
         .child(conjunct_card)
         .child(num_card)
         .child(clip_card)

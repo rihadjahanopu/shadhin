@@ -56,6 +56,8 @@ cp -a %{_stage_dir}/. %{buildroot}/
 %{_libdir}/libbangla_ffi.so
 %{_includedir}/bangla_core.h
 %{_datadir}/shadhin/bn_seed.fst
+%{_datadir}/fonts/shadhin/NotoSansSylotiNagri-Regular.ttf
+%{_datadir}/fonts/shadhin/OFL-NotoSansSylotiNagri.txt
 %{_datadir}/ibus/component/shadhin.xml
 %{_datadir}/applications/shadhin.desktop
 %{_datadir}/icons/hicolor/scalable/apps/shadhin.svg
@@ -76,6 +78,9 @@ if command -v update-desktop-database >/dev/null 2>&1; then
 fi
 if command -v gtk-update-icon-cache >/dev/null 2>&1; then
   gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor >/dev/null 2>&1 || true
+fi
+if command -v fc-cache >/dev/null 2>&1; then
+  fc-cache -f /usr/share/fonts/shadhin >/dev/null 2>&1 || true
 fi
 if command -v ibus >/dev/null 2>&1; then
   ibus write-cache --system >/dev/null 2>&1 || true
@@ -102,6 +107,9 @@ if command -v update-desktop-database >/dev/null 2>&1; then
 fi
 if command -v gtk-update-icon-cache >/dev/null 2>&1; then
   gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor >/dev/null 2>&1 || true
+fi
+if command -v fc-cache >/dev/null 2>&1; then
+  fc-cache -f /usr/share/fonts/shadhin >/dev/null 2>&1 || true
 fi
 if command -v ibus >/dev/null 2>&1; then
   ibus write-cache --system >/dev/null 2>&1 || true

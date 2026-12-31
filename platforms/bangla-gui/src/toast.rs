@@ -54,6 +54,7 @@ impl ToastPayload {
     pub fn for_layout(layout: LayoutKind) -> Self {
         let badge = match layout {
             LayoutKind::Phonetic => "ফো",
+            LayoutKind::SylhetiPhonetic => "সি",
             LayoutKind::Probhat => "প্র",
             LayoutKind::Jatiya => "জা",
             _ => "KB",

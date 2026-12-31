@@ -1,0 +1,262 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 326" width="960" height="326" role="img" aria-label="Full 4-row Sylheti Phonetic (Syloti Nagri) QWERTY key guide diagram">
+<defs><style>.syd-cn{fill:#161c26;stroke:#2c3648;stroke-width:1.1}.syd-vw{fill:#111e33;stroke:#3b82f6;stroke-width:1.1}.syd-lk{fill:#0d2621;stroke:#10b981;stroke-width:1.25}.syd-sg{fill:#251e12;stroke:#f59e0b;stroke-width:1.1}.syd-p{fill:#111827;stroke:#283244;stroke-width:1}.syd-a{font-family:'Cascadia Code', 'JetBrains Mono', 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;font-size:9.5px;fill:#94a3b8}.syd-n{font-family:'Noto Sans Syloti Nagri', 'Segoe UI Historic', 'FreeSans', 'Segoe UI', sans-serif;font-size:14.5px;font-weight:700;fill:#f3f4f6}.syd-s{font-family:'Noto Sans Syloti Nagri', 'Segoe UI Historic', 'FreeSans', 'Segoe UI', sans-serif;font-size:11.5px;font-weight:600;fill:#6ee7b7}.syd-m{font-family:'Segoe UI', 'Inter', -apple-system, BlinkMacSystemFont, 'Noto Sans Bengali', 'Nirmala UI', 'Kohinoor Bangla', sans-serif;font-size:10px;font-weight:600;fill:#64748b}</style></defs>
+<rect x="1" y="1" width="958" height="324" rx="18" fill="#0f141c" stroke="#283244" stroke-width="1.5"/>
+<text x="20" y="29" font-family="'Segoe UI', 'Inter', -apple-system, BlinkMacSystemFont, 'Noto Sans Bengali', 'Nirmala UI', 'Kohinoor Bangla', sans-serif" font-size="14" font-weight="700" fill="#f3f4f6">Sylheti Phonetic (Syloti Nagri · U+A800–U+A82C)</text>
+<text x="940" y="29" text-anchor="end" font-family="'Segoe UI', 'Inter', -apple-system, BlinkMacSystemFont, 'Noto Sans Bengali', 'Nirmala UI', 'Kohinoor Bangla', sans-serif" font-size="11.5" fill="#94a3b8">Link: ,, (꠆) · Pure Killer: ` (꠬) · Force O: Shift+O (ꠧ) · Jophola: Shift+Z</text>
+<g transform="translate(18,46)">
+<rect class="syd-lk" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="syd-a" x="6" y="13">`</text>
+<text class="syd-n" x="10" y="41" style="font-size:15px;fill:#f3f4f6">꠬</text>
+</g>
+<g transform="translate(84,46)">
+<rect class="syd-sg" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="syd-a" x="6" y="13">1</text>
+<text class="syd-n" x="10" y="41" style="font-size:15px;fill:#fcd34d">১</text>
+</g>
+<g transform="translate(150,46)">
+<rect class="syd-sg" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="syd-a" x="6" y="13">2</text>
+<text class="syd-n" x="10" y="41" style="font-size:15px;fill:#fcd34d">২</text>
+</g>
+<g transform="translate(216,46)">
+<rect class="syd-sg" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="syd-a" x="6" y="13">3</text>
+<text class="syd-n" x="10" y="41" style="font-size:15px;fill:#fcd34d">৩</text>
+</g>
+<g transform="translate(282,46)">
+<rect class="syd-sg" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="syd-a" x="6" y="13">4</text>
+<text class="syd-s" x="56" y="16" text-anchor="end" style="font-size:11.5px">৳</text>
+<text class="syd-n" x="10" y="41" style="font-size:15px;fill:#fcd34d">৪</text>
+</g>
+<g transform="translate(348,46)">
+<rect class="syd-sg" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="syd-a" x="6" y="13">5</text>
+<text class="syd-n" x="10" y="41" style="font-size:15px;fill:#fcd34d">৫</text>
+</g>
+<g transform="translate(414,46)">
+<rect class="syd-sg" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="syd-a" x="6" y="13">6</text>
+<text class="syd-n" x="10" y="41" style="font-size:15px;fill:#fcd34d">৬</text>
+</g>
+<g transform="translate(480,46)">
+<rect class="syd-sg" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="syd-a" x="6" y="13">7</text>
+<text class="syd-n" x="10" y="41" style="font-size:15px;fill:#fcd34d">৭</text>
+</g>
+<g transform="translate(546,46)">
+<rect class="syd-sg" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="syd-a" x="6" y="13">8</text>
+<text class="syd-n" x="10" y="41" style="font-size:15px;fill:#fcd34d">৮</text>
+</g>
+<g transform="translate(612,46)">
+<rect class="syd-sg" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="syd-a" x="6" y="13">9</text>
+<text class="syd-n" x="10" y="41" style="font-size:15px;fill:#fcd34d">৯</text>
+</g>
+<g transform="translate(678,46)">
+<rect class="syd-sg" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="syd-a" x="6" y="13">0</text>
+<text class="syd-n" x="10" y="41" style="font-size:15px;fill:#fcd34d">০</text>
+</g>
+<g transform="translate(744,46)">
+<rect class="syd-cn" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="syd-a" x="6" y="13">-</text>
+</g>
+<g transform="translate(810,46)">
+<rect class="syd-cn" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="syd-a" x="6" y="13">=</text>
+</g>
+<rect class="syd-p" x="876" y="46" width="64" height="54" rx="7"/><text class="syd-m" x="908.0" y="77" text-anchor="middle">⌫</text>
+<rect class="syd-p" x="18" y="106" width="34" height="54" rx="7"/><text class="syd-m" x="35.0" y="137" text-anchor="middle">Tab</text>
+<g transform="translate(56,106)">
+<rect class="syd-cn" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="syd-a" x="6" y="13">q</text>
+<text class="syd-s" x="56" y="16" text-anchor="end" style="font-size:11.5px">ꠈ</text>
+<text class="syd-n" x="10" y="41" style="font-size:15px;fill:#f3f4f6">ꠇ</text>
+</g>
+<g transform="translate(122,106)">
+<rect class="syd-lk" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="syd-a" x="6" y="13">w</text>
+<text class="syd-n" x="10" y="41" style="font-size:13px;fill:#f3f4f6">ꠅ/ꠛ</text>
+</g>
+<g transform="translate(188,106)">
+<rect class="syd-vw" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="syd-a" x="6" y="13">e</text>
+<text class="syd-n" x="10" y="41" style="font-size:13px;fill:#93c5fd">ꠄ/ꠦ</text>
+</g>
+<g transform="translate(254,106)">
+<rect class="syd-cn" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="syd-a" x="6" y="13">r</text>
+<text class="syd-s" x="56" y="16" text-anchor="end" style="font-size:11.5px">ꠠ</text>
+<text class="syd-n" x="10" y="41" style="font-size:15px;fill:#f3f4f6">ꠞ</text>
+</g>
+<g transform="translate(320,106)">
+<rect class="syd-cn" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="syd-a" x="6" y="13">t</text>
+<text class="syd-s" x="56" y="16" text-anchor="end" style="font-size:11.5px">ꠐ</text>
+<text class="syd-n" x="10" y="41" style="font-size:15px;fill:#f3f4f6">ꠔ</text>
+</g>
+<g transform="translate(386,106)">
+<rect class="syd-lk" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="syd-a" x="6" y="13">y</text>
+<text class="syd-n" x="10" y="41" style="font-size:13px;fill:#f3f4f6">ꠄ/ꠎ</text>
+</g>
+<g transform="translate(452,106)">
+<rect class="syd-vw" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="syd-a" x="6" y="13">u</text>
+<text class="syd-n" x="10" y="41" style="font-size:13px;fill:#93c5fd">ꠃ/ꠥ</text>
+</g>
+<g transform="translate(518,106)">
+<rect class="syd-vw" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="syd-a" x="6" y="13">i</text>
+<text class="syd-n" x="10" y="41" style="font-size:13px;fill:#93c5fd">ꠁ/ꠤ</text>
+</g>
+<g transform="translate(584,106)">
+<rect class="syd-vw" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="syd-a" x="6" y="13">o</text>
+<text class="syd-s" x="56" y="16" text-anchor="end" style="font-size:11.5px">ꠅ/ꠧ</text>
+<text class="syd-n" x="10" y="41" style="font-size:15px;fill:#93c5fd">ꠅ</text>
+</g>
+<g transform="translate(650,106)">
+<rect class="syd-cn" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="syd-a" x="6" y="13">p</text>
+<text class="syd-s" x="56" y="16" text-anchor="end" style="font-size:11.5px">ꠚ</text>
+<text class="syd-n" x="10" y="41" style="font-size:15px;fill:#f3f4f6">ꠙ</text>
+</g>
+<g transform="translate(716,106)">
+<rect class="syd-cn" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="syd-a" x="6" y="13">[</text>
+</g>
+<g transform="translate(782,106)">
+<rect class="syd-cn" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="syd-a" x="6" y="13">]</text>
+</g>
+<g transform="translate(848,106)">
+<rect class="syd-lk" x="0" y="0" width="92" height="54" rx="7"/>
+<text class="syd-a" x="6" y="13">\</text>
+<text class="syd-s" x="86" y="16" text-anchor="end" style="font-size:11.5px">꠨</text>
+</g>
+<rect class="syd-p" x="18" y="166" width="50" height="54" rx="7"/><text class="syd-m" x="43.0" y="197" text-anchor="middle">Caps</text>
+<g transform="translate(72,166)">
+<rect class="syd-vw" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="syd-a" x="6" y="13">a</text>
+<text class="syd-n" x="10" y="41" style="font-size:13px;fill:#93c5fd">ꠀ/ꠣ</text>
+</g>
+<g transform="translate(138,166)">
+<rect class="syd-cn" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="syd-a" x="6" y="13">s</text>
+<text class="syd-n" x="10" y="41" style="font-size:15px;fill:#f3f4f6">ꠡ</text>
+</g>
+<g transform="translate(204,166)">
+<rect class="syd-cn" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="syd-a" x="6" y="13">d</text>
+<text class="syd-s" x="56" y="16" text-anchor="end" style="font-size:11.5px">ꠒ</text>
+<text class="syd-n" x="10" y="41" style="font-size:15px;fill:#f3f4f6">ꠖ</text>
+</g>
+<g transform="translate(270,166)">
+<rect class="syd-cn" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="syd-a" x="6" y="13">f</text>
+<text class="syd-n" x="10" y="41" style="font-size:15px;fill:#f3f4f6">ꠚ</text>
+</g>
+<g transform="translate(336,166)">
+<rect class="syd-cn" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="syd-a" x="6" y="13">g</text>
+<text class="syd-s" x="56" y="16" text-anchor="end" style="font-size:11.5px">ꠊ</text>
+<text class="syd-n" x="10" y="41" style="font-size:15px;fill:#f3f4f6">ꠉ</text>
+</g>
+<g transform="translate(402,166)">
+<rect class="syd-cn" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="syd-a" x="6" y="13">h</text>
+<text class="syd-n" x="10" y="41" style="font-size:15px;fill:#f3f4f6">ꠢ</text>
+</g>
+<g transform="translate(468,166)">
+<rect class="syd-cn" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="syd-a" x="6" y="13">j</text>
+<text class="syd-s" x="56" y="16" text-anchor="end" style="font-size:11.5px">ꠏ</text>
+<text class="syd-n" x="10" y="41" style="font-size:15px;fill:#f3f4f6">ꠎ</text>
+</g>
+<g transform="translate(534,166)">
+<rect class="syd-cn" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="syd-a" x="6" y="13">k</text>
+<text class="syd-s" x="56" y="16" text-anchor="end" style="font-size:11.5px">ꠈ</text>
+<text class="syd-n" x="10" y="41" style="font-size:15px;fill:#f3f4f6">ꠇ</text>
+</g>
+<g transform="translate(600,166)">
+<rect class="syd-cn" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="syd-a" x="6" y="13">l</text>
+<text class="syd-n" x="10" y="41" style="font-size:15px;fill:#f3f4f6">ꠟ</text>
+</g>
+<g transform="translate(666,166)">
+<rect class="syd-cn" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="syd-a" x="6" y="13">;</text>
+</g>
+<g transform="translate(732,166)">
+<rect class="syd-cn" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="syd-a" x="6" y="13">'</text>
+</g>
+<rect class="syd-p" x="798" y="166" width="142" height="54" rx="7"/><text class="syd-m" x="869.0" y="197" text-anchor="middle">Enter</text>
+<rect class="syd-p" x="18" y="226" width="82" height="54" rx="7"/><text class="syd-m" x="59.0" y="257" text-anchor="middle">Shift</text>
+<g transform="translate(104,226)">
+<rect class="syd-lk" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="syd-a" x="6" y="13">z</text>
+<text class="syd-s" x="56" y="16" text-anchor="end" style="font-size:11.5px">꠆ꠎ</text>
+<text class="syd-n" x="10" y="41" style="font-size:15px;fill:#f3f4f6">ꠎ</text>
+</g>
+<g transform="translate(170,226)">
+<rect class="syd-cn" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="syd-a" x="6" y="13">x</text>
+<text class="syd-n" x="10" y="41" style="font-size:15px;fill:#f3f4f6">ꠇ꠆ꠡ</text>
+</g>
+<g transform="translate(236,226)">
+<rect class="syd-cn" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="syd-a" x="6" y="13">c</text>
+<text class="syd-s" x="56" y="16" text-anchor="end" style="font-size:11.5px">ꠍ</text>
+<text class="syd-n" x="10" y="41" style="font-size:15px;fill:#f3f4f6">ꠌ</text>
+</g>
+<g transform="translate(302,226)">
+<rect class="syd-cn" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="syd-a" x="6" y="13">v</text>
+<text class="syd-n" x="10" y="41" style="font-size:15px;fill:#f3f4f6">ꠜ</text>
+</g>
+<g transform="translate(368,226)">
+<rect class="syd-cn" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="syd-a" x="6" y="13">b</text>
+<text class="syd-s" x="56" y="16" text-anchor="end" style="font-size:11.5px">ꠜ</text>
+<text class="syd-n" x="10" y="41" style="font-size:15px;fill:#f3f4f6">ꠛ</text>
+</g>
+<g transform="translate(434,226)">
+<rect class="syd-cn" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="syd-a" x="6" y="13">n</text>
+<text class="syd-n" x="10" y="41" style="font-size:15px;fill:#f3f4f6">ꠘ</text>
+</g>
+<g transform="translate(500,226)">
+<rect class="syd-cn" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="syd-a" x="6" y="13">m</text>
+<text class="syd-n" x="10" y="41" style="font-size:15px;fill:#f3f4f6">ꠝ</text>
+</g>
+<g transform="translate(566,226)">
+<rect class="syd-lk" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="syd-a" x="6" y="13">,</text>
+<text class="syd-n" x="10" y="41" style="font-size:10.5px;fill:#f3f4f6">꠆ (,,)</text>
+</g>
+<g transform="translate(632,226)">
+<rect class="syd-sg" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="syd-a" x="6" y="13">.</text>
+<text class="syd-n" x="10" y="41" style="font-size:15px;fill:#fcd34d">।</text>
+</g>
+<g transform="translate(698,226)">
+<rect class="syd-cn" x="0" y="0" width="62" height="54" rx="7"/>
+<text class="syd-a" x="6" y="13">/</text>
+</g>
+<rect class="syd-p" x="764" y="226" width="176" height="54" rx="7"/><text class="syd-m" x="852.0" y="257" text-anchor="middle">Shift</text>
+<rect x="20" y="296" width="14" height="14" rx="4" fill="#111e33" stroke="#3b82f6" stroke-width="1.2"/>
+<text x="40" y="307" font-family="'Segoe UI', 'Inter', -apple-system, BlinkMacSystemFont, 'Noto Sans Bengali', 'Nirmala UI', 'Kohinoor Bangla', sans-serif" font-size="11" fill="#94a3b8">Vowel / Matra</text>
+<rect x="140" y="296" width="14" height="14" rx="4" fill="#161c26" stroke="#2c3648" stroke-width="1.2"/>
+<text x="160" y="307" font-family="'Segoe UI', 'Inter', -apple-system, BlinkMacSystemFont, 'Noto Sans Bengali', 'Nirmala UI', 'Kohinoor Bangla', sans-serif" font-size="11" fill="#94a3b8">Consonant (Shift differs when shown)</text>
+<rect x="382" y="296" width="14" height="14" rx="4" fill="#0d2621" stroke="#10b981" stroke-width="1.2"/>
+<text x="402" y="307" font-family="'Segoe UI', 'Inter', -apple-system, BlinkMacSystemFont, 'Noto Sans Bengali', 'Nirmala UI', 'Kohinoor Bangla', sans-serif" font-size="11" fill="#94a3b8">Hasanta / Killer / Contextual / Jophola</text>
+<rect x="648" y="296" width="14" height="14" rx="4" fill="#251e12" stroke="#f59e0b" stroke-width="1.2"/>
+<text x="668" y="307" font-family="'Segoe UI', 'Inter', -apple-system, BlinkMacSystemFont, 'Noto Sans Bengali', 'Nirmala UI', 'Kohinoor Bangla', sans-serif" font-size="11" fill="#94a3b8">Digits / Signs / Marks</text>
+<text x="940" y="307" text-anchor="end" font-family="'Segoe UI', 'Inter', -apple-system, BlinkMacSystemFont, 'Noto Sans Bengali', 'Nirmala UI', 'Kohinoor Bangla', sans-serif" font-size="11" fill="#94a3b8">Noto Sans Syloti Nagri</text>
+</svg>

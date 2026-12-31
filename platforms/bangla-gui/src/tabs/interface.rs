@@ -1,9 +1,11 @@
 use bangla_core::{CandidateScale, CloseAction, ThemeKind};
 use gpui::{AnyElement, Entity, Window, div, prelude::*, px};
 
-use crate::app_state::AppState;
+use crate::app_state::{AppState, SylotiFontInstallState};
 use crate::text_field::{TextField, render_text_field};
-use crate::ui_widgets::{numeric_stepper, pill_chip, radio_row, section_card, toggle_row};
+use crate::ui_widgets::{
+    action_button, numeric_stepper, pill_chip, radio_row, section_card, toggle_row,
+};
 use bangla_gui_support::theme::ThemePalette;
 
 pub fn render_interface_tab(
@@ -291,6 +293,80 @@ pub fn render_interface_tab(
             ))),
     );
 
+    let syl_font_state = state.read(cx).syloti_font_state.clone();
+    let syl_font_family: gpui::SharedString = draft.syloti_font.clone().into();
+    let (syl_btn_label, syl_btn_primary, syl_status_line) = match &syl_font_state {
+        SylotiFontInstallState::Installed => (
+            "Repair Font",
+            false,
+            "Status: Installed ✓ (Noto Sans Syloti Nagri, SIL OFL 1.1)",
+        ),
+        SylotiFontInstallState::Installing => (
+            "Installing...",
+            false,
+            "Status: Installing font per-user (no admin required)...",
+        ),
+        SylotiFontInstallState::Error(_) => (
+            "Retry Install",
+            true,
+            "Status: Last install failed — click Retry Install.",
+        ),
+        SylotiFontInstallState::Missing => (
+            "Install Font (One Click)",
+            true,
+            "Status: Not installed — click to install offline bundle or download (67 KB, SHA-256 verified).",
+        ),
+    };
+    let st_syl_install = state.clone();
+
+    let syloti_font_card = section_card(
+        "Syloti Nagri Font (Google Noto Sans Syloti Nagri)",
+        Some("Auto-installed by Shadhin setup packages. Use this button to install or repair on Portable/Flatpak builds."),
+        palette,
+    )
+    .child(
+        div()
+            .w_full()
+            .p_2p5()
+            .rounded_md()
+            .bg(palette.bg_input)
+            .border_1()
+            .border_color(palette.border)
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_0p5()
+                    .child(
+                        div()
+                            .text_base()
+                            .font_family(syl_font_family)
+                            .text_color(palette.text_primary)
+                            .child("ꠍꠤꠟꠐꠤ ꠘꠣꠉꠞꠤ · ꠀꠝꠣꠞ ꠡꠧꠘꠣꠞ ꠛꠣꠋꠟꠣ · ২০২৬"),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(palette.text_secondary)
+                            .child(syl_status_line),
+                    ),
+            )
+            .child(action_button(
+                "ui-syl-font-install",
+                syl_btn_label,
+                syl_btn_primary,
+                palette,
+                move |_, _, cx| {
+                    st_syl_install.update(cx, |s, cx| s.install_syloti_font(cx));
+                },
+            )),
+    );
+
     div()
         .w_full()
         .min_w_0()
@@ -300,5 +376,6 @@ pub fn render_interface_tab(
         .child(theme_card)
         .child(close_card)
         .child(typo_card)
+        .child(syloti_font_card)
         .into_any_element()
 }

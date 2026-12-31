@@ -28,6 +28,8 @@ const ICON_NUMERAL_EN_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" v
 
 const ICON_LAYOUT_PHONETIC_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9Z"/><path d="M19 16l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8Z"/></svg>"#;
 
+const ICON_LAYOUT_SYLHETI_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M7 7v5c0 4 2.5 6 5 6s5-2 5-6V7"/><path d="M9.5 11.5h5"/></svg>"#;
+
 const ICON_LAYOUT_PROBHAT_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 3v2"/><path d="M12 19v2"/><path d="M5.6 5.6l1.4 1.4"/><path d="M17 17l1.4 1.4"/><path d="M3 12h2"/><path d="M19 12h2"/><path d="M5.6 18.4L7 17"/><path d="M17 7l1.4-1.4"/></svg>"#;
 
 const ICON_LAYOUT_JATIYA_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/></svg>"#;
@@ -449,16 +451,36 @@ impl gpui::Render for TopBarWindow {
             inactive_alpha
         };
 
-        let next_layout = match active_layout {
-            LayoutKind::Phonetic => LayoutKind::Probhat,
-            LayoutKind::Probhat => LayoutKind::Jatiya,
-            _ => LayoutKind::Phonetic,
+        let mut cycle = Vec::with_capacity(4);
+        if st.draft.enabled_phonetic {
+            cycle.push(LayoutKind::Phonetic);
+        }
+        if st.draft.enabled_sylheti_phonetic {
+            cycle.push(LayoutKind::SylhetiPhonetic);
+        }
+        if st.draft.enabled_probhat {
+            cycle.push(LayoutKind::Probhat);
+        }
+        if st.draft.enabled_jatiya {
+            cycle.push(LayoutKind::Jatiya);
+        }
+        let next_layout = if cycle.is_empty() {
+            LayoutKind::Phonetic
+        } else if let Some(pos) = cycle.iter().position(|&l| l == active_layout) {
+            cycle[(pos + 1) % cycle.len()]
+        } else {
+            cycle[0]
         };
         let (layout_icon, layout_label, layout_dot) = match active_layout {
             LayoutKind::Phonetic => (
                 ICON_LAYOUT_PHONETIC_SVG,
                 "Layout: Avro Phonetic",
                 Some(palette.accent),
+            ),
+            LayoutKind::SylhetiPhonetic => (
+                ICON_LAYOUT_SYLHETI_SVG,
+                "Layout: Sylheti Phonetic (SYL)",
+                Some(palette.success),
             ),
             LayoutKind::Probhat => (
                 ICON_LAYOUT_PROBHAT_SVG,

@@ -35,6 +35,7 @@ pub struct ShadhinDoctorReport {
     pub ibus_running: bool,
     pub fcitx5_running: bool,
     pub bengali_font_detected: bool,
+    pub syloti_font_detected: bool,
     pub windows_tsf_registered: bool,
     pub windows_input_override_active: bool,
     pub macos_imk_bundle_present: bool,
@@ -175,6 +176,7 @@ impl ShadhinDoctorReport {
         } else {
             true
         };
+        let syloti_font_detected = crate::font_installer::detect_syloti_font().is_installed();
 
         let (windows_tsf_registered, windows_input_override_active) = if is_windows {
             (
@@ -329,6 +331,12 @@ impl ShadhinDoctorReport {
                 );
             }
         }
+        if !syloti_font_detected && cfg_report.config.enabled_sylheti_phonetic {
+            score = score.saturating_sub(5);
+            notes.push(
+                "Noto Sans Syloti Nagri font not detected; install it from Shadhin Settings for Sylheti Nagri.".to_owned(),
+            );
+        }
         if notes.is_empty() {
             notes.push("All checked subsystems look healthy.".to_owned());
         }
@@ -358,6 +366,7 @@ impl ShadhinDoctorReport {
             ibus_running,
             fcitx5_running,
             bengali_font_detected,
+            syloti_font_detected,
             windows_tsf_registered,
             windows_input_override_active,
             macos_imk_bundle_present,
@@ -440,7 +449,7 @@ impl ShadhinDoctorReport {
             .map(|n| format!("    \"{}\"", json_escape(n)))
             .collect();
         format!(
-            "{{\n  \"schema_version\": {},\n  \"version\": \"{}\",\n  \"os\": \"{}\",\n  \"arch\": \"{}\",\n  \"overall_score\": {},\n  \"config_dir\": \"{}\",\n  \"config_schema_version\": {},\n  \"config_recovered_from_backup\": {},\n  \"config_corrupt_preserved\": {},\n  \"settings_ini_present\": {},\n  \"user_dict_present\": {},\n  \"embedded_dict_words\": {},\n  \"voice_models_dir_present\": {},\n  \"session_type\": \"{}\",\n  \"desktop_env\": \"{}\",\n  \"wayland_display\": \"{}\",\n  \"x11_display\": \"{}\",\n  \"is_flatpak\": {},\n  \"is_snap\": {},\n  \"gtk_im_module\": \"{}\",\n  \"qt_im_module\": \"{}\",\n  \"xmodifiers\": \"{}\",\n  \"ibus_running\": {},\n  \"fcitx5_running\": {},\n  \"bengali_font_detected\": {},\n  \"windows_tsf_registered\": {},\n  \"windows_input_override_active\": {},\n  \"macos_imk_bundle_present\": {},\n  \"auto_activate_enabled\": {},\n  \"respect_secure_fields\": {},\n  \"activation_state\": \"{}\",\n  \"active_tier\": \"{}\",\n  \"last_error_code\": \"{}\",\n  \"cooldown_remaining_ms\": {},\n  \"override_count\": {},\n  \"notes\": [\n{}\n  ]\n}}\n",
+            "{{\n  \"schema_version\": {},\n  \"version\": \"{}\",\n  \"os\": \"{}\",\n  \"arch\": \"{}\",\n  \"overall_score\": {},\n  \"config_dir\": \"{}\",\n  \"config_schema_version\": {},\n  \"config_recovered_from_backup\": {},\n  \"config_corrupt_preserved\": {},\n  \"settings_ini_present\": {},\n  \"user_dict_present\": {},\n  \"embedded_dict_words\": {},\n  \"voice_models_dir_present\": {},\n  \"session_type\": \"{}\",\n  \"desktop_env\": \"{}\",\n  \"wayland_display\": \"{}\",\n  \"x11_display\": \"{}\",\n  \"is_flatpak\": {},\n  \"is_snap\": {},\n  \"gtk_im_module\": \"{}\",\n  \"qt_im_module\": \"{}\",\n  \"xmodifiers\": \"{}\",\n  \"ibus_running\": {},\n  \"fcitx5_running\": {},\n  \"bengali_font_detected\": {},\n  \"syloti_font_detected\": {},\n  \"windows_tsf_registered\": {},\n  \"windows_input_override_active\": {},\n  \"macos_imk_bundle_present\": {},\n  \"auto_activate_enabled\": {},\n  \"respect_secure_fields\": {},\n  \"activation_state\": \"{}\",\n  \"active_tier\": \"{}\",\n  \"last_error_code\": \"{}\",\n  \"cooldown_remaining_ms\": {},\n  \"override_count\": {},\n  \"notes\": [\n{}\n  ]\n}}\n",
             self.schema_version,
             json_escape(&self.version),
             json_escape(&self.os),
@@ -466,6 +475,7 @@ impl ShadhinDoctorReport {
             self.ibus_running,
             self.fcitx5_running,
             self.bengali_font_detected,
+            self.syloti_font_detected,
             self.windows_tsf_registered,
             self.windows_input_override_active,
             self.macos_imk_bundle_present,

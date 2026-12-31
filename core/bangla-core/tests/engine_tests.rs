@@ -1374,3 +1374,77 @@ fn config_revision_reload_and_mid_word_recompute_preserve_buffer() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn sylheti_phonetic_layout_dict_conjuncts_codemix_and_cycle_work() {
+    let mut engine = Engine::new();
+    let mut cfg = AppConfig::default();
+    assert!(!cfg.enabled_sylheti_phonetic);
+    cfg.enabled_sylheti_phonetic = true;
+    cfg.layout = LayoutKind::SylhetiPhonetic;
+    engine.apply_config(&cfg);
+
+    // 1. Embedded SYFST001 Syloti dictionary loads lazily and holds 90k+ converted + core entries.
+    assert!(
+        engine.syloti_dict_len() >= 90_000,
+        "expected >= 90k Syloti entries, got {}",
+        engine.syloti_dict_len()
+    );
+
+    // 2. Literal-First mode keeps raw transliteration at #1 and authentic Syloti spelling at #2+.
+    for ch in "siloTi".chars() {
+        engine.process_key(press_char(ch));
+    }
+    assert_eq!(engine.preedit(), "ꠡꠤꠟꠐꠤ");
+    assert!(
+        engine.candidates().iter().skip(1).any(|c| c == "ꠍꠤꠟꠐꠤ"),
+        "expected ꠍꠤꠟꠐꠤ in suggestions, got {:?}",
+        engine.candidates()
+    );
+
+    // 3. Conjuncts (`U+A806`), alternate hasanta (`U+A82C`), numerals (`০–৯`), and Bengali danda.
+    engine.reset();
+    assert_eq!(
+        type_str(&mut engine, "amar sonar bangla. "),
+        "ꠀꠝꠣꠞ ꠡꠘꠣꠞ ꠛꠣꠋꠟꠣ। "
+    );
+    engine.reset();
+    assert_eq!(type_str(&mut engine, "kto t`` rlo 2026 "), "ꠇ꠆ꠔ ꠔ꠬ ꠞ꠆ꠟ ২০২৬ ");
+
+    // 4. Smart Dictionary mode promotes `ꠍꠤꠟꠐꠤ` to #1 cleanly.
+    cfg.phonetic.character_mode_default = false;
+    engine.apply_config(&cfg);
+    engine.reset();
+    for ch in "siloTi".chars() {
+        engine.process_key(press_char(ch));
+    }
+    assert_eq!(engine.preedit(), "ꠍꠤꠟꠐꠤ");
+
+    // 5. Live URL / email / acronym pass-through works identically in Sylheti Phonetic.
+    engine.reset();
+    assert_eq!(type_str(&mut engine, "google.com "), "google.com ");
+    engine.reset();
+    assert_eq!(type_str(&mut engine, "user@gmail.com "), "user@gmail.com ");
+
+    // 6. Config INI round-trip preserves `sylheti_phonetic`, `enabled_sylheti_phonetic`, `syloti_font`.
+    let ini = cfg.to_ini();
+    let parsed = AppConfig::from_ini(&ini);
+    assert_eq!(parsed.layout, LayoutKind::SylhetiPhonetic);
+    assert!(parsed.enabled_sylheti_phonetic);
+    assert_eq!(parsed.syloti_font, "Noto Sans Syloti Nagri");
+
+    // 7. Layout cycling visits SylhetiPhonetic when enabled.
+    engine.set_layout(LayoutKind::Phonetic);
+    let _ = engine.cycle_enabled_layout();
+    assert_eq!(engine.layout(), LayoutKind::SylhetiPhonetic);
+
+    // 8. Arbitrary ASCII input never panics and yields valid NFC UTF-8.
+    engine.reset();
+    let mut all = String::new();
+    for b in 0x20u8..=0x7Eu8 {
+        let act = engine.process_key(press_char(b as char));
+        all.push_str(&act.commit);
+    }
+    all.push_str(&engine.commit_preedit().commit);
+    assert_eq!(all, all.nfc().collect::<String>());
+}

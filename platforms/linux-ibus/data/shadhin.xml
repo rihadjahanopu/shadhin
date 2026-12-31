@@ -44,5 +44,17 @@
       <symbol>জা</symbol>
       <rank>40</rank>
     </engine>
+    <engine>
+      <name>shadhin-sylheti</name>
+      <language>syl</language>
+      <license>MIT OR Apache-2.0</license>
+      <author>Shadhin Contributors</author>
+      <layout>us</layout>
+      <longname>Shadhin (Sylheti Phonetic)</longname>
+      <description>Avro-aligned Sylheti Phonetic (Syloti Nagri) engine</description>
+      <icon>shadhin</icon>
+      <symbol>সি</symbol>
+      <rank>35</rank>
+    </engine>
   </engines>
 </component>

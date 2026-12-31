@@ -17,3 +17,11 @@ tray-icon = { version = "0.29.0", default-features = false, features = ["ksni"] 
 unicode-normalization.workspace = true
 wgpu = { version = "30.0.2", default-features = false, features = ["std", "vulkan", "gles", "metal", "dx12", "wgsl"] }
 xgpui-shader = { version = "0.7.0", features = ["portable-shaders", "wgpu"] }
+
+[target.'cfg(windows)'.dependencies.windows]
+version = "0.62"
+features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_UI_WindowsAndMessaging",
+]

@@ -34,6 +34,12 @@ All core workspace crates (`bangla-core`, `bangla-dict-builder`, `bangla-ffi`), 
 - **IndicCorp V2 Bengali Word Frequency Counts (`data/bn_words.tsv` -> `data/bn_seed.fst`)**:
   - Derived from `ai4bharat/IndicCorpV2` (Doddapaneni et al., ACL 2023) via frequency counts prepared in `upodesh` (`MIT`).
   - **License**: **CC0-1.0** (Creative Commons Public Domain Dedication).
+- **Syloti Nagri Lexicon (`data/syloti_words.tsv` -> `data/syloti_seed.fst`)**:
+  - Converted deterministically from `data/bn_words.tsv` (`CC0-1.0`) via `bangla-dict-builder --convert-bn-to-syloti` and enriched with clean-room `data/syloti_core_words.tsv` (`MIT OR Apache-2.0`).
+- **Google `Noto Sans Syloti Nagri` Font Asset (`data/fonts/NotoSansSylotiNagri-Regular.ttf`)**:
+  - Standalone font asset packaged strictly in OS installers and optional per-user GUI repair (**never** linked/embedded inside Rust crates or DLLs). Full license text at `data/fonts/OFL-NotoSansSylotiNagri.txt`.
+  - Source: Google Fonts / `notofonts/syloti-nagri` (`SHA-256: 86125713777b45f80ea7f08abe9cc02e2e25cf9a475f8c7e15d29180ab980571`).
+  - **License**: **SIL Open Font License, Version 1.1**.
 - **Clean-Room Offline Unicode 15.1 Emoji Catalog (`core/bangla-core/src/emoji/data.rs`)**:
   - Clean-room curated offline Unicode 15.1 codepoints with English, Bengali, and Banglish search keywords and UTS #51 Fitzpatrick skin-tone rules.
   - **License**: Clean-room MIT/Apache-2.0 workspace source with **Unicode-3.0** standard codepoint compatibility (zero GPL-3.0 datasets).

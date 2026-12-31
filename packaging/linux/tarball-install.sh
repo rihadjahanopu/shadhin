@@ -17,7 +17,7 @@ if [[ "$MODE" == "system" ]]; then
   fi
 
   install -d \
-    "$BIN" "$LIB/shadhin" "$SHARE/shadhin" "$SHARE/ibus/component" \
+    "$BIN" "$LIB/shadhin" "$SHARE/shadhin" "$SHARE/fonts/shadhin" "$SHARE/ibus/component" \
     "$SHARE/applications" "$SHARE/icons/hicolor/scalable/apps" \
     "$SHARE/icons/hicolor/scalable/status" "$SHARE/pixmaps"
 
@@ -38,7 +38,21 @@ if [[ "$MODE" == "system" ]]; then
   install -m 644 "$HERE/share/icons/hicolor/scalable/apps/shadhin.svg" "$SHARE/icons/hicolor/scalable/apps/shadhin.svg"
   install -m 644 "$HERE/share/icons/hicolor/scalable/status/shadhin.svg" "$SHARE/icons/hicolor/scalable/status/shadhin.svg"
   install -m 644 "$HERE/share/icons/hicolor/scalable/apps/fcitx-shadhin.svg" "$SHARE/icons/hicolor/scalable/apps/fcitx-shadhin.svg"
+  if [[ -f "$HERE/share/fonts/shadhin/NotoSansSylotiNagri-Regular.ttf" ]]; then
+    install -m 644 "$HERE/share/fonts/shadhin/NotoSansSylotiNagri-Regular.ttf" "$SHARE/fonts/shadhin/NotoSansSylotiNagri-Regular.ttf"
+    install -m 644 "$HERE/share/fonts/shadhin/OFL-NotoSansSylotiNagri.txt" "$SHARE/fonts/shadhin/OFL-NotoSansSylotiNagri.txt" 2>/dev/null || true
+    if command -v fc-cache >/dev/null 2>&1; then
+      fc-cache -f "$SHARE/fonts/shadhin" >/dev/null 2>&1 || true
+    fi
+  fi
   install -m 644 "$HERE/share/pixmaps/shadhin.svg" "$SHARE/pixmaps/shadhin.svg"
+  if [[ -f "$HERE/share/fonts/shadhin/NotoSansSylotiNagri-Regular.ttf" ]]; then
+    install -m 644 "$HERE/share/fonts/shadhin/NotoSansSylotiNagri-Regular.ttf" "$SHARE/fonts/shadhin/NotoSansSylotiNagri-Regular.ttf"
+    install -m 644 "$HERE/share/fonts/shadhin/OFL-NotoSansSylotiNagri.txt" "$SHARE/fonts/shadhin/OFL-NotoSansSylotiNagri.txt" 2>/dev/null || true
+    if command -v fc-cache >/dev/null 2>&1; then
+      fc-cache -f "$SHARE/fonts/shadhin" >/dev/null 2>&1 || true
+    fi
+  fi
 
   if [[ -f "$HERE/lib/fcitx5/libshadhin.so" ]]; then
     fcitx_dir="$LIB/fcitx5"
@@ -78,7 +92,7 @@ else
   CFG="${XDG_CONFIG_HOME:-$HOME/.config}"
 
   install -d \
-    "$BIN" "$SHARE/shadhin" "$SHARE/ibus/component" "$SHARE/applications" \
+    "$BIN" "$SHARE/shadhin" "$SHARE/fonts/shadhin" "$SHARE/ibus/component" "$SHARE/applications" \
     "$SHARE/icons/hicolor/scalable/apps" "$SHARE/icons/hicolor/scalable/status" "$CFG/autostart"
 
   install -m 755 "$HERE/bin/bangla-ibus" "$BIN/bangla-ibus"
@@ -100,6 +114,13 @@ else
   install -m 644 "$HERE/share/icons/hicolor/scalable/apps/shadhin.svg" "$SHARE/icons/hicolor/scalable/apps/shadhin.svg"
   install -m 644 "$HERE/share/icons/hicolor/scalable/status/shadhin.svg" "$SHARE/icons/hicolor/scalable/status/shadhin.svg"
   install -m 644 "$HERE/share/icons/hicolor/scalable/apps/fcitx-shadhin.svg" "$SHARE/icons/hicolor/scalable/apps/fcitx-shadhin.svg"
+  if [[ -f "$HERE/share/fonts/shadhin/NotoSansSylotiNagri-Regular.ttf" ]]; then
+    install -m 644 "$HERE/share/fonts/shadhin/NotoSansSylotiNagri-Regular.ttf" "$SHARE/fonts/shadhin/NotoSansSylotiNagri-Regular.ttf"
+    install -m 644 "$HERE/share/fonts/shadhin/OFL-NotoSansSylotiNagri.txt" "$SHARE/fonts/shadhin/OFL-NotoSansSylotiNagri.txt" 2>/dev/null || true
+    if command -v fc-cache >/dev/null 2>&1; then
+      fc-cache -f "$SHARE/fonts/shadhin" >/dev/null 2>&1 || true
+    fi
+  fi
 
   if command -v update-desktop-database >/dev/null 2>&1; then
     update-desktop-database -q "$SHARE/applications" || true

@@ -16,8 +16,10 @@ use bangla_voice::eval::{builtin_eval_suite, run_eval_fixtures};
 use bangla_voice::hallucination_guard::{DecoderSource, RawHypothesis};
 use bangla_voice::models::{
     ModelPackStatus, download_and_install_pack, inspect_all_packs, setup_offline_voice,
+    verify_file_sha256,
 };
 use bangla_voice::pipeline::{VoicePipeline, VoicePipelineEvent};
+use bangla_voice::pure_fetch::fetch_url_to_file;
 use gpui::{
     App, AppContext, Bounds, ClipboardItem, Context, Entity, WindowBounds, WindowDecorations,
     WindowHandle, WindowKind, WindowOptions, px, size,
@@ -34,6 +36,10 @@ use crate::utility_window::{
     OVERLAY_APP_ID, configure_floating_utility_window, sync_macos_activation_policy,
 };
 use bangla_gui_support::autostart::apply_run_at_startup;
+use bangla_gui_support::font_installer::{
+    MAX_FONT_BYTES, SYLOTI_FONT_FILENAME, SYLOTI_FONT_SHA256, SYLOTI_FONT_URL, detect_syloti_font,
+    find_bundled_syloti_font, install_font_file_for_user,
+};
 use bangla_gui_support::gpu_surface::{ShadhinShaderSurface, WgpuAdapterSummary};
 use bangla_gui_support::logo::shadhin_window_icon_64;
 use bangla_gui_support::theme::ThemePalette;
@@ -181,6 +187,15 @@ pub enum VoiceLoadState {
     Failed(String),
 }
 
+/// Tracks detection and offline-first install progress for `Noto Sans Syloti Nagri`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SylotiFontInstallState {
+    Missing,
+    Installing,
+    Installed,
+    Error(String),
+}
+
 /// Shared application state synchronized across Settings, Top Bar, Layout Viewer, and Tray.
 pub struct AppState {
     pub config_dir: PathBuf,
@@ -242,6 +257,8 @@ pub struct AppState {
     pub update_banner_dismissed: bool,
     pub update_rx: Option<mpsc::Receiver<UpdateEvent>>,
     pub auto_update_check_done: bool,
+    pub syloti_font_state: SylotiFontInstallState,
+    syloti_font_rx: Option<mpsc::Receiver<Result<PathBuf, String>>>,
     pub toast_window: Option<WindowHandle<ToastWindow>>,
     pub toast_payload: Option<ToastPayload>,
     pub toast_expires_at: Option<Instant>,
@@ -335,6 +352,12 @@ impl AppState {
             update_banner_dismissed: false,
             update_rx: None,
             auto_update_check_done: false,
+            syloti_font_state: if detect_syloti_font().is_installed() {
+                SylotiFontInstallState::Installed
+            } else {
+                SylotiFontInstallState::Missing
+            },
+            syloti_font_rx: None,
             toast_window: None,
             toast_payload: None,
             toast_expires_at: None,
@@ -1154,6 +1177,34 @@ impl AppState {
             self.toggle_voice_listening(cx);
         }
 
+        if let Some(rx) = self.syloti_font_rx.as_ref() {
+            match rx.try_recv() {
+                Ok(Ok(path)) => {
+                    self.syloti_font_rx = None;
+                    self.syloti_font_state = SylotiFontInstallState::Installed;
+                    self.status_message = Some(format!(
+                        "Installed Noto Sans Syloti Nagri ({}) — Syloti Nagri glyphs ready!",
+                        path.display()
+                    ));
+                    changed = true;
+                }
+                Ok(Err(err)) => {
+                    self.syloti_font_rx = None;
+                    self.syloti_font_state = SylotiFontInstallState::Error(err.clone());
+                    self.status_message = Some(format!("Syloti font install failed: {err}"));
+                    changed = true;
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.syloti_font_rx = None;
+                    self.syloti_font_state = SylotiFontInstallState::Error(
+                        "Install task stopped unexpectedly.".to_owned(),
+                    );
+                    changed = true;
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
+
         if let Some(rx) = self.voice_download_rx.as_ref() {
             match rx.try_recv() {
                 Ok(res) => {
@@ -1314,6 +1365,7 @@ impl AppState {
             || self.update_rx.is_some()
             || self.voice_load_rx.is_some()
             || self.voice_download_rx.is_some()
+            || self.syloti_font_rx.is_some()
             || self.gpu_info_rx.is_some()
             || self.voice_devices_rx.is_some()
     }
@@ -1331,6 +1383,44 @@ impl AppState {
         self.saved.top_bar_y = y;
         self.top_bar_pos_dirty = true;
         self.top_bar_pos_save_due = Some(Instant::now() + Duration::from_millis(450));
+    }
+
+    /// Installs or repairs `Noto Sans Syloti Nagri` (`SIL OFL 1.1`) per-user without admin.
+    /// Copies from bundled `fonts/` offline first; falls back to pinned-SHA-256 HTTPS download
+    /// strictly on explicit user trigger.
+    pub fn install_syloti_font(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.syloti_font_state, SylotiFontInstallState::Installing) {
+            return;
+        }
+        self.syloti_font_state = SylotiFontInstallState::Installing;
+        self.status_message = Some("Installing Noto Sans Syloti Nagri font...".to_owned());
+        let (tx, rx) = mpsc::channel();
+        self.syloti_font_rx = Some(rx);
+        std::thread::Builder::new()
+            .name("shadhin-syloti-font".to_owned())
+            .spawn(move || {
+                let res = (|| -> Result<PathBuf, String> {
+                    if let Some(bundled) = find_bundled_syloti_font() {
+                        return install_font_file_for_user(&bundled);
+                    }
+                    let tmp = std::env::temp_dir().join(format!(
+                        "shadhin-{}-{SYLOTI_FONT_FILENAME}",
+                        std::process::id()
+                    ));
+                    fetch_url_to_file(SYLOTI_FONT_URL, &tmp, MAX_FONT_BYTES)
+                        .map_err(|e| e.to_string())?;
+                    if let Err(err) = verify_file_sha256(&tmp, SYLOTI_FONT_SHA256) {
+                        let _ = std::fs::remove_file(&tmp);
+                        return Err(format!("Font checksum verification failed: {err}"));
+                    }
+                    let installed = install_font_file_for_user(&tmp);
+                    let _ = std::fs::remove_file(&tmp);
+                    installed
+                })();
+                let _ = tx.send(res);
+            })
+            .ok();
+        cx.notify();
     }
 
     pub fn run_voice_self_eval(&mut self, cx: &mut Context<Self>) {
@@ -1748,6 +1838,7 @@ fn sync_linux_im_bangla_active(layout: LayoutKind) {
 
             let engine_name = match layout {
                 LayoutKind::Phonetic => "shadhin-phonetic",
+                LayoutKind::SylhetiPhonetic => "shadhin-sylheti",
                 LayoutKind::Probhat => "shadhin-probhat",
                 LayoutKind::Jatiya => "shadhin-jatiya",
                 _ => "shadhin-phonetic",

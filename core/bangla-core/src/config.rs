@@ -622,6 +622,7 @@ pub struct AppConfig {
     pub start_in_tray: bool,
     pub track_mode_per_window: bool,
     pub enabled_phonetic: bool,
+    pub enabled_sylheti_phonetic: bool,
     pub enabled_probhat: bool,
     pub enabled_jatiya: bool,
 
@@ -642,6 +643,7 @@ pub struct AppConfig {
     pub confirm_on_exit: bool,
     pub candidate_scale: CandidateScale,
     pub ui_font: String,
+    pub syloti_font: String,
 
     // Global Hotkeys
     pub enable_mode_hotkey: bool,
@@ -681,6 +683,7 @@ impl Default for AppConfig {
             start_in_tray: false,
             track_mode_per_window: false,
             enabled_phonetic: true,
+            enabled_sylheti_phonetic: false,
             enabled_probhat: true,
             enabled_jatiya: true,
             theme: ThemeKind::GraphiteDark,
@@ -699,6 +702,7 @@ impl Default for AppConfig {
             confirm_on_exit: false,
             candidate_scale: CandidateScale::Standard,
             ui_font: "Noto Sans Bengali".to_owned(),
+            syloti_font: "Noto Sans Syloti Nagri".to_owned(),
             enable_mode_hotkey: true,
             mode_hotkey: HotkeyBinding::F12,
             cycle_layout_hotkey: HotkeyBinding::CtrlShiftL,
@@ -761,6 +765,10 @@ impl AppConfig {
             self.track_mode_per_window
         ));
         out.push_str(&format!("enabled_phonetic={}\n", self.enabled_phonetic));
+        out.push_str(&format!(
+            "enabled_sylheti_phonetic={}\n",
+            self.enabled_sylheti_phonetic
+        ));
         out.push_str(&format!("enabled_probhat={}\n", self.enabled_probhat));
         out.push_str(&format!("enabled_jatiya={}\n", self.enabled_jatiya));
 
@@ -800,6 +808,10 @@ impl AppConfig {
         out.push_str(&format!(
             "ui_font={}\n",
             sanitize_single_line(&self.ui_font)
+        ));
+        out.push_str(&format!(
+            "syloti_font={}\n",
+            sanitize_single_line(&self.syloti_font)
         ));
 
         out.push_str(&format!("enable_mode_hotkey={}\n", self.enable_mode_hotkey));
@@ -1036,6 +1048,9 @@ impl AppConfig {
                     cfg.track_mode_per_window = parse_bool(val, cfg.track_mode_per_window)
                 }
                 "enabled_phonetic" => cfg.enabled_phonetic = parse_bool(val, cfg.enabled_phonetic),
+                "enabled_sylheti_phonetic" => {
+                    cfg.enabled_sylheti_phonetic = parse_bool(val, cfg.enabled_sylheti_phonetic)
+                }
                 "enabled_probhat" => cfg.enabled_probhat = parse_bool(val, cfg.enabled_probhat),
                 "enabled_jatiya" => cfg.enabled_jatiya = parse_bool(val, cfg.enabled_jatiya),
                 "theme" => cfg.theme = ThemeKind::from_config_str(val),
@@ -1068,6 +1083,12 @@ impl AppConfig {
                     let clean = sanitize_single_line(val);
                     if !clean.is_empty() {
                         cfg.ui_font = clean;
+                    }
+                }
+                "syloti_font" => {
+                    let clean = sanitize_single_line(val);
+                    if !clean.is_empty() {
+                        cfg.syloti_font = clean;
                     }
                 }
                 "enable_mode_hotkey" => {
@@ -1285,6 +1306,7 @@ pub fn layout_to_str(layout: LayoutKind) -> &'static str {
         LayoutKind::InScript => "inscript",
         LayoutKind::MunirOptima => "munir_optima",
         LayoutKind::Bornona => "bornona",
+        LayoutKind::SylhetiPhonetic => "sylheti_phonetic",
     }
 }
 
@@ -1296,6 +1318,7 @@ pub fn str_to_layout(val: &str) -> LayoutKind {
         "inscript" => LayoutKind::InScript,
         "munir_optima" => LayoutKind::MunirOptima,
         "bornona" => LayoutKind::Bornona,
+        "sylheti_phonetic" | "sylheti" | "syloti_nagri" | "syloti" => LayoutKind::SylhetiPhonetic,
         _ => LayoutKind::Phonetic,
     }
 }

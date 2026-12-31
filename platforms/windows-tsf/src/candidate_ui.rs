@@ -394,18 +394,29 @@ fn colorref_to_d2d(c: u32) -> D2D1_COLOR_F {
     }
 }
 
+/// Returns `true` when `text` contains any Syloti Nagri Unicode code point (`U+A800..=U+A82F`).
+pub(crate) fn has_syloti_nagri(text: &str) -> bool {
+    text.chars().any(|c| ('\u{A800}'..='\u{A82F}').contains(&c))
+}
+
 fn measure_with_dwrite(labels: &[String], raw_buf: &str, font_px: f32) -> Option<(Vec<i32>, i32)> {
     unsafe {
         let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).ok()?;
+        let use_syloti = labels.iter().any(|l| has_syloti_nagri(l));
+        let font_family = if use_syloti {
+            w!("Noto Sans Syloti Nagri")
+        } else {
+            w!("Nirmala UI")
+        };
         let fmt: IDWriteTextFormat = dwrite
             .CreateTextFormat(
-                w!("Nirmala UI"),
+                font_family,
                 None,
                 DWRITE_FONT_WEIGHT_NORMAL,
                 DWRITE_FONT_STYLE_NORMAL,
                 DWRITE_FONT_STRETCH_NORMAL,
                 font_px.max(10.0),
-                w!("bn-BD"),
+                if use_syloti { w!("syl") } else { w!("bn-BD") },
             )
             .ok()?;
         let _ = fmt.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
@@ -631,14 +642,20 @@ fn paint_popup_d2d(hdc: HDC, client_rc: &RECT, guard: &PopupState) -> bool {
             return false;
         };
 
+        let use_syloti = guard.candidates.iter().any(|l| has_syloti_nagri(l));
+        let font_family = if use_syloti {
+            w!("Noto Sans Syloti Nagri")
+        } else {
+            w!("Nirmala UI")
+        };
         let Ok(body_fmt): Result<IDWriteTextFormat, _> = dwrite.CreateTextFormat(
-            w!("Nirmala UI"),
+            font_family,
             None,
             DWRITE_FONT_WEIGHT_NORMAL,
             DWRITE_FONT_STYLE_NORMAL,
             DWRITE_FONT_STRETCH_NORMAL,
             font_px.max(10.0),
-            w!("bn-BD"),
+            if use_syloti { w!("syl") } else { w!("bn-BD") },
         ) else {
             return false;
         };
@@ -958,4 +975,17 @@ fn parse_hex_rgb(hex: &str, fallback: (u8, u8, u8)) -> (u8, u8, u8) {
 fn is_light(rgb: (u8, u8, u8)) -> bool {
     let luma = 0.2126 * f32::from(rgb.0) + 0.7152 * f32::from(rgb.1) + 0.0722 * f32::from(rgb.2);
     luma > 135.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_syloti_nagri_codepoints_accurately() {
+        assert!(has_syloti_nagri("ꠍꠤꠟꠐꠤ"));
+        assert!(has_syloti_nagri("1. ꠀꠝꠣꠞ"));
+        assert!(!has_syloti_nagri("আমার সোনার বাংলা"));
+        assert!(!has_syloti_nagri("google.com"));
+    }
 }

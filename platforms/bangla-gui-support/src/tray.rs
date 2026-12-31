@@ -34,6 +34,7 @@ pub struct TrayController {
     numeral_item: CheckMenuItem,
     voice_item: CheckMenuItem,
     phonetic_item: CheckMenuItem,
+    sylheti_item: CheckMenuItem,
     probhat_item: CheckMenuItem,
     jatiya_item: CheckMenuItem,
     autocorrect_item: CheckMenuItem,
@@ -43,6 +44,7 @@ pub struct TrayController {
     id_toggle_numeral: MenuId,
     id_toggle_voice: MenuId,
     id_phonetic: MenuId,
+    id_sylheti: MenuId,
     id_probhat: MenuId,
     id_jatiya: MenuId,
     id_layout_viewer: MenuId,
@@ -82,6 +84,12 @@ impl TrayController {
             layout == LayoutKind::Phonetic,
             None,
         );
+        let sylheti_item = CheckMenuItem::new(
+            "Sylheti Phonetic (Syloti Nagri)",
+            true,
+            layout == LayoutKind::SylhetiPhonetic,
+            None,
+        );
         let probhat_item = CheckMenuItem::new("Probhat", true, layout == LayoutKind::Probhat, None);
         let jatiya_item = CheckMenuItem::new(
             "National (Jatiya)",
@@ -92,7 +100,7 @@ impl TrayController {
         let layout_sub = Submenu::with_items(
             "Select Keyboard Layout",
             true,
-            &[&phonetic_item, &probhat_item, &jatiya_item],
+            &[&phonetic_item, &sylheti_item, &probhat_item, &jatiya_item],
         )
         .ok();
 
@@ -152,6 +160,7 @@ impl TrayController {
         let id_toggle_numeral = numeral_item.id().clone();
         let id_toggle_voice = voice_item.id().clone();
         let id_phonetic = phonetic_item.id().clone();
+        let id_sylheti = sylheti_item.id().clone();
         let id_probhat = probhat_item.id().clone();
         let id_jatiya = jatiya_item.id().clone();
         let id_layout_viewer = layout_viewer_item.id().clone();
@@ -184,6 +193,7 @@ impl TrayController {
             numeral_item,
             voice_item,
             phonetic_item,
+            sylheti_item,
             probhat_item,
             jatiya_item,
             autocorrect_item,
@@ -193,6 +203,7 @@ impl TrayController {
             id_toggle_numeral,
             id_toggle_voice,
             id_phonetic,
+            id_sylheti,
             id_probhat,
             id_jatiya,
             id_layout_viewer,
@@ -246,6 +257,8 @@ impl TrayController {
             .set_text(format_mode_label(bangla_mode));
         self.phonetic_item
             .set_checked(layout == LayoutKind::Phonetic);
+        self.sylheti_item
+            .set_checked(layout == LayoutKind::SylhetiPhonetic);
         self.probhat_item.set_checked(layout == LayoutKind::Probhat);
         self.jatiya_item.set_checked(layout == LayoutKind::Jatiya);
         self.autocorrect_item.set_checked(autocorrect_enabled);
@@ -285,6 +298,8 @@ impl TrayController {
                 out.push(TrayAction::ToggleVoiceDictation);
             } else if id == &self.id_phonetic {
                 out.push(TrayAction::SelectLayout(LayoutKind::Phonetic));
+            } else if id == &self.id_sylheti {
+                out.push(TrayAction::SelectLayout(LayoutKind::SylhetiPhonetic));
             } else if id == &self.id_probhat {
                 out.push(TrayAction::SelectLayout(LayoutKind::Probhat));
             } else if id == &self.id_jatiya {

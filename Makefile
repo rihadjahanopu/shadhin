@@ -845,6 +845,7 @@ install: build dict ## Install/stage binaries, C FFI lib/header & IBus XML (supp
 		"$(DESTDIR)$(LIBDIR)/shadhin" \
 		"$(DESTDIR)$(INCLUDEDIR)" \
 		"$(DESTDIR)$(DATADIR)/shadhin" \
+		"$(DESTDIR)$(DATADIR)/fonts/shadhin" \
 		"$(DESTDIR)$(DATADIR)/ibus/component" \
 		"$(DESTDIR)$(DATADIR)/applications" \
 		"$(DESTDIR)$(DATADIR)/icons/hicolor/scalable/apps" \
@@ -858,6 +859,8 @@ install: build dict ## Install/stage binaries, C FFI lib/header & IBus XML (supp
 	$(Q)if [ -f "$(FFI_SHARED_LIB)" ]; then $(INSTALL) -m 755 "$(FFI_SHARED_LIB)" "$(DESTDIR)$(LIBDIR)/libbangla_ffi.$(SHLIB_EXT)"; fi
 	$(Q)$(INSTALL) -m 644 "$(FFI_HEADER_CORE)" "$(DESTDIR)$(INCLUDEDIR)/bangla_core.h"
 	$(Q)$(INSTALL) -m 644 "$(DICT_OUT)" "$(DESTDIR)$(DATADIR)/shadhin/bn_seed.fst"
+	$(Q)$(INSTALL) -m 644 data/fonts/NotoSansSylotiNagri-Regular.ttf "$(DESTDIR)$(DATADIR)/fonts/shadhin/NotoSansSylotiNagri-Regular.ttf"
+	$(Q)$(INSTALL) -m 644 data/fonts/OFL-NotoSansSylotiNagri.txt "$(DESTDIR)$(DATADIR)/fonts/shadhin/OFL-NotoSansSylotiNagri.txt"
 	$(Q)$(INSTALL) -m 644 data/icons/shadhin.svg "$(DESTDIR)$(DATADIR)/icons/hicolor/scalable/apps/shadhin.svg"
 	$(Q)$(INSTALL) -m 644 data/icons/shadhin.svg "$(DESTDIR)$(DATADIR)/icons/hicolor/scalable/status/shadhin.svg"
 	$(Q)$(INSTALL) -m 644 data/icons/shadhin.svg "$(DESTDIR)$(DATADIR)/icons/hicolor/scalable/apps/fcitx-shadhin.svg"
@@ -929,7 +932,7 @@ dist: build dict ffi-header-check ## Stage portable cross-distro release tarball
 	tarball="$(DIST_DIR)/$$pkg_name.tar.gz"; \
 	$(call log_step,Staging distribution archive -> $$tarball...); \
 	rm -rf "$$stage"; \
-	mkdir -p "$$stage/bin" "$$stage/lib" "$$stage/include" "$$stage/share/shadhin" "$$stage/share/ibus/component" \
+	mkdir -p "$$stage/bin" "$$stage/lib" "$$stage/include" "$$stage/share/shadhin" "$$stage/share/fonts/shadhin" "$$stage/share/ibus/component" \
 		"$$stage/share/applications" "$$stage/share/icons/hicolor/scalable/apps" "$$stage/share/icons/hicolor/scalable/status" "$$stage/share/pixmaps"; \
 	cp "$(TARGET_DIR)/bangla-ibus$(EXE_EXT)" "$$stage/bin/"; \
 	cp "$(TARGET_DIR)/bangla-wayland$(EXE_EXT)" "$$stage/bin/"; \
@@ -946,6 +949,8 @@ dist: build dict ffi-header-check ## Stage portable cross-distro release tarball
 	if [ -f "$(FFI_SHARED_LIB)" ]; then cp "$(FFI_SHARED_LIB)" "$$stage/lib/"; fi; \
 	cp "$(FFI_HEADER_CORE)" "$$stage/include/"; \
 	cp "$(DICT_OUT)" "$$stage/share/shadhin/bn_seed.fst"; \
+	cp data/fonts/NotoSansSylotiNagri-Regular.ttf "$$stage/share/fonts/shadhin/NotoSansSylotiNagri-Regular.ttf"; \
+	cp data/fonts/OFL-NotoSansSylotiNagri.txt "$$stage/share/fonts/shadhin/OFL-NotoSansSylotiNagri.txt"; \
 	sed "s|@SHADHIN_VERSION@|$(PROJECT_VERSION)|g" platforms/linux-ibus/data/shadhin.xml \
 		> "$$stage/share/ibus/component/shadhin.xml"; \
 	cp data/icons/shadhin.svg "$$stage/share/icons/hicolor/scalable/apps/shadhin.svg"; \

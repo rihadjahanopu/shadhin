@@ -10,6 +10,7 @@ pub enum LayoutKind {
     InScript = 4,
     MunirOptima = 5,
     Bornona = 6,
+    SylhetiPhonetic = 7,
 }
 
 /// Metadata for a single physical ANSI keycap in the visual Layout Viewer / Touch Pad.
@@ -35,8 +36,14 @@ impl LayoutKind {
             4 => Some(Self::InScript),
             5 => Some(Self::MunirOptima),
             6 => Some(Self::Bornona),
+            7 => Some(Self::SylhetiPhonetic),
             _ => None,
         }
+    }
+
+    /// Returns `true` for phonetic transliteration layouts (`Avro Phonetic` & `Sylheti Phonetic`).
+    pub fn is_phonetic(self) -> bool {
+        matches!(self, Self::Phonetic | Self::SylhetiPhonetic)
     }
 
     pub fn display_name(self) -> &'static str {
@@ -48,11 +55,13 @@ impl LayoutKind {
             Self::InScript => "InScript (BIS)",
             Self::MunirOptima => "Munir Optima",
             Self::Bornona => "Bornona",
+            Self::SylhetiPhonetic => "Sylheti Phonetic",
         }
     }
 
     pub const ALL: &'static [Self] = &[
         Self::Phonetic,
+        Self::SylhetiPhonetic,
         Self::Probhat,
         Self::Jatiya,
         Self::UniJoy,
@@ -81,7 +90,7 @@ pub fn map_fixed_ascii_with_options(
         return None;
     }
     match layout {
-        LayoutKind::Phonetic => None,
+        LayoutKind::Phonetic | LayoutKind::SylhetiPhonetic => None,
         LayoutKind::Probhat => probhat_map(ch),
         LayoutKind::Jatiya => jatiya_map(ch),
         LayoutKind::UniJoy => unijoy_map(ch),
@@ -238,6 +247,64 @@ fn phonetic_keycap_glyphs(ch: char) -> &'static str {
     }
 }
 
+/// Quick-reference primary Syloti Nagri (`U+A800..=U+A82C`) glyphs shown on each QWERTY key
+/// for `SylhetiPhonetic` mode in the visual Layout Viewer (`F9`).
+fn sylheti_phonetic_keycap_glyphs(ch: char) -> &'static str {
+    match ch {
+        'a' | 'A' => "ꠀ/ꠣ",
+        'b' => "ꠛ",
+        'B' => "ꠜ",
+        'c' => "ꠌ",
+        'C' => "ꠍ",
+        'd' => "ꠖ",
+        'D' => "ꠒ",
+        'e' | 'E' => "ꠄ/ꠦ",
+        'f' | 'F' => "ꠚ",
+        'g' => "ꠉ",
+        'G' => "ꠊ",
+        'h' | 'H' => "ꠢ",
+        'i' | 'I' => "ꠁ/ꠤ",
+        'j' | 'z' => "ꠎ",
+        'J' => "ꠏ",
+        'k' | 'q' => "ꠇ",
+        'K' | 'Q' => "ꠈ",
+        'l' | 'L' => "ꠟ",
+        'm' | 'M' => "ꠝ",
+        'n' | 'N' => "ꠘ",
+        'o' => "ꠅ",
+        'O' => "ꠅ/ꠧ",
+        'p' => "ꠙ",
+        'P' => "ꠚ",
+        'r' => "ꠞ",
+        'R' => "ꠠ",
+        's' | 'S' => "ꠡ",
+        't' => "ꠔ",
+        'T' => "ꠐ",
+        'u' | 'U' => "ꠃ/ꠥ",
+        'v' | 'V' => "ꠜ",
+        'w' | 'W' => "ꠅ/ꠛ",
+        'x' | 'X' => "ꠇ꠆ꠡ",
+        'y' | 'Y' => "ꠄ/ꠎ",
+        'Z' => "꠆ꠎ",
+        '`' => "꠬",
+        ',' => "꠆ (,,)",
+        '.' => "।",
+        '|' => "꠨",
+        '$' => "৳",
+        '0' => "০",
+        '1' => "১",
+        '2' => "২",
+        '3' => "৩",
+        '4' => "৪",
+        '5' => "৫",
+        '6' => "৬",
+        '7' => "৭",
+        '8' => "৮",
+        '9' => "৯",
+        _ => "",
+    }
+}
+
 /// Returns ordered ANSI QWERTY rows (`Row 0..=3`) mapped with active layout glyphs
 /// directly derived from `bangla-core`'s authoritative layout tables.
 pub fn layout_keycaps(layout: LayoutKind) -> Vec<KeycapSpec> {
@@ -302,6 +369,7 @@ pub fn layout_keycaps(layout: LayoutKind) -> Vec<KeycapSpec> {
     let lookup = |ch: char| -> &'static str {
         match layout {
             LayoutKind::Phonetic => phonetic_keycap_glyphs(ch),
+            LayoutKind::SylhetiPhonetic => sylheti_phonetic_keycap_glyphs(ch),
             other => map_fixed_ascii(other, ch).unwrap_or(""),
         }
     };

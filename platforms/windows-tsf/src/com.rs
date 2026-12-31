@@ -10,9 +10,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use bangla_core::{
-    ConfigRevision, Engine, EngineAction, LayoutKind, VoiceIpcOp, VoiceIpcSubscriber,
-};
+use bangla_core::{ConfigRevision, Engine, EngineAction, VoiceIpcOp, VoiceIpcSubscriber};
 use windows::core::{implement, IUnknownImpl, Interface, Ref, Result, BOOL, BSTR, GUID};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Foundation::{
@@ -605,7 +603,7 @@ impl ITfKeyEventSink_Impl for BanglaTextService_Impl {
         let might_consume = match ev.code {
             bangla_core::KeyCode::Char => {
                 let ch = ev.ascii as char;
-                if st.engine.is_composing() || st.engine.layout() != LayoutKind::Phonetic {
+                if st.engine.is_composing() || !st.engine.layout().is_phonetic() {
                     true
                 } else {
                     ch.is_ascii_alphanumeric()

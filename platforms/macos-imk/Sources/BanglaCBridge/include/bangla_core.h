@@ -46,7 +46,8 @@ enum BanglaHostCommand {
 enum BanglaLayout {
     BANGLA_LAYOUT_PHONETIC = 0,
     BANGLA_LAYOUT_PROBHAT = 1,
-    BANGLA_LAYOUT_JATIYA = 2
+    BANGLA_LAYOUT_JATIYA = 2,
+    BANGLA_LAYOUT_SYLHETI_PHONETIC = 7
 };
 
 enum BanglaKeyCode {

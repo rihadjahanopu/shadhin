@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::io::{BufWriter, Write};
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use fst::automaton::{Levenshtein, Str};
 use fst::{Automaton, IntoStreamer, Map, MapBuilder, Streamer};
@@ -22,6 +22,9 @@ use crate::error::BanglaError;
 
 /// Magic header identifying compiled Bengali FST dictionary artifacts.
 pub const FST_MAGIC: &[u8; 8] = b"BNFST001";
+
+/// Magic header identifying compiled Syloti Nagri FST dictionary artifacts.
+pub const SYLOTI_FST_MAGIC: &[u8; 8] = b"SYFST001";
 
 /// Optional per-user local overlay FST stored inside the Shadhin config directory.
 pub const USER_OVERLAY_FST_FILENAME: &str = "user_dict.fst";
@@ -40,6 +43,9 @@ pub const MAX_LEVENSHTEIN_STATES: usize = 10_000;
 
 /// Embedded seed dictionary built from `data/bn_words.tsv` (`BNFST001` format).
 static SEED_DICT_BYTES: &[u8] = include_bytes!("../../../../data/bn_seed.fst");
+
+/// Embedded Syloti Nagri seed dictionary built from `data/bn_words.tsv` + `data/syloti_core_words.tsv` (`SYFST001`).
+static SYLOTI_SEED_DICT_BYTES: &[u8] = include_bytes!("../../../../data/syloti_seed.fst");
 
 /// Candidate returned from dictionary lookup.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -120,6 +126,15 @@ impl Dict {
         Self::from_static_bytes(SEED_DICT_BYTES).unwrap_or_else(|_| Self::empty())
     }
 
+    /// Lazily parses and returns the built-in offline Syloti Nagri FST dictionary (`SYFST001`).
+    /// Non-Sylheti sessions pay zero initialization or RAM cost until first use.
+    pub fn embedded_syloti() -> &'static Self {
+        static SYLOTI_DICT: OnceLock<Dict> = OnceLock::new();
+        SYLOTI_DICT.get_or_init(|| {
+            Self::from_static_bytes(SYLOTI_SEED_DICT_BYTES).unwrap_or_else(|_| Self::empty())
+        })
+    }
+
     /// Creates an empty dictionary without failing or panicking.
     pub fn empty() -> Self {
         Self {
@@ -138,10 +153,15 @@ impl Dict {
         })
     }
 
-    /// Loads a compiled `.fst` dictionary from an owned byte vector.
+    /// Loads a compiled `.fst` dictionary (`BNFST001` or `SYFST001`) from an owned byte vector.
     pub fn from_vec(bytes: Vec<u8>) -> Result<Self, BanglaError> {
-        if bytes.len() < FST_MAGIC.len() || &bytes[..FST_MAGIC.len()] != FST_MAGIC {
-            return Err(BanglaError::InvalidDictionary("missing BNFST001 header"));
+        if bytes.len() < FST_MAGIC.len()
+            || (&bytes[..FST_MAGIC.len()] != FST_MAGIC
+                && &bytes[..SYLOTI_FST_MAGIC.len()] != SYLOTI_FST_MAGIC)
+        {
+            return Err(BanglaError::InvalidDictionary(
+                "missing BNFST001/SYFST001 header",
+            ));
         }
         let payload = bytes[FST_MAGIC.len()..].to_vec();
         let map = Map::new(DictBacking::Owned(payload))?;
@@ -594,8 +614,13 @@ pub fn compile_clean_wordlists_to_fst(
 }
 
 fn strip_magic_slice(bytes: &'static [u8]) -> Result<&'static [u8], BanglaError> {
-    if bytes.len() < FST_MAGIC.len() || &bytes[..FST_MAGIC.len()] != FST_MAGIC {
-        return Err(BanglaError::InvalidDictionary("missing BNFST001 header"));
+    if bytes.len() < FST_MAGIC.len()
+        || (&bytes[..FST_MAGIC.len()] != FST_MAGIC
+            && &bytes[..SYLOTI_FST_MAGIC.len()] != SYLOTI_FST_MAGIC)
+    {
+        return Err(BanglaError::InvalidDictionary(
+            "missing BNFST001/SYFST001 header",
+        ));
     }
     Ok(&bytes[FST_MAGIC.len()..])
 }

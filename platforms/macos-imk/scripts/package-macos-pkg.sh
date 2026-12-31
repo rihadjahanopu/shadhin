@@ -20,8 +20,12 @@ if [[ ! -d "$APP_PATH" ]]; then
 fi
 
 rm -rf "$PKG_STAGE" "$PKG_SCRIPTS"
-mkdir -p "$PKG_STAGE/Library/Input Methods" "$PKG_SCRIPTS" "$OUT_DIR"
+mkdir -p "$PKG_STAGE/Library/Input Methods" "$PKG_STAGE/Library/Fonts" "$PKG_SCRIPTS" "$OUT_DIR"
 cp -R "$APP_PATH" "$PKG_STAGE/Library/Input Methods/Shadhin.app"
+if [[ -f "$ROOT_DIR/data/fonts/NotoSansSylotiNagri-Regular.ttf" ]]; then
+  cp "$ROOT_DIR/data/fonts/NotoSansSylotiNagri-Regular.ttf" "$PKG_STAGE/Library/Fonts/NotoSansSylotiNagri-Regular.ttf"
+  chmod 644 "$PKG_STAGE/Library/Fonts/NotoSansSylotiNagri-Regular.ttf"
+fi
 
 pick_universal_or_native() {
   local bin_name="$1"

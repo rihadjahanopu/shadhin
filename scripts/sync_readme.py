@@ -33,6 +33,10 @@ SHORTCUTS_RS = ROOT / "core" / "bangla-core" / "src" / "phonetic" / "shortcuts.r
 SUFFIX_RS = ROOT / "core" / "bangla-core" / "src" / "phonetic" / "suffix.rs"
 EMOJI_RS = ROOT / "core" / "bangla-core" / "src" / "emoji" / "data.rs"
 THEME_RS = ROOT / "platforms" / "bangla-gui-support" / "src" / "theme.rs"
+SYLOTI_MOD_RS = ROOT / "core" / "bangla-core" / "src" / "syloti" / "mod.rs"
+SYLOTI_CONVERT_RS = ROOT / "core" / "bangla-core" / "src" / "syloti" / "convert.rs"
+SYLOTI_CONJUNCTS_RS = ROOT / "core" / "bangla-core" / "src" / "syloti" / "conjuncts.rs"
+SYLOTI_WORDS_TSV = ROOT / "data" / "syloti_words.tsv"
 
 MAX_SVG_BYTES = 35 * 1024
 FONT_SANS = (
@@ -42,6 +46,9 @@ FONT_SANS = (
 FONT_BN = (
     "'Noto Sans Bengali', 'Hind Siliguri', 'Nirmala UI', "
     "'Kohinoor Bangla', 'Segoe UI', sans-serif"
+)
+FONT_SYL = (
+    "'Noto Sans Syloti Nagri', 'Segoe UI Historic', 'FreeSans', 'Segoe UI', sans-serif"
 )
 FONT_MONO = (
     "'Cascadia Code', 'JetBrains Mono', 'Fira Code', "
@@ -59,6 +66,262 @@ SCREENSHOT_SLOTS = (
 def extract_word_count() -> int:
     with WORDS_TSV.open("r", encoding="utf-8") as fh:
         return sum(1 for _ in fh)
+
+
+def extract_syloti_word_count() -> int:
+    with SYLOTI_WORDS_TSV.open("r", encoding="utf-8") as fh:
+        return sum(1 for line in fh if line.strip() and not line.lstrip().startswith("#"))
+
+
+def extract_syloti_consts() -> dict[str, str]:
+    src = SYLOTI_CONVERT_RS.read_text(encoding="utf-8")
+    consts: dict[str, str] = {}
+    for name, hex_cp in re.findall(r"pub const (SYLOTI_\w+):\s*char\s*=\s*'\\u\{([0-9A-Fa-f]+)\}';", src):
+        consts[name] = chr(int(hex_cp, 16))
+    if not consts:
+        raise RuntimeError("Could not parse SYLOTI_* constants from syloti/convert.rs")
+    return consts
+
+
+def extract_syloti_rules(consts: dict[str, str]) -> list[tuple[str, str, tuple[str, ...]]]:
+    src = SYLOTI_MOD_RS.read_text(encoding="utf-8")
+    m = re.search(r"static SYLOTI_RULES:\s*&\[SylRule\]\s*=\s*&\[(.*?)\n\];", src, re.S)
+    if not m:
+        raise RuntimeError("Could not locate SYLOTI_RULES in syloti/mod.rs")
+    rules: list[tuple[str, str, tuple[str, ...]]] = []
+    for rm in re.finditer(
+        r'pattern:\s*"((?:\\.|[^"\\])*)",\s*action:\s*SylAction::(\w+)(?:\(([^)]*)\)|\s*\{([^}]*)\})?',
+        m.group(1),
+        re.S,
+    ):
+        pattern = _unescape_rust_str(rm.group(1))
+        kind = rm.group(2)
+        tup_arg = rm.group(3)
+        struct_arg = rm.group(4)
+        if kind == "Vowel" and struct_arg:
+            im = re.search(r"independent:\s*(SYLOTI_\w+)", struct_arg)
+            mm = re.search(r"matra:\s*(SYLOTI_\w+)", struct_arg)
+            if not im or not mm:
+                raise RuntimeError(f"Malformed Vowel action for pattern {pattern!r}")
+            rules.append((pattern, kind, (consts[im.group(1)], consts[mm.group(1)])))
+        elif kind == "Consonant" and tup_arg:
+            rules.append((pattern, kind, (consts[tup_arg.strip()],)))
+        elif kind in ("Cluster", "Sign", "Punct") and tup_arg:
+            sm = re.search(r'"((?:\\.|[^"\\])*)"', tup_arg)
+            if not sm:
+                raise RuntimeError(f"Malformed {kind} action for pattern {pattern!r}")
+            rules.append((pattern, kind, (_unescape_rust_str(sm.group(1)),)))
+        else:
+            rules.append((pattern, kind, ()))
+    if not rules:
+        raise RuntimeError("Parsed zero rules from SYLOTI_RULES")
+    return rules
+
+
+def extract_syloti_fraction_hints() -> list[tuple[str, str]]:
+    src = SYLOTI_MOD_RS.read_text(encoding="utf-8")
+    m = re.search(r"const INDIC_FRACTION_HINTS:\s*&\[[^\]]+\]\s*=\s*&\[(.*?)\];", src, re.S)
+    if not m:
+        raise RuntimeError("Could not locate INDIC_FRACTION_HINTS in syloti/mod.rs")
+    return re.findall(r'\("([^"]+)",\s*"([^"]+)"\)', m.group(1))
+
+
+def extract_syloti_conjuncts() -> list[tuple[str, str, str, str, str, str]]:
+    src = SYLOTI_CONJUNCTS_RS.read_text(encoding="utf-8")
+    entries = re.findall(
+        r'glyph:\s*"([^"]+)",\s*roman:\s*"([^"]+)",\s*'
+        r'components:\s*"([^"]+)",\s*category:\s*"([^"]+)",\s*'
+        r'example_syl:\s*"([^"]+)",\s*meaning:\s*"([^"]+)"',
+        src,
+        re.S,
+    )
+    if not entries:
+        raise RuntimeError("Could not parse SYLOTI_CONJUNCT_CATALOG in syloti/conjuncts.rs")
+    return entries
+
+
+def extract_syloti_keycap_map() -> dict[str, str]:
+    src = LAYOUTS_RS.read_text(encoding="utf-8")
+    sig = "fn sylheti_phonetic_keycap_glyphs(ch: char)"
+    start = src.find(sig)
+    if start < 0:
+        raise RuntimeError(f"Could not locate {sig} in layout/mod.rs")
+    body_start = src.find("{", start)
+    depth = 0
+    end = body_start
+    for idx in range(body_start, len(src)):
+        c = src[idx]
+        if c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+            if depth == 0:
+                end = idx
+                break
+    body = src[body_start : end + 1]
+    mapping: dict[str, str] = {}
+    for m in re.finditer(r'((?:\'(?:\\.|[^\'\\])\'\s*\|\s*)*\'(?:\\.|[^\'\\])\')\s*=>\s*"((?:\\.|[^"\\])*)"', body):
+        raw_keys, raw_val = m.group(1), m.group(2)
+        val = unicodedata.normalize("NFC", _unescape_rust_str(raw_val))
+        for km in re.finditer(r"'(\\.|[^'\\])'", raw_keys):
+            rk = km.group(1)
+            key = rk[1:] if rk.startswith("\\") else rk
+            mapping[key] = val
+    if not mapping:
+        raise RuntimeError("Parsed zero mappings from sylheti_phonetic_keycap_glyphs")
+    return mapping
+
+
+def _is_syloti_consonant(ch: str) -> bool:
+    cp = ord(ch)
+    return (0xA807 <= cp <= 0xA80A) or (0xA80C <= cp <= 0xA822)
+
+
+def simulate_syloti(
+    text: str,
+    rules: list[tuple[str, str, tuple[str, ...]]],
+    consts: dict[str, str],
+    auto_vowel_forming: bool = True,
+    pipe_to_dot: bool = True,
+) -> str:
+    """Exact Python mirror of SylotiTransliterator::transliterate_with_options."""
+    ascii_vowels = set("aeiouAEIOU")
+    matra_chars = {
+        consts["SYLOTI_SIGN_I"],
+        consts["SYLOTI_SIGN_A"],
+        consts["SYLOTI_SIGN_U"],
+        consts["SYLOTI_SIGN_E"],
+        consts["SYLOTI_SIGN_OO"],
+    }
+    hasanta = consts["SYLOTI_HASANTA"]
+    alt_hasanta = consts["SYLOTI_ALT_HASANTA"]
+    syl_o = consts["SYLOTI_O"]
+    syl_i = consts["SYLOTI_I"]
+    syl_u = consts["SYLOTI_U"]
+    syl_e = consts["SYLOTI_E"]
+    syl_bo = consts["SYLOTI_BO"]
+    syl_jo = consts["SYLOTI_JO"]
+    syl_ro = consts["SYLOTI_RO"]
+    syl_anusvara = consts["SYLOTI_ANUSVARA"]
+    syl_dvisvara = consts["SYLOTI_DVISVARA"]
+    syl_sign_oo = consts["SYLOTI_SIGN_OO"]
+
+    out: list[str] = []
+    pos = 0
+    prev = "WordStart"
+    n = len(text)
+    while pos < n:
+        rest = text[pos:]
+        if pipe_to_dot and rest.startswith("|") and not rest.startswith("||"):
+            out.append(".")
+            prev = "WordStart"
+            pos += 1
+            continue
+        matched: tuple[str, str, tuple[str, ...]] | None = None
+        for rule in rules:
+            pat, kind, args = rule
+            if rest.startswith(pat):
+                if kind == "Reph" and len(rest) > 2 and rest[2] in ascii_vowels:
+                    continue
+                matched = rule
+                break
+        if matched is None:
+            ch = rest[0]
+            out.append(ch)
+            prev = "WordStart" if (ch.isspace() or ch in "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~") else "Other"
+            pos += 1
+            continue
+        pat, kind, args = matched
+        if kind == "Vowel":
+            out.append(args[1] if prev == "AfterConsonant" else args[0])
+            prev = "AfterVowel"
+        elif kind == "DiphthongOI":
+            if prev == "AfterConsonant":
+                out.append(syl_dvisvara)
+            else:
+                out.extend((syl_o, syl_i))
+            prev = "AfterVowel"
+        elif kind == "DiphthongOU":
+            if prev == "AfterConsonant":
+                out.extend((syl_sign_oo, syl_u))
+            else:
+                out.extend((syl_o, syl_u))
+            prev = "AfterVowel"
+        elif kind == "InherentO":
+            if prev == "AfterConsonant" and auto_vowel_forming:
+                prev = "AfterInherentO"
+            else:
+                out.append(syl_o)
+                prev = "AfterVowel"
+        elif kind == "Consonant":
+            if prev == "AfterConsonant":
+                out.append(hasanta)
+            out.append(args[0])
+            prev = "AfterConsonant"
+        elif kind == "Cluster":
+            seq = args[0]
+            if prev == "AfterConsonant" and seq and _is_syloti_consonant(seq[0]):
+                out.append(hasanta)
+            out.append(seq)
+            last = seq[-1] if seq else ""
+            if last and _is_syloti_consonant(last):
+                prev = "AfterConsonant"
+            elif last in matra_chars:
+                prev = "AfterVowel"
+            else:
+                prev = "Other"
+        elif kind == "Sign":
+            out.append(args[0])
+            prev = "Other"
+        elif kind == "ContextualNg":
+            out.append(syl_anusvara)
+            prev = "Other"
+        elif kind == "ContextualW":
+            if prev == "AfterConsonant":
+                out.extend((hasanta, syl_bo))
+                prev = "AfterConsonant"
+            elif prev == "WordStart":
+                out.append(syl_o)
+                prev = "AfterVowel"
+            else:
+                out.append(syl_bo)
+                prev = "AfterConsonant"
+        elif kind == "ContextualY":
+            if prev == "WordStart":
+                out.append(syl_jo)
+                prev = "AfterConsonant"
+            elif prev == "AfterConsonant":
+                out.extend((hasanta, syl_jo))
+                prev = "AfterConsonant"
+            else:
+                out.append(syl_e)
+                prev = "AfterVowel"
+        elif kind == "ForcedJophola":
+            if prev == "AfterConsonant":
+                out.append(hasanta)
+            out.append(syl_jo)
+            prev = "AfterConsonant"
+        elif kind == "Reph":
+            if prev == "AfterConsonant":
+                out.append(hasanta)
+            out.extend((syl_ro, hasanta))
+            prev = "AfterExplicitHasanta"
+        elif kind == "Hasanta":
+            joined = "".join(out)
+            if joined and not joined.endswith(hasanta):
+                out.append(hasanta)
+            prev = "AfterExplicitHasanta"
+        elif kind == "AltHasanta":
+            if prev == "AfterConsonant":
+                out.append(alt_hasanta)
+            prev = "Other"
+        elif kind == "Punct":
+            out.append(args[0])
+            prev = "WordStart"
+        else:
+            raise RuntimeError(f"Unhandled SylAction kind: {kind}")
+        pos += len(pat)
+    return unicodedata.normalize("NFC", "".join(out))
 
 
 def extract_layout_count() -> int:
@@ -872,7 +1135,11 @@ def build_fixed_drills_table(
             raise RuntimeError(
                 f"{layout_label} drill mismatch for {keys!r}: expected {exp_nfc!r}, got {actual!r}"
             )
-        key_cell = f"<code>{xml_escape(keys)}</code>" if ("`" in keys or "|" in keys) else f"`{keys}`"
+        if "`" in keys or "|" in keys:
+            escaped_keys = xml_escape(keys).replace("`", "&#96;").replace("|", "&#124;")
+            key_cell = f"<code>{escaped_keys}</code>"
+        else:
+            key_cell = f"`{keys}`"
         lines.append(f"| {level} | {key_cell} | `{exp_nfc}` | {skill} |")
     return "\n".join(lines)
 
@@ -902,11 +1169,245 @@ JATIYA_DRILLS: tuple[tuple[str, str, str, str], ...] = (
 )
 
 
+def make_sylheti_keymap_svg(syl_map: dict[str, str], mode: str) -> str:
+    dark = mode == "dark"
+    bg = "#0f141c" if dark else "#f8fafc"
+    brd = "#283244" if dark else "#cbd5e1"
+    fg = "#f3f4f6" if dark else "#0f172a"
+    mut = "#94a3b8" if dark else "#64748b"
+    pill_bg = "#111827" if dark else "#e2e8f0"
+    pill_fg = "#64748b" if dark else "#475569"
+    cn_bg, cn_brd = ("#161c26", "#2c3648") if dark else ("#ffffff", "#cbd5e1")
+    vw_bg, vw_brd = ("#111e33", "#3b82f6") if dark else ("#eff6ff", "#60a5fa")
+    lk_bg, lk_brd = ("#0d2621", "#10b981") if dark else ("#ecfdf5", "#10b981")
+    sg_bg, sg_brd = ("#251e12", "#f59e0b") if dark else ("#fffbeb", "#f59e0b")
+    sh_fg = "#6ee7b7" if dark else "#047857"
+    vw_fg = "#93c5fd" if dark else "#1d4ed8"
+    sg_fg = "#fcd34d" if dark else "#b45309"
+
+    pfx = f"sy{mode[0]}"
+    vowel_keys = {"a", "e", "i", "o", "u"}
+    link_keys = {"`", ",", "w", "y"}
+    link_shift_keys = {"Z", "|"}
+    sign_keys = set("0123456789.$|")
+
+    parts = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 326" width="960" height="326" role="img" aria-label="Full 4-row Sylheti Phonetic (Syloti Nagri) QWERTY key guide diagram">',
+        "<defs><style>"
+        f".{pfx}-cn{{fill:{cn_bg};stroke:{cn_brd};stroke-width:1.1}}"
+        f".{pfx}-vw{{fill:{vw_bg};stroke:{vw_brd};stroke-width:1.1}}"
+        f".{pfx}-lk{{fill:{lk_bg};stroke:{lk_brd};stroke-width:1.25}}"
+        f".{pfx}-sg{{fill:{sg_bg};stroke:{sg_brd};stroke-width:1.1}}"
+        f".{pfx}-p{{fill:{pill_bg};stroke:{brd};stroke-width:1}}"
+        f".{pfx}-a{{font-family:{FONT_MONO};font-size:9.5px;fill:{mut}}}"
+        f".{pfx}-n{{font-family:{FONT_SYL};font-size:14.5px;font-weight:700;fill:{fg}}}"
+        f".{pfx}-s{{font-family:{FONT_SYL};font-size:11.5px;font-weight:600;fill:{sh_fg}}}"
+        f".{pfx}-m{{font-family:{FONT_SANS};font-size:10px;font-weight:600;fill:{pill_fg}}}"
+        "</style></defs>",
+        f'<rect x="1" y="1" width="958" height="324" rx="18" fill="{bg}" stroke="{brd}" stroke-width="1.5"/>',
+        f'<text x="20" y="29" font-family="{FONT_SANS}" font-size="14" font-weight="700" fill="{fg}">Sylheti Phonetic (Syloti Nagri · U+A800–U+A82C)</text>',
+        f'<text x="940" y="29" text-anchor="end" font-family="{FONT_SANS}" font-size="11.5" fill="{mut}">Link: ,, (꠆) · Pure Killer: ` (꠬) · Force O: Shift+O (ꠧ) · Jophola: Shift+Z</text>',
+    ]
+
+    unit, gap, key_h, row_gap, top_y = 62, 4, 54, 6, 46
+    row_specs = (
+        (None, 0, 18, unit, ("⌫", 876, 64)),
+        (("Tab", 18, 34), 0, 56, unit, None),
+        (("Caps", 18, 50), 0, 72, unit, ("Enter", 798, 142)),
+        (("Shift", 18, 82), 0, 104, unit, ("Shift", 764, 176)),
+    )
+    for r_idx, row in enumerate(ANSI_ROWS):
+        y = top_y + r_idx * (key_h + row_gap)
+        left_pill, _, start_x, kw, right_pill = row_specs[r_idx]
+        if left_pill:
+            lbl, px, pw = left_pill
+            parts.append(
+                f'<rect class="{pfx}-p" x="{px}" y="{y}" width="{pw}" height="{key_h}" rx="7"/>'
+                f'<text class="{pfx}-m" x="{px + pw / 2:.1f}" y="{y + 31}" text-anchor="middle">{xml_escape(lbl)}</text>'
+            )
+        x = start_x
+        for k_idx, (norm_k, shift_k) in enumerate(row):
+            w = 92 if (r_idx == 1 and k_idx == 12) else kw
+            n_lbl = syl_map.get(norm_k, "")
+            s_raw = syl_map.get(shift_k, "") if shift_k else ""
+            s_lbl = s_raw if (s_raw and s_raw != n_lbl) else ""
+            if norm_k in link_keys or (shift_k and shift_k in link_shift_keys):
+                cls = "lk"
+            elif norm_k in vowel_keys:
+                cls = "vw"
+            elif norm_k in sign_keys or (shift_k and shift_k in sign_keys):
+                cls = "sg"
+            else:
+                cls = "cn"
+            n_font = "10.5px" if len(n_lbl) >= 5 else "13px" if "/" in n_lbl else "15px"
+            s_font = "10px" if len(s_lbl) >= 4 else "11.5px"
+            n_fill = vw_fg if cls == "vw" else sg_fg if cls == "sg" else fg
+            key_ascii = xml_escape(norm_k)
+            parts.append(f'<g transform="translate({x},{y})">')
+            parts.append(f'<rect class="{pfx}-{cls}" x="0" y="0" width="{w}" height="{key_h}" rx="7"/>')
+            parts.append(f'<text class="{pfx}-a" x="6" y="13">{key_ascii}</text>')
+            if s_lbl:
+                parts.append(
+                    f'<text class="{pfx}-s" x="{w - 6}" y="16" text-anchor="end" style="font-size:{s_font}">{xml_escape(s_lbl)}</text>'
+                )
+            if n_lbl:
+                parts.append(
+                    f'<text class="{pfx}-n" x="10" y="41" style="font-size:{n_font};fill:{n_fill}">{xml_escape(n_lbl)}</text>'
+                )
+            parts.append("</g>")
+            x += w + gap
+        if right_pill:
+            lbl, px, pw = right_pill
+            parts.append(
+                f'<rect class="{pfx}-p" x="{px}" y="{y}" width="{pw}" height="{key_h}" rx="7"/>'
+                f'<text class="{pfx}-m" x="{px + pw / 2:.1f}" y="{y + 31}" text-anchor="middle">{xml_escape(lbl)}</text>'
+            )
+
+    ly = 296
+    legend = (
+        (20, vw_bg, vw_brd, "Vowel / Matra"),
+        (140, cn_bg, cn_brd, "Consonant (Shift differs when shown)"),
+        (382, lk_bg, lk_brd, "Hasanta / Killer / Contextual / Jophola"),
+        (648, sg_bg, sg_brd, "Digits / Signs / Marks"),
+    )
+    for lx, lbg, lbrd, ltxt in legend:
+        parts.append(f'<rect x="{lx}" y="{ly}" width="14" height="14" rx="4" fill="{lbg}" stroke="{lbrd}" stroke-width="1.2"/>')
+        parts.append(f'<text x="{lx + 20}" y="{ly + 11}" font-family="{FONT_SANS}" font-size="11" fill="{mut}">{ltxt}</text>')
+    parts.append(
+        f'<text x="940" y="{ly + 11}" text-anchor="end" font-family="{FONT_SANS}" font-size="11" fill="{mut}">Noto Sans Syloti Nagri</text>'
+    )
+    parts.append("</svg>\n")
+    return "\n".join(parts)
+
+
+def _syloti_key_note(norm_k: str, shift_k: str | None, n_val: str, s_val: str) -> str:
+    notes: list[str] = []
+    if norm_k == "o":
+        notes.append("Inherent after C; Shift O forces ꠧ")
+    elif norm_k == "s":
+        notes.append("ꠡ #1; authentic ꠍ offered at #2+")
+    elif norm_k == "c":
+        notes.append("Shift C emits ꠍ (same as chh)")
+    elif norm_k == "z":
+        notes.append("Shift Z forces jophola (꠆ꠎ)")
+    elif norm_k == "w":
+        notes.append("Start: ꠅ, after C: ꠆ꠛ, else: ꠛ")
+    elif norm_k == "y":
+        notes.append("Start: ꠎ, after C: ꠆ꠎ, else: ꠄ")
+    elif norm_k == "`":
+        notes.append("Pure vowel killer (U+A82C)")
+    elif norm_k == ",":
+        notes.append("Type ,, for manual Hasanta (U+A806)")
+    elif norm_k == ".":
+        notes.append("Dari; type .` for literal ASCII dot")
+    elif shift_k == "|":
+        notes.append("Dot when pipe_to_dot=true; ꠨ when false; <code>&#124;&#124;</code> → ꠩")
+    elif shift_k == "$":
+        notes.append("Bangladeshi Taka symbol")
+    elif norm_k in "0123456789":
+        notes.append("Bengali digit (or 0–9 in ASCII mode)")
+    elif norm_k == "r":
+        notes.append("Shift R: ꠠ; rr before C: Reph (ꠞ꠆)")
+    elif norm_k == "j":
+        notes.append("Shift J: ꠏ (same as jh)")
+    elif norm_k in ("k", "q"):
+        notes.append("Shift K/Q: ꠈ (same as kh)")
+    elif norm_k == "x":
+        notes.append("Conjunct ꠇ꠆ꠡ (k + ꠆ + s)")
+    elif n_val and s_val and n_val == s_val:
+        notes.append("Case-insensitive")
+    return ", ".join(notes) if notes else "—"
+
+
+def build_syloti_keymap_table(syl_map: dict[str, str]) -> str:
+    row_names = ("Row 0 (Numbers)", "Row 1 (Top)", "Row 2 (Home)", "Row 3 (Bottom)")
+    lines = [
+        "| Row | Key | Normal | Shift Key | Shift | Notes |",
+        "| :--- | :---: | :---: | :---: | :---: | :--- |",
+    ]
+    for r_idx, row in enumerate(ANSI_ROWS):
+        for norm_k, shift_k in row:
+            n_val = syl_map.get(norm_k, "")
+            s_val = syl_map.get(shift_k, "") if shift_k else ""
+            if not n_val and not s_val:
+                continue
+            sk_cell = _fmt_md_key(shift_k) if (shift_k and s_val) else "—"
+            note = _syloti_key_note(norm_k, shift_k, n_val, s_val)
+            lines.append(
+                f"| {row_names[r_idx]} | {_fmt_md_key(norm_k)} | {_fmt_md_out(n_val)} | {sk_cell} | {_fmt_md_out(s_val)} | {note} |"
+            )
+    return "\n".join(lines)
+
+
+def build_syloti_conjuncts_table(
+    conjuncts: list[tuple[str, str, str, str, str, str]],
+    rules: list[tuple[str, str, tuple[str, ...]]],
+    consts: dict[str, str],
+) -> str:
+    lines = [
+        "| Conjunct | Roman Key | Components | Category | Example | Meaning |",
+        "| :---: | :---: | :---: | :---: | :---: | --- |",
+    ]
+    for glyph, roman, components, category, example_syl, meaning in conjuncts:
+        actual = simulate_syloti(roman, rules, consts)
+        exp_nfc = unicodedata.normalize("NFC", glyph)
+        if actual != exp_nfc:
+            raise RuntimeError(
+                f"Syloti conjunct mismatch for {roman!r}: expected {exp_nfc!r}, got {actual!r}"
+            )
+        lines.append(
+            f"| `{exp_nfc}` | `{roman}` | {components} | {category} | `{example_syl}` | {meaning} |"
+        )
+    return "\n".join(lines)
+
+
+SYLOTI_DRILLS: tuple[tuple[str, str, str, str], ...] = (
+    ("Beginner", "ami", "ꠀꠝꠤ", "Word-start `a` (`ꠀ`) + `m` + `i` (`ꠤ`)"),
+    ("Beginner", "bangla", "ꠛꠣꠋꠟꠣ", "Contextual `ng` emits `ꠋ` (`U+A80B`)"),
+    ("Beginner", "amar sOnar bangla.", "ꠀꠝꠣꠞ ꠡꠧꠘꠣꠞ ꠛꠣꠋꠟꠣ।", "Capital `O` (`ꠧ`) + `.` (`।`)"),
+    ("Beginner", "chiloTi", "ꠌꠤꠟꠐꠤ", "Lowercase `o` is inherent after consonants"),
+    ("Intermediate", "chilOTi", "ꠌꠤꠟꠧꠐꠤ", "Uppercase `O` forces explicit `ꠧ` (`U+A827`)"),
+    ("Intermediate", "CiloTi", "ꠍꠤꠟꠐꠤ", "Capital `C` (or `chh`) types authentic `ꠍ` directly"),
+    ("Intermediate", "bOIshakh nOUka", "ꠛꠂꠡꠣꠈ ꠘꠧꠃꠇꠣ", "Diphthongs `OI` (`ꠂ`) and `OU` (`ꠧꠃ`)"),
+    ("Intermediate", "kOI o OU", "ꠇꠂ ꠅ ꠅꠃ", "Post-consonant `OI` vs standalone `o` / `OU`"),
+    ("Advanced", "kto koto k,,t", "ꠇ꠆ꠔ ꠇꠔ ꠇ꠆ꠔ", "Auto-virama vs inherent `o` vs manual `,,`"),
+    ("Advanced", "shikkha bijNGan rlo", "ꠡꠤꠇ꠆ꠇꠣ ꠛꠤꠉ꠆ꠉꠣꠘ ꠞ꠆ꠟ", "`kkh`, `jNG` (`ꠉ꠆ꠉ`), and historic `rl` (`ꠞ꠆ꠟ`)"),
+    ("Advanced", "arrko barta swadhinOta", "ꠀꠞ꠆ꠇ ꠛꠣꠞ꠆ꠔꠣ ꠡ꠆ꠛꠣꠗꠤꠘꠧꠔꠣ", "`rr` Reph, `r+t`, and `sw` (`ꠡ꠆ꠛ`)"),
+    ("Master", "hoThat`` $2026 ami... ||", "ꠢꠑꠣꠔ꠬ ৳২০২৬ ꠀꠝꠤ… ꠩", "Pure killer <code>t&#96;&#96;</code> (`꠬`), Taka, digits, ellipsis, <code>&#124;&#124;</code> (`꠩`)"),
+)
+
+
+def build_syloti_drills_table(
+    rules: list[tuple[str, str, tuple[str, ...]]],
+    consts: dict[str, str],
+    drills: tuple[tuple[str, str, str, str], ...],
+) -> str:
+    lines = [
+        "| Level | Exact Key Sequence | Expected Output | Skill Practiced |",
+        "| :---: | --- | :---: | --- |",
+    ]
+    for level, keys, expected, skill in drills:
+        actual = simulate_syloti(keys, rules, consts)
+        exp_nfc = unicodedata.normalize("NFC", expected)
+        if actual != exp_nfc:
+            raise RuntimeError(
+                f"Syloti drill mismatch for {keys!r}: expected {exp_nfc!r}, got {actual!r}"
+            )
+        if "`" in keys or "|" in keys:
+            escaped_keys = xml_escape(keys).replace("`", "&#96;").replace("|", "&#124;")
+            key_cell = f"<code>{escaped_keys}</code>"
+        else:
+            key_cell = f"`{keys}`"
+        lines.append(f"| {level} | {key_cell} | `{exp_nfc}` | {skill} |")
+    return "\n".join(lines)
+
+
 def build_svgs(
     word_count: int,
     conjunct_count: int,
     probhat_map: dict[str, str],
     jatiya_map: dict[str, str],
+    syloti_map: dict[str, str],
 ) -> dict[str, str]:
     logo_paths = load_logo_inner_paths()
     themes = extract_themes()
@@ -946,6 +1447,8 @@ def build_svgs(
             "light",
             "Full 4-row National Jatiya Bengali keyboard layout diagram",
         ),
+        "sylheti-keymap-dark.svg": make_sylheti_keymap_svg(syloti_map, "dark"),
+        "sylheti-keymap-light.svg": make_sylheti_keymap_svg(syloti_map, "light"),
         "divider-dark.svg": make_divider("dark"),
         "divider-light.svg": make_divider("light"),
     }
@@ -1039,8 +1542,22 @@ def compute_expected_docs() -> tuple[str, str, dict[str, str], dict[str, int]]:
     emojis = extract_emoji_count()
     probhat_map = extract_fixed_layout_map("probhat_map")
     jatiya_map = extract_fixed_layout_map("jatiya_map")
+    syloti_words = extract_syloti_word_count()
+    syloti_consts = extract_syloti_consts()
+    syloti_rules = extract_syloti_rules(syloti_consts)
+    syloti_hints = extract_syloti_fraction_hints()
+    syloti_conjuncts = extract_syloti_conjuncts()
+    syloti_map = extract_syloti_keycap_map()
 
-    svgs = build_svgs(words, len(conjuncts), probhat_map, jatiya_map)
+    # Cross-check Indic fraction hints exist as expected & pipe_to_dot=false emits U+A828 (`꠨`).
+    if not syloti_hints:
+        raise RuntimeError("Missing INDIC_FRACTION_HINTS in syloti/mod.rs")
+    if simulate_syloti("|", syloti_rules, syloti_consts, pipe_to_dot=False) != "꠨":
+        raise RuntimeError("Expected `|` with pipe_to_dot=false to emit U+A828 (꠨)")
+    if simulate_syloti("|", syloti_rules, syloti_consts, pipe_to_dot=True) != ".":
+        raise RuntimeError("Expected `|` with pipe_to_dot=true to emit ASCII dot")
+
+    svgs = build_svgs(words, len(conjuncts), probhat_map, jatiya_map, syloti_map)
 
     en = README_EN.read_text(encoding="utf-8")
     en = replace_marker(en, "STATS", build_stats_en(words, layouts, len(conjuncts), emojis))
@@ -1055,6 +1572,17 @@ def compute_expected_docs() -> tuple[str, str, dict[str, str], dict[str, int]]:
     en = replace_marker(
         en, "JATIYA_DRILLS", build_fixed_drills_table("Jatiya", jatiya_map, JATIYA_DRILLS)
     )
+    en = replace_marker(en, "SYLOTI_KEYMAP", build_syloti_keymap_table(syloti_map))
+    en = replace_marker(
+        en,
+        "SYLOTI_CONJUNCTS",
+        build_syloti_conjuncts_table(syloti_conjuncts, syloti_rules, syloti_consts),
+    )
+    en = replace_marker(
+        en,
+        "SYLOTI_DRILLS",
+        build_syloti_drills_table(syloti_rules, syloti_consts, SYLOTI_DRILLS),
+    )
     en = re.sub(
         r"Complete \d+ Built-In Irregular Shortcuts",
         f"Complete {len(shortcuts)} Built-In Irregular Shortcuts",
@@ -1063,6 +1591,11 @@ def compute_expected_docs() -> tuple[str, str, dict[str, str], dict[str, int]]:
     en = re.sub(
         r"Complete \d+-Conjunct \(যুক্তবর্ণ\) Reference Table",
         f"Complete {len(conjuncts)}-Conjunct (যুক্তবর্ণ) Reference Table",
+        en,
+    )
+    en = re.sub(
+        r"Complete \d+ Syloti Nagri Conjuncts",
+        f"Complete {len(syloti_conjuncts)} Syloti Nagri Conjuncts",
         en,
     )
 
@@ -1077,6 +1610,8 @@ def compute_expected_docs() -> tuple[str, str, dict[str, str], dict[str, int]]:
         "conjuncts": len(conjuncts),
         "suffixes": suffixes,
         "emojis": emojis,
+        "syloti_words": syloti_words,
+        "syloti_conjuncts": len(syloti_conjuncts),
     }
     return en, bn, svgs, counts
 
@@ -1217,7 +1752,8 @@ def run_write() -> int:
         f"Synced README.md, README.bn.md, and {len(svgs)} SVGs "
         f"(words={counts['words']:,}, layouts={counts['layouts']}, "
         f"shortcuts={counts['shortcuts']}, conjuncts={counts['conjuncts']}, "
-        f"suffixes={counts['suffixes']}, emojis={counts['emojis']})"
+        f"suffixes={counts['suffixes']}, emojis={counts['emojis']}, "
+        f"syloti_words={counts['syloti_words']:,}, syloti_conjuncts={counts['syloti_conjuncts']})"
     )
     return 0
 
@@ -1246,7 +1782,8 @@ def run_check() -> int:
         f"Checked docs & {len(expected_svgs)} SVGs "
         f"(words={counts['words']:,}, layouts={counts['layouts']}, "
         f"shortcuts={counts['shortcuts']}, conjuncts={counts['conjuncts']}, "
-        f"suffixes={counts['suffixes']}, emojis={counts['emojis']})"
+        f"suffixes={counts['suffixes']}, emojis={counts['emojis']}, "
+        f"syloti_words={counts['syloti_words']:,}, syloti_conjuncts={counts['syloti_conjuncts']})"
     )
     if errors:
         print("DOCS CHECK FAILED:")

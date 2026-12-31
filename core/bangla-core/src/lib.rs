@@ -14,6 +14,7 @@ pub mod phonetic;
 pub mod predict;
 pub mod smart_cache;
 pub mod snippets;
+pub mod syloti;
 pub mod voice_ipc;
 
 pub use activation::{
@@ -36,7 +37,8 @@ pub use dict::{
     compile_bigrams_tsv_to_bin, compile_clean_wordlists_to_fst, fold_bengali_key,
     sanitize_lexicon_token, BigramEdge, BigramModel, Dict, DictCandidate, LexiconBuildStats,
     BIGRAM_FILENAME, BIGRAM_MAGIC, FST_MAGIC, MAX_BIGRAM_FILE_BYTES, MAX_LEVENSHTEIN_DISTANCE,
-    MAX_LEVENSHTEIN_QUERY_BYTES, MAX_LEVENSHTEIN_STATES, USER_OVERLAY_FST_FILENAME,
+    MAX_LEVENSHTEIN_QUERY_BYTES, MAX_LEVENSHTEIN_STATES, SYLOTI_FST_MAGIC,
+    USER_OVERLAY_FST_FILENAME,
 };
 pub use emoji::{
     apply_skin_tone, lookup_entry_by_glyph, lookup_entry_by_shortcode, search_emojis,
@@ -71,6 +73,10 @@ pub use snippets::{
     expand_snippet_placeholders, expand_snippet_placeholders_with_offset, local_utc_offset_secs,
     parse_tzif_utc_offset_at, set_local_utc_offset_secs, sync_unix_local_timezone_offset,
     to_ascii_digits, to_bengali_digits,
+};
+pub use syloti::{
+    bengali_to_syloti, is_syloti_char, is_valid_syloti_word, search_syloti_conjuncts,
+    SylotiConjunctEntry, SylotiTransliterator, SYLOTI_CONJUNCT_CATALOG,
 };
 pub use voice_ipc::{
     default_voice_ipc_dir, publish_live_ime_status, publish_live_ime_status_full,

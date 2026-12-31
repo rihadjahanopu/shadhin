@@ -675,6 +675,7 @@ impl BanglaIbusEngine {
     ) -> zbus::fdo::Result<()> {
         let layout = match prop_name {
             "layout.phonetic" => Some(LayoutKind::Phonetic),
+            "layout.sylheti_phonetic" => Some(LayoutKind::SylhetiPhonetic),
             "layout.probhat" => Some(LayoutKind::Probhat),
             "layout.jatiya" => Some(LayoutKind::Jatiya),
             _ => None,
@@ -794,7 +795,11 @@ impl BanglaIbusFactory {
         let path_str = format!("/org/freedesktop/IBus/Engine/{id}");
         let engine =
             BanglaIbusEngine::with_registration(path_str.clone(), self.active_paths.clone());
-        if engine_name.contains("probhat") {
+        if engine_name.contains("sylheti") {
+            if let Ok(mut guard) = engine.state.lock() {
+                guard.pin_layout(LayoutKind::SylhetiPhonetic);
+            }
+        } else if engine_name.contains("probhat") {
             if let Ok(mut guard) = engine.state.lock() {
                 guard.pin_layout(LayoutKind::Probhat);
             }
