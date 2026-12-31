@@ -1083,6 +1083,14 @@ fn speculative_typos_prefixes_recent_picks_and_user_dict_never_hijack_literal_in
             format!("{literal_expected} "),
             "Space must commit literal `{literal_expected}` for `{roman}`"
         );
+        if roman == "rabbi" {
+            let cps: Vec<u32> = sp.commit.trim_end().chars().map(|c| c as u32).collect();
+            assert_eq!(
+                cps,
+                vec![0x09B0, 0x09BE, 0x09AC, 0x09CD, 0x09AC, 0x09BF],
+                "rabbi must emit clean NFC রাব্বি with zero stray ZWJ/ZWNJ"
+            );
+        }
     }
 
     // 2. Global `recent_picks` isolation: picking `সনি` for `soni` must NEVER hijack `sonni`.

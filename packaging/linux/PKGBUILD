@@ -11,7 +11,9 @@ depends=('libxcb' 'libxkbcommon' 'libxkbcommon-x11' 'hicolor-icon-theme')
 makedepends=('rust' 'cargo' 'cmake' 'fcitx5' 'pkgconf' 'python')
 optdepends=(
   'fcitx5: Native Fcitx5 C++20 Bengali IME integration'
+  'fcitx5-qt: Qt5/Qt6 frontend plugin for Fcitx5 (prevents XIM fallback in Qt/Deepin editors)'
   'ibus: IBus Bengali IME integration for GNOME/XFCE/Cinnamon/MATE'
+  'noto-fonts: Proper Bengali conjunct shaping in Qt/GTK editors'
   'gtk-update-icon-cache: Refresh desktop icon caches'
 )
 provides=('bangla-ime')
@@ -67,6 +69,9 @@ X-KDE-autostart-phase=2
 X-LXQt-Need-Tray=true
 EOF
   chmod 644 "$pkgdir/etc/xdg/autostart/shadhin-setup.desktop" "$pkgdir/etc/xdg/autostart/shadhin.desktop"
+  install -Dm644 packaging/linux/99-shadhin-bengali.conf "$pkgdir/etc/fonts/conf.avail/99-shadhin-bengali.conf"
+  install -d "$pkgdir/etc/fonts/conf.d"
+  ln -sf /etc/fonts/conf.avail/99-shadhin-bengali.conf "$pkgdir/etc/fonts/conf.d/99-shadhin-bengali.conf"
   install -Dm644 LICENSE-MIT "$pkgdir/usr/share/licenses/$pkgname/LICENSE-MIT"
   install -Dm644 LICENSE-APACHE "$pkgdir/usr/share/licenses/$pkgname/LICENSE-APACHE"
 }

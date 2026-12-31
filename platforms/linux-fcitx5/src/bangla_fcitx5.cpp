@@ -11,6 +11,8 @@
 #include <fcitx/inputpanel.h>
 #include <fcitx/text.h>
 
+#include <cstdlib>
+#include <cstring>
 #include <ctime>
 #include <memory>
 #include <string>
@@ -19,6 +21,18 @@
 namespace bangla_fcitx5 {
 
 namespace {
+
+// Opt-in escape hatch for Qt/DTK editors (e.g. older deepin-editor DPlainTextEdit)
+// where underlined client preedit interrupts OpenType Indic conjunct shaping until commit.
+bool preferExternalPreedit() noexcept {
+    static const bool enabled = []() noexcept {
+        const char* val = std::getenv("SHADHIN_FCITX5_EXTERNAL_PREEDIT");
+        return val != nullptr &&
+               (std::strcmp(val, "1") == 0 || std::strcmp(val, "true") == 0 ||
+                std::strcmp(val, "yes") == 0);
+    }();
+    return enabled;
+}
 
 class BanglaCandidateWord final : public fcitx::CandidateWord {
 public:
@@ -389,7 +403,7 @@ void BanglaEnginePlugin::applyOutput(fcitx::InputContext* ic, BanglaSession* ses
         fcitx::Text preedit;
         preedit.append(preeditStr, fcitx::TextFormatFlag::Underline);
         preedit.setCursor(utf8ByteOffsetForChars(preeditStr, out.cursor_chars));
-        if (ic->capabilityFlags().test(fcitx::CapabilityFlag::Preedit)) {
+        if (ic->capabilityFlags().test(fcitx::CapabilityFlag::Preedit) && !preferExternalPreedit()) {
             ic->inputPanel().setClientPreedit(preedit);
         } else {
             ic->inputPanel().setPreedit(preedit);

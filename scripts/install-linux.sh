@@ -141,22 +141,64 @@ if command -v gtk-update-icon-cache >/dev/null 2>&1; then
   gtk-update-icon-cache -q -t -f "$XDG_DATA_HOME/icons/hicolor" 2>/dev/null || true
 fi
 
+need_bn_fontconfig=0
 if command -v fc-list >/dev/null 2>&1 && [[ -z "$(fc-list :lang=bn 2>/dev/null || true)" ]]; then
+  need_bn_fontconfig=1
+elif command -v fc-match >/dev/null 2>&1; then
+  bn_mono="$(fc-match --format='%{family}' monospace:lang=bn 2>/dev/null | head -n1 | cut -d',' -f1 || true)"
+  bn_sans="$(fc-match --format='%{family}' sans-serif:lang=bn 2>/dev/null | head -n1 | cut -d',' -f1 || true)"
+  case "${bn_mono,,}:${bn_sans,,}" in
+    *freesans*|*freemono*|*freeserif*) need_bn_fontconfig=1 ;;
+  esac
+fi
+if [[ "$need_bn_fontconfig" -eq 1 && ! -f "$XDG_CONFIG_HOME/fontconfig/conf.d/99-shadhin-bengali.conf" ]]; then
   mkdir -p "$XDG_CONFIG_HOME/fontconfig/conf.d"
-  cat > "$XDG_CONFIG_HOME/fontconfig/conf.d/99-shadhin-bengali.conf" <<'EOF'
+  if [[ -f "$XDG_DATA_HOME/shadhin/99-shadhin-bengali.conf" ]]; then
+    cp "$XDG_DATA_HOME/shadhin/99-shadhin-bengali.conf" "$XDG_CONFIG_HOME/fontconfig/conf.d/99-shadhin-bengali.conf"
+  else
+    cat > "$XDG_CONFIG_HOME/fontconfig/conf.d/99-shadhin-bengali.conf" <<'EOF'
 <?xml version="1.0"?>
 <!DOCTYPE fontconfig SYSTEM "fonts.dtd">
 <fontconfig>
-  <alias>
-    <family>sans-serif</family>
-    <prefer>
-      <family>Noto Sans Bengali</family>
-      <family>Kalpurush</family>
-      <family>Lohit Bengali</family>
-    </prefer>
-  </alias>
+  <match target="pattern">
+    <test name="lang" compare="contains"><string>bn</string></test>
+    <test qual="any" name="family"><string>monospace</string></test>
+    <edit name="family" mode="prepend" binding="strong">
+      <string>Noto Sans Bengali</string>
+      <string>Kalpurush</string>
+      <string>Lohit Bengali</string>
+    </edit>
+  </match>
+  <match target="pattern">
+    <test name="lang" compare="contains"><string>bn</string></test>
+    <test qual="any" name="family"><string>sans-serif</string></test>
+    <edit name="family" mode="prepend" binding="strong">
+      <string>Noto Sans Bengali</string>
+      <string>Kalpurush</string>
+      <string>Lohit Bengali</string>
+    </edit>
+  </match>
+  <match target="pattern">
+    <test name="lang" compare="contains"><string>bn</string></test>
+    <test qual="any" name="family"><string>FreeMono</string></test>
+    <edit name="family" mode="assign" binding="strong">
+      <string>Noto Sans Bengali</string>
+      <string>Kalpurush</string>
+      <string>Lohit Bengali</string>
+    </edit>
+  </match>
+  <match target="pattern">
+    <test name="lang" compare="contains"><string>bn</string></test>
+    <test qual="any" name="family"><string>FreeSans</string></test>
+    <edit name="family" mode="assign" binding="strong">
+      <string>Noto Sans Bengali</string>
+      <string>Kalpurush</string>
+      <string>Lohit Bengali</string>
+    </edit>
+  </match>
 </fontconfig>
 EOF
+  fi
   if command -v fc-cache >/dev/null 2>&1; then
     fc-cache -f >/dev/null 2>&1 || true
   fi
