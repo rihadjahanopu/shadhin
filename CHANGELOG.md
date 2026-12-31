@@ -2,6 +2,35 @@
 
 All notable changes to Shadhin will be documented in this file.
 
+## [0.3.0] - 2026-12-31
+
+### Added
+
+- **Sylheti Phonetic (`ꠍꠤꠟꠐꠤ ꠘꠣꠉꠞꠤ`, Unicode `U+A800..=U+A82C`) Layout & Lexicon (`core/bangla-core`, `core/bangla-dict-builder`, `core/bangla-ffi`, `platforms/*`)**:
+  - Added Avro-aligned `LayoutKind::SylhetiPhonetic = 7` (`BANGLA_LAYOUT_SYLHETI_PHONETIC = 7` in byte-identical `bangla_core.h`), `SylotiTransliterator`, `bengali_to_syloti()` script converter, `is_valid_syloti_word()`, and a **63-entry** conjunct (`Juktakhor`) catalog including historic `ꠞ꠆ꠟ`.
+  - Added `--convert-bn-to-syloti` in `bangla-dict-builder` and generated `data/syloti_words.tsv` + `data/syloti_seed.fst` (`SYFST001`, **95,355** unique entries from converted `CC0-1.0` `data/bn_words.tsv` + clean-room `data/syloti_core_words.tsv`), loaded lazily via `OnceLock` (`Dict::embedded_syloti()`).
+  - Supports inherent `o` vs explicit `O` (`ꠧ`), diphthongs (`oi`/`OI` → `ꠂ`, `ou`/`OU` → `ꠧꠃ`), joining Hasanta `꠆` (`U+A806`, auto & `,,`) vs pure vowel killer `꠬` (`U+A82C`, `` ` `` / `t```), `s`/`sh`/`S` → `ꠡ` with authentic `ꠍ` `#2+` alternates (`Literal-First` default + `Smart Dictionary`), live URL/email pass-through, Bengali/ASCII digits (`০–৯` / `0–9` per Unicode 16/17), and `U+A830..=U+A839` fraction hints / `U+A828..=U+A82B` poetry marks in the Layout Viewer (`F9`).
+  - Wired across Windows TSF (DirectWrite `"Noto Sans Syloti Nagri"` detection), Linux IBus (`shadhin-sylheti`, label `সি`) & Fcitx5, macOS IMK, Tray, Floating Top Bar, `Settings → General` / `Interface` / `Phonetic` / `Tools` (live `Bengali -> Syloti Nagri Converter`), and `Layout Viewer`.
+- **Google `Noto Sans Syloti Nagri` (`SIL OFL 1.1`) Auto-Install & GUI Repair (`data/fonts/`, `platforms/bangla-gui-support/src/font_installer.rs`, installers)**:
+  - Bundled verified `NotoSansSylotiNagri-Regular.ttf` (`67,252 B`, `SHA-256: 86125713777b45f80ea7f08abe9cc02e2e25cf9a475f8c7e15d29180ab980571`) across Windows Inno Setup & WiX MSI, macOS PKG, Linux RPM/Arch/tarball, and `Makefile`, plus one-click offline-first per-user install/repair inside the GUI with pinned SHA-256 HTTPS fallback.
+- **Auto-Synced Sylheti Phonetic README Learning Guide & Dual-Theme SVGs (`README.md`, `scripts/sync_readme.py`, `data/assets/`)**:
+  - Extended `scripts/sync_readme.py` to generate dual-theme `sylheti-keymap-dark.svg` / `sylheti-keymap-light.svg` diagrams and auto-verified keymap, 63-conjunct, and 12-drill collapsible reference tables; updated `README.bn.md` layout count to `8`.
+
+### Performance
+
+- **Cross-Platform Zero-Delay Autostart & Async Subprocess-Free Font Probe (`platforms/bangla-gui-support`, `platforms/bangla-gui`, `platforms/windows-tsf`, `packaging/*`)**:
+  - **Windows:** Switched autostart from the throttled `HKCU\...\Run` queue to a non-admin per-user Task Scheduler `AtLogOn` task (**`Shadhin Tray`**, `PT0S` delay, `Priority=5`, `InteractiveToken`, `LeastPrivilege`, no `RestartOnFailure`), cleaning legacy `Run` entries on success and falling back automatically to `HKCU\...\Run` if Task Scheduler is blocked by policy. Synced across `autostart.rs`, `install-tsf.ps1`, `Shadhin.iss`, `Shadhin.wxs`, and `windows-activate.ps1`.
+  - **Linux:** Added `StartupNotify=false`, `X-GNOME-Autostart-Delay=0`, `X-MATE-Autostart-Delay=0`, `X-KDE-autostart-phase=2`, and `X-LXQt-Need-Tray=true` across `autostart.rs`, `PKGBUILD`, and `tarball-install.sh`.
+  - **macOS:** Added `ProcessType = Interactive`, `LimitLoadToSessionType = Aqua`, and `AbandonProcessGroup = true` (without `KeepAlive`) to `LaunchAgents` in `autostart.rs` and `package-macos-pkg.sh`.
+  - **Zero-Subprocess Boot:** Replaced synchronous `reg.exe query` in `font_installer.rs` with native Win32 `RegGetValueW`, added an `800 ms` bounded timeout to Linux `fc-list`, and moved `detect_syloti_font()` off `AppState::bootstrap()` onto a background thread (`SylotiFontInstallState::Checking`).
+  - Added `autostart_backend` reporting to `shadhin --doctor` (`summary` & `--json`) and `windows-activate.ps1 -Doctor`.
+
+### Security
+
+- **Patched `zbus` & `zvariant` Advisories (`Cargo.lock`, `.cargo/audit.toml`, `deny.toml`)**:
+  - Upgraded `zbus` `5.19.0` → **`5.19.2`** and `6.9.0` → **`6.11.1`**, and `zvariant` `5.15.1` → **`5.15.2`** (plus `zbus_macros`, `zbus_utils 6.2.2`, `zocket 0.3.0`, `zruntime 0.3.1`, `zvariant_utils 4.2.1`), resolving **`RUSTSEC-2026-0740`**, **`RUSTSEC-2026-0741`**, and **`RUSTSEC-2026-0724`**.
+  - Removed the now-resolved temporary `RUSTSEC-2026-0724` ignore entry from `.cargo/audit.toml` and `deny.toml`.
+
 ## [0.2.0] - 2026-12-28
 
 ### Added
