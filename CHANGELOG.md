@@ -2,6 +2,34 @@
 
 All notable changes to Shadhin will be documented in this file.
 
+## [0.4.0] - 2026-12-31
+
+### Added
+
+- **Realtime Streaming Bengali Voice Typing (`core/bangla-core`, `engine/bangla-voice`, `platforms/*`)**:
+  - Added `StreamingKaldiFbank` (`O(new_samples)` incremental log-Mel extraction matching batch extraction within `< 1e-4`) and stateful `StreamingZipformerState` with non-mutating `peek_streaming_tail()`, replacing `O(N²)` full re-decodes from `t = 0`.
+  - Tuned mode-aware low-latency VAD (`partial_emit_ms`: `180 ms` `FastStreaming`, `220 ms` `Balanced`, `260 ms` `Strict99`; `min_speech_ms`: `120–180 ms`; `endpoint_silence_ms`: `380–560 ms`) and immediate `TrailingSilence` partial flushing so single short words appear live before silence finishes.
+  - Added `HallucinationGuard::evaluate_provisional()` (keeping silence, repetition-loop, phantom-phrase, and script-purity blocks active while showing live underlined `Preedit` text), removed the `3.5 s` partial cutoff for incremental backends, and added Google-style Local-Agreement prefix commits (`voice.realtime_word_commit`, default `true`) holding back spoken-command words for final processing.
+  - Shrunk `VoiceResampler` chunk hop (`40 ms` → `~16 ms`), routed `AudioCaptureHandle::take_receiver()` straight into `shadhin-voice-worker`, coalesced superseded `Preedit` IPC frames, tightened Windows TSF (`25 ms`) and Wayland (`20 ms`) poll intervals, added the `Realtime Word-by-Word Commit` toggle + `First Word: XX ms` telemetry in **Settings → Voice**, and switched Top Bar live previews to show the trailing `30` characters.
+- **Bundled Standalone `SIL OFL` Font Pack & Settings Font Studio (`data/fonts/`, `platforms/bangla-gui-support`, `platforms/bangla-gui`, installers)**:
+  - Shipped standalone verified TTFs outside Rust binaries (`0 B` binary impact) across Windows Inno Setup & WiX MSI, macOS PKG, Linux RPM/tarball/Flatpak/Snap, and `Makefile`: `NotoSansBengali-Regular.ttf` (`200,048 B`), `NotoSansBengali-Bold.ttf` (`209,084 B`), `Kalpurush.ttf` (`314,592 B`, RFN: `Kalpurush`), and `NotoSansSylotiNagri-Regular.ttf` (`67,252 B`) with full `OFL-*.txt` notices in `THIRD_PARTY_NOTICES.md`.
+  - Refactored `font_installer.rs` into a unified `FontId` / `FontAsset` / `FONT_CATALOG` engine with single-batch `fc-cache -f` / `WM_FONTCHANGE` refreshes, added `bengali_noto_installed` and `kalpurush_installed` to `shadhin --doctor`, and upgraded **Settings → Interface** with live Regular/Bold previews, `Install Missing (N)` / `Repair All`, and one-click `Use as UI` switching.
+- **`About Shadhin` Popup Dialog (`platforms/bangla-gui/src/about_dialog.rs`)**:
+  - Added a centered, draggable, theme-aware modal popup (`520 × 410 px`) with the full-color Shadhin logo, `About` / `Contributors` / `Models & Fonts` tabs, live version, GPU renderer info, GitHub links, `Copy Info`, and `OK` (`Esc`/`Enter` to close), accessible from the System Tray, Settings sidebar, and Output & Diagnostics tab.
+
+### Fixed
+
+- **Windows TSF Voice Caret Placement (`platforms/windows-tsf/src/com.rs`)**:
+  - Fixed `VoiceIpcOp::Preedit` hardcoding `cursor_chars: 0` via `voice_frame_to_engine_action()`, placing the caret at `text.chars().count()` so the cursor stays at the end of live dictated text and Windows 11 Notepad / RichEdit inline replacement stays aligned.
+- **Syloti Nagri → Bengali Suggestion Isolation (`core/bangla-core`)**:
+  - Added `contains_syloti_nagri()` (`U+A800..=U+A82F`) guards across `is_learnable_token()`, `commit_chosen_token()`, `record_committed_word_with_weight()`, `record_external_sentence()`, `record_recent_pick()`, `apply_layout_change()`, `predict.rs`, and `engine/mod.rs` so Syloti Nagri or mixed-script tokens never leak into Bengali suggestions or `learned_cache.bin`.
+- **Deepin OS / Qt Editor Bengali Conjunct Rendering (`packaging/linux/99-shadhin-bengali.conf`, `platforms/linux-fcitx5`, `doctor.rs`, installers)**:
+  - Added `lang=bn`-scoped Fontconfig policy prioritizing `Noto Sans Bengali` (and `Noto Serif Bengali` → `Kalpurush` for `serif`) while overriding GNU FreeFont (`FreeMono`/`FreeSans`/`FreeSerif`), added `fonts-noto-core` / `fcitx5-frontend-qt5/qt6` package recommendations, `doctor.rs` FreeFont conflict detection, opt-in `SHADHIN_FCITX5_EXTERNAL_PREEDIT=1`, and fixed an unbound `$CFG` bug in `tarball-install.sh` (`MODE="system"`).
+- **OS Autostart Self-Healing Across Upgrades (`platforms/bangla-gui-support`, `platforms/bangla-gui`, installers)**:
+  - Reconciled OS startup automatically from `settings.ini`, added `-AutostartMode RespectConfig|Enable|Disable` in `install-tsf.ps1`, `USERNAME`-only Task Scheduler fallback, and `HKCU Run` cleanup strictly after Task Scheduler creation succeeds; respected `run_at_startup=false` across Inno Setup, WiX, Linux tarball, and macOS PKG installers.
+- **PowerShell CI Lint (`platforms/windows-tsf/scripts/install-tsf.ps1`)**:
+  - Added `[CmdletBinding(SupportsShouldProcess = $true)]` and `$PSCmdlet.ShouldProcess(...)` to `Set-ConfiguredRunAtStartup` to satisfy `PSScriptAnalyzer` (`PSUseShouldProcessForStateChangingFunctions`).
+
 ## [0.3.0] - 2026-12-31
 
 ### Added
