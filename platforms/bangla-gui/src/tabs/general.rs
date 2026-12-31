@@ -6,6 +6,7 @@ use crate::self_update::UpdateState;
 use crate::ui_widgets::{
     action_button, info_banner, pill_chip, radio_row, section_card, toggle_row,
 };
+use bangla_gui_support::font_installer::FontId;
 use bangla_gui_support::theme::ThemePalette;
 
 pub fn render_general_tab(
@@ -231,7 +232,7 @@ pub fn render_general_tab(
         ));
     }
 
-    let syl_font_state = state.read(cx).syloti_font_state.clone();
+    let syl_font_state = state.read(cx).font_state(FontId::SylotiNagri).clone();
     let (syl_font_btn, syl_font_primary, syl_font_desc) = match &syl_font_state {
         SylotiFontInstallState::Checking => (
             "Checking...",

@@ -37,8 +37,8 @@ use crate::utility_window::{
 };
 use bangla_gui_support::autostart::apply_run_at_startup;
 use bangla_gui_support::font_installer::{
-    MAX_FONT_BYTES, SYLOTI_FONT_FILENAME, SYLOTI_FONT_SHA256, SYLOTI_FONT_URL, SylotiFontStatus,
-    detect_syloti_font, find_bundled_syloti_font, install_font_file_for_user,
+    FONT_CATALOG, FontId, FontStatus, MAX_FONT_BYTES, detect_all_fonts, finalize_font_batch,
+    find_bundled_font, font_asset, stage_font_for_user,
 };
 use bangla_gui_support::gpu_surface::{ShadhinShaderSurface, WgpuAdapterSummary};
 use bangla_gui_support::logo::shadhin_window_icon_64;
@@ -187,7 +187,7 @@ pub enum VoiceLoadState {
     Failed(String),
 }
 
-/// Tracks detection and offline-first install progress for `Noto Sans Syloti Nagri`.
+/// Tracks detection and offline-first install progress for bundled `SIL OFL` fonts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SylotiFontInstallState {
     Checking,
@@ -196,6 +196,8 @@ pub enum SylotiFontInstallState {
     Installed,
     Error(String),
 }
+
+type FontInstallResult = (Vec<FontId>, Result<Vec<PathBuf>, String>);
 
 /// Shared application state synchronized across Settings, Top Bar, Layout Viewer, and Tray.
 pub struct AppState {
@@ -258,9 +260,9 @@ pub struct AppState {
     pub update_banner_dismissed: bool,
     pub update_rx: Option<mpsc::Receiver<UpdateEvent>>,
     pub auto_update_check_done: bool,
-    pub syloti_font_state: SylotiFontInstallState,
-    syloti_font_rx: Option<mpsc::Receiver<Result<PathBuf, String>>>,
-    syloti_font_probe_rx: Option<mpsc::Receiver<SylotiFontStatus>>,
+    pub font_states: [SylotiFontInstallState; 4],
+    font_install_rx: Option<mpsc::Receiver<FontInstallResult>>,
+    font_probe_rx: Option<mpsc::Receiver<Vec<(FontId, FontStatus)>>>,
     syloti_font_probe_started: bool,
     pub toast_window: Option<WindowHandle<ToastWindow>>,
     pub toast_payload: Option<ToastPayload>,
@@ -355,9 +357,14 @@ impl AppState {
             update_banner_dismissed: false,
             update_rx: None,
             auto_update_check_done: false,
-            syloti_font_state: SylotiFontInstallState::Checking,
-            syloti_font_rx: None,
-            syloti_font_probe_rx: None,
+            font_states: [
+                SylotiFontInstallState::Checking,
+                SylotiFontInstallState::Checking,
+                SylotiFontInstallState::Checking,
+                SylotiFontInstallState::Checking,
+            ],
+            font_install_rx: None,
+            font_probe_rx: None,
             syloti_font_probe_started: false,
             toast_window: None,
             toast_payload: None,
@@ -391,26 +398,87 @@ impl AppState {
             });
     }
 
-    /// Detects `Noto Sans Syloti Nagri` off the UI thread once after the tray icon is visible
-    /// so startup never blocks on fontconfig (`fc-list`) or registry/filesystem checks.
-    pub fn ensure_syloti_font_probe(&mut self) {
-        if self.syloti_font_probe_started
-            || !matches!(self.syloti_font_state, SylotiFontInstallState::Checking)
+    /// Returns the live install/probe state for a single font in Shadhin's font pack.
+    pub fn font_state(&self, id: FontId) -> &SylotiFontInstallState {
+        let idx = match id {
+            FontId::BengaliSansRegular => 0,
+            FontId::BengaliSansBold => 1,
+            FontId::Kalpurush => 2,
+            FontId::SylotiNagri => 3,
+        };
+        &self.font_states[idx]
+    }
+
+    fn font_state_mut(&mut self, id: FontId) -> &mut SylotiFontInstallState {
+        let idx = match id {
+            FontId::BengaliSansRegular => 0,
+            FontId::BengaliSansBold => 1,
+            FontId::Kalpurush => 2,
+            FontId::SylotiNagri => 3,
+        };
+        &mut self.font_states[idx]
+    }
+
+    /// Returns combined status for `Noto Sans Bengali` (Regular + Bold).
+    pub fn bengali_noto_font_state(&self) -> SylotiFontInstallState {
+        let reg = self.font_state(FontId::BengaliSansRegular);
+        let bold = self.font_state(FontId::BengaliSansBold);
+        if matches!(reg, SylotiFontInstallState::Installing)
+            || matches!(bold, SylotiFontInstallState::Installing)
         {
+            SylotiFontInstallState::Installing
+        } else if matches!(reg, SylotiFontInstallState::Checking)
+            && matches!(bold, SylotiFontInstallState::Checking)
+        {
+            SylotiFontInstallState::Checking
+        } else if matches!(reg, SylotiFontInstallState::Installed)
+            && matches!(bold, SylotiFontInstallState::Installed)
+        {
+            SylotiFontInstallState::Installed
+        } else if let SylotiFontInstallState::Error(e) = reg {
+            SylotiFontInstallState::Error(e.clone())
+        } else if let SylotiFontInstallState::Error(e) = bold {
+            SylotiFontInstallState::Error(e.clone())
+        } else {
+            SylotiFontInstallState::Missing
+        }
+    }
+
+    /// Lists all catalog font IDs currently marked `Missing` or `Error`.
+    pub fn missing_font_ids(&self) -> Vec<FontId> {
+        FontId::ALL
+            .into_iter()
+            .filter(|&id| {
+                matches!(
+                    self.font_state(id),
+                    SylotiFontInstallState::Missing | SylotiFontInstallState::Error(_)
+                )
+            })
+            .collect()
+    }
+
+    /// Detects all bundled fonts (`Noto Sans Bengali`, `Kalpurush`, `Noto Sans Syloti Nagri`)
+    /// off the UI thread once after the tray icon is visible so startup stays instant.
+    pub fn ensure_syloti_font_probe(&mut self) {
+        if self.syloti_font_probe_started {
             return;
         }
         self.syloti_font_probe_started = true;
         let (tx, rx) = mpsc::channel();
-        self.syloti_font_probe_rx = Some(rx);
+        self.font_probe_rx = Some(rx);
         if std::thread::Builder::new()
             .name("shadhin-font-probe".to_owned())
             .spawn(move || {
-                let _ = tx.send(detect_syloti_font());
+                let _ = tx.send(detect_all_fonts());
             })
             .is_err()
         {
-            self.syloti_font_probe_rx = None;
-            self.syloti_font_state = SylotiFontInstallState::Missing;
+            self.font_probe_rx = None;
+            for st in &mut self.font_states {
+                if matches!(st, SylotiFontInstallState::Checking) {
+                    *st = SylotiFontInstallState::Missing;
+                }
+            }
         }
     }
 
@@ -1201,52 +1269,69 @@ impl AppState {
             self.toggle_voice_listening(cx);
         }
 
-        if let Some(rx) = self.syloti_font_probe_rx.as_ref() {
+        if let Some(rx) = self.font_probe_rx.as_ref() {
             match rx.try_recv() {
-                Ok(status) => {
-                    self.syloti_font_probe_rx = None;
-                    if matches!(self.syloti_font_state, SylotiFontInstallState::Checking) {
-                        self.syloti_font_state = if status.is_installed() {
-                            SylotiFontInstallState::Installed
-                        } else {
-                            SylotiFontInstallState::Missing
-                        };
-                        changed = true;
+                Ok(results) => {
+                    self.font_probe_rx = None;
+                    for (id, status) in results {
+                        let slot = self.font_state_mut(id);
+                        if matches!(slot, SylotiFontInstallState::Checking) {
+                            *slot = if status.is_installed() {
+                                SylotiFontInstallState::Installed
+                            } else {
+                                SylotiFontInstallState::Missing
+                            };
+                            changed = true;
+                        }
                     }
                 }
                 Err(mpsc::TryRecvError::Disconnected) => {
-                    self.syloti_font_probe_rx = None;
-                    if matches!(self.syloti_font_state, SylotiFontInstallState::Checking) {
-                        self.syloti_font_state = SylotiFontInstallState::Missing;
-                        changed = true;
+                    self.font_probe_rx = None;
+                    for slot in &mut self.font_states {
+                        if matches!(slot, SylotiFontInstallState::Checking) {
+                            *slot = SylotiFontInstallState::Missing;
+                            changed = true;
+                        }
                     }
                 }
                 Err(mpsc::TryRecvError::Empty) => {}
             }
         }
 
-        if let Some(rx) = self.syloti_font_rx.as_ref() {
+        if let Some(rx) = self.font_install_rx.as_ref() {
             match rx.try_recv() {
-                Ok(Ok(path)) => {
-                    self.syloti_font_rx = None;
-                    self.syloti_font_state = SylotiFontInstallState::Installed;
-                    self.status_message = Some(format!(
-                        "Installed Noto Sans Syloti Nagri ({}) — Syloti Nagri glyphs ready!",
-                        path.display()
-                    ));
+                Ok((ids, Ok(paths))) => {
+                    self.font_install_rx = None;
+                    for id in &ids {
+                        *self.font_state_mut(*id) = SylotiFontInstallState::Installed;
+                    }
+                    self.status_message = Some(if paths.len() == 1 {
+                        format!("Installed font ({}) — ready to use!", paths[0].display())
+                    } else {
+                        format!(
+                            "Installed/repaired {} fonts from Shadhin OFL pack — ready to use!",
+                            paths.len()
+                        )
+                    });
                     changed = true;
                 }
-                Ok(Err(err)) => {
-                    self.syloti_font_rx = None;
-                    self.syloti_font_state = SylotiFontInstallState::Error(err.clone());
-                    self.status_message = Some(format!("Syloti font install failed: {err}"));
+                Ok((ids, Err(err))) => {
+                    self.font_install_rx = None;
+                    for id in &ids {
+                        *self.font_state_mut(*id) = SylotiFontInstallState::Error(err.clone());
+                    }
+                    self.status_message = Some(format!("Font install failed: {err}"));
                     changed = true;
                 }
                 Err(mpsc::TryRecvError::Disconnected) => {
-                    self.syloti_font_rx = None;
-                    self.syloti_font_state = SylotiFontInstallState::Error(
-                        "Install task stopped unexpectedly.".to_owned(),
-                    );
+                    self.font_install_rx = None;
+                    for slot in &mut self.font_states {
+                        if matches!(slot, SylotiFontInstallState::Installing) {
+                            *slot = SylotiFontInstallState::Error(
+                                "Install task stopped unexpectedly.".to_owned(),
+                            );
+                        }
+                    }
                     changed = true;
                 }
                 Err(mpsc::TryRecvError::Empty) => {}
@@ -1413,8 +1498,8 @@ impl AppState {
             || self.update_rx.is_some()
             || self.voice_load_rx.is_some()
             || self.voice_download_rx.is_some()
-            || self.syloti_font_rx.is_some()
-            || self.syloti_font_probe_rx.is_some()
+            || self.font_install_rx.is_some()
+            || self.font_probe_rx.is_some()
             || self.gpu_info_rx.is_some()
             || self.voice_devices_rx.is_some()
     }
@@ -1434,42 +1519,84 @@ impl AppState {
         self.top_bar_pos_save_due = Some(Instant::now() + Duration::from_millis(450));
     }
 
-    /// Installs or repairs `Noto Sans Syloti Nagri` (`SIL OFL 1.1`) per-user without admin.
-    /// Copies from bundled `fonts/` offline first; falls back to pinned-SHA-256 HTTPS download
-    /// strictly on explicit user trigger.
-    pub fn install_syloti_font(&mut self, cx: &mut Context<Self>) {
-        if matches!(self.syloti_font_state, SylotiFontInstallState::Installing) {
+    /// Installs or repairs one or more fonts from Shadhin's `SIL OFL` pack per-user without admin.
+    /// Copies from bundled `data/fonts/` offline first; falls back to pinned-SHA-256 HTTPS download
+    /// strictly on explicit user trigger, refreshing OS font caches once per batch.
+    pub fn install_fonts(&mut self, ids: Vec<FontId>, cx: &mut Context<Self>) {
+        if ids.is_empty() || self.font_install_rx.is_some() {
             return;
         }
-        self.syloti_font_state = SylotiFontInstallState::Installing;
-        self.status_message = Some("Installing Noto Sans Syloti Nagri font...".to_owned());
+        for &id in &ids {
+            *self.font_state_mut(id) = SylotiFontInstallState::Installing;
+        }
+        self.status_message = Some(if ids.len() == 1 {
+            format!("Installing {}...", font_asset(ids[0]).display_name)
+        } else {
+            format!("Installing {} fonts from Shadhin OFL pack...", ids.len())
+        });
         let (tx, rx) = mpsc::channel();
-        self.syloti_font_rx = Some(rx);
-        std::thread::Builder::new()
-            .name("shadhin-syloti-font".to_owned())
+        self.font_install_rx = Some(rx);
+        let thread_ids = ids.clone();
+        if std::thread::Builder::new()
+            .name("shadhin-font-install".to_owned())
             .spawn(move || {
-                let res = (|| -> Result<PathBuf, String> {
-                    if let Some(bundled) = find_bundled_syloti_font() {
-                        return install_font_file_for_user(&bundled);
-                    }
-                    let tmp = std::env::temp_dir().join(format!(
-                        "shadhin-{}-{SYLOTI_FONT_FILENAME}",
-                        std::process::id()
-                    ));
-                    fetch_url_to_file(SYLOTI_FONT_URL, &tmp, MAX_FONT_BYTES)
-                        .map_err(|e| e.to_string())?;
-                    if let Err(err) = verify_file_sha256(&tmp, SYLOTI_FONT_SHA256) {
+                let res = (|| -> Result<Vec<PathBuf>, String> {
+                    let mut installed = Vec::with_capacity(thread_ids.len());
+                    for id in &thread_ids {
+                        let asset = font_asset(*id);
+                        if let Some(bundled) = find_bundled_font(asset) {
+                            installed.push(stage_font_for_user(asset, &bundled)?);
+                            continue;
+                        }
+                        let tmp = std::env::temp_dir().join(format!(
+                            "shadhin-{}-{}",
+                            std::process::id(),
+                            asset.filename
+                        ));
+                        fetch_url_to_file(asset.url, &tmp, MAX_FONT_BYTES)
+                            .map_err(|e| format!("{}: {e}", asset.display_name))?;
+                        if let Err(err) = verify_file_sha256(&tmp, asset.sha256) {
+                            let _ = std::fs::remove_file(&tmp);
+                            return Err(format!(
+                                "{} checksum verification failed: {err}",
+                                asset.display_name
+                            ));
+                        }
+                        let staged = stage_font_for_user(asset, &tmp);
                         let _ = std::fs::remove_file(&tmp);
-                        return Err(format!("Font checksum verification failed: {err}"));
+                        installed.push(staged?);
                     }
-                    let installed = install_font_file_for_user(&tmp);
-                    let _ = std::fs::remove_file(&tmp);
-                    installed
+                    finalize_font_batch(&installed)?;
+                    Ok(installed)
                 })();
-                let _ = tx.send(res);
+                let _ = tx.send((thread_ids, res));
             })
-            .ok();
+            .is_err()
+        {
+            self.font_install_rx = None;
+            for id in &ids {
+                *self.font_state_mut(*id) = SylotiFontInstallState::Error(
+                    "Unable to spawn font installer thread.".to_owned(),
+                );
+            }
+        }
         cx.notify();
+    }
+
+    /// Convenience wrapper installing or repairing `Noto Sans Syloti Nagri`.
+    pub fn install_syloti_font(&mut self, cx: &mut Context<Self>) {
+        self.install_fonts(vec![FontId::SylotiNagri], cx);
+    }
+
+    /// Installs all missing fonts in `FONT_CATALOG` (or repairs all if none are missing).
+    pub fn install_or_repair_all_fonts(&mut self, cx: &mut Context<Self>) {
+        let missing = self.missing_font_ids();
+        let targets = if missing.is_empty() {
+            FONT_CATALOG.iter().map(|a| a.id).collect()
+        } else {
+            missing
+        };
+        self.install_fonts(targets, cx);
     }
 
     pub fn run_voice_self_eval(&mut self, cx: &mut Context<Self>) {
@@ -2211,7 +2338,18 @@ mod startup_tests {
         assert!(!st.shader_compile_attempted);
         assert_eq!(st.gpu_info.backend, "Pending");
         assert!(!st.gpu_probe_started);
-        assert_eq!(st.syloti_font_state, SylotiFontInstallState::Checking);
+        assert_eq!(
+            st.font_state(FontId::BengaliSansRegular),
+            &SylotiFontInstallState::Checking
+        );
+        assert_eq!(
+            st.font_state(FontId::Kalpurush),
+            &SylotiFontInstallState::Checking
+        );
+        assert_eq!(
+            st.font_state(FontId::SylotiNagri),
+            &SylotiFontInstallState::Checking
+        );
         assert!(!st.syloti_font_probe_started);
         assert!(!st.needs_fast_poll());
 

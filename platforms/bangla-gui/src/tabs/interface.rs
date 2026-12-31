@@ -6,6 +6,7 @@ use crate::text_field::{TextField, render_text_field};
 use crate::ui_widgets::{
     action_button, numeric_stepper, pill_chip, radio_row, section_card, toggle_row,
 };
+use bangla_gui_support::font_installer::FontId;
 use bangla_gui_support::theme::ThemePalette;
 
 pub fn render_interface_tab(
@@ -293,43 +294,91 @@ pub fn render_interface_tab(
             ))),
     );
 
-    let syl_font_state = state.read(cx).syloti_font_state.clone();
-    let syl_font_family: gpui::SharedString = draft.syloti_font.clone().into();
-    let (syl_btn_label, syl_btn_primary, syl_status_line) = match &syl_font_state {
-        SylotiFontInstallState::Checking => (
-            "Checking...",
-            false,
-            "Status: Checking Noto Sans Syloti Nagri availability...",
-        ),
-        SylotiFontInstallState::Installed => (
-            "Repair Font",
-            false,
-            "Status: Installed ✓ (Noto Sans Syloti Nagri, SIL OFL 1.1)",
-        ),
-        SylotiFontInstallState::Installing => (
-            "Installing...",
-            false,
-            "Status: Installing font per-user (no admin required)...",
-        ),
-        SylotiFontInstallState::Error(_) => (
-            "Retry Install",
-            true,
-            "Status: Last install failed — click Retry Install.",
-        ),
-        SylotiFontInstallState::Missing => (
-            "Install Font (One Click)",
-            true,
-            "Status: Not installed — click to install offline bundle or download (67 KB, SHA-256 verified).",
-        ),
+    let (noto_state, kalp_state, syl_font_state, missing_count, active_ui_font) = {
+        let s = state.read(cx);
+        (
+            s.bengali_noto_font_state(),
+            s.font_state(FontId::Kalpurush).clone(),
+            s.font_state(FontId::SylotiNagri).clone(),
+            s.missing_font_ids().len(),
+            s.draft.ui_font.clone(),
+        )
     };
-    let st_syl_install = state.clone();
+    let syl_font_family: gpui::SharedString = draft.syloti_font.clone().into();
+    let any_installing = [&noto_state, &kalp_state, &syl_font_state]
+        .iter()
+        .any(|st| matches!(st, SylotiFontInstallState::Installing));
 
-    let syloti_font_card = section_card(
-        "Syloti Nagri Font (Google Noto Sans Syloti Nagri)",
-        Some("Auto-installed by Shadhin setup packages. Use this button to install or repair on Portable/Flatpak builds."),
-        palette,
-    )
-    .child(
+    let badge_for = |st: &SylotiFontInstallState| -> (&'static str, &'static str, bool) {
+        match st {
+            SylotiFontInstallState::Checking => ("Checking...", "Checking...", false),
+            SylotiFontInstallState::Installed => ("Installed ✓", "Repair", false),
+            SylotiFontInstallState::Installing => ("Installing...", "Installing...", false),
+            SylotiFontInstallState::Error(_) => ("Install failed", "Retry", true),
+            SylotiFontInstallState::Missing => ("Not installed", "Install", true),
+        }
+    };
+
+    let (noto_status, noto_btn, noto_primary) = badge_for(&noto_state);
+    let (kalp_status, kalp_btn, kalp_primary) = badge_for(&kalp_state);
+    let (syl_status, syl_btn, syl_primary) = badge_for(&syl_font_state);
+
+    let (batch_label, batch_primary) = if any_installing {
+        ("Installing...".to_owned(), false)
+    } else if missing_count > 0 {
+        (format!("Install Missing ({missing_count})"), true)
+    } else {
+        ("Repair All".to_owned(), false)
+    };
+
+    let make_font_row = |id_prefix: &'static str,
+                         title: &'static str,
+                         subtitle: &'static str,
+                         preview_family: gpui::SharedString,
+                         preview_text: &'static str,
+                         bold_preview: bool,
+                         status_text: &'static str,
+                         btn_label: &'static str,
+                         btn_primary: bool,
+                         install_ids: Vec<FontId>,
+                         use_ui_family: Option<&'static str>| {
+        let st_install = state.clone();
+        let st_use = state.clone();
+        let ui_field_clone = ui_font_field.clone();
+        let is_active_ui = use_ui_family.is_some_and(|fam| active_ui_font == fam);
+
+        let mut actions = div().flex().flex_wrap().items_center().gap_2();
+        if let Some(fam) = use_ui_family {
+            actions = actions.child(action_button(
+                format!("{id_prefix}-use"),
+                if is_active_ui {
+                    "Active UI"
+                } else {
+                    "Use as UI"
+                },
+                is_active_ui,
+                palette,
+                move |_, _, cx| {
+                    ui_field_clone.update(cx, |f, cx| f.set_text(fam, cx));
+                    st_use.update(cx, |s, cx| {
+                        s.draft.ui_font = fam.to_owned();
+                        s.status_message = Some(format!("UI font switched to {fam}."));
+                        cx.notify();
+                    });
+                },
+            ));
+        }
+        actions = actions.child(action_button(
+            format!("{id_prefix}-install"),
+            btn_label,
+            btn_primary,
+            palette,
+            move |_, _, cx| {
+                let ids = install_ids.clone();
+                st_install.update(cx, |s, cx| s.install_fonts(ids, cx));
+            },
+        ));
+
         div()
             .w_full()
             .p_2p5()
@@ -347,30 +396,110 @@ pub fn render_interface_tab(
                     .flex()
                     .flex_col()
                     .gap_0p5()
-                    .child(
-                        div()
-                            .text_base()
-                            .font_family(syl_font_family)
-                            .text_color(palette.text_primary)
-                            .child("ꠍꠤꠟꠐꠤ ꠘꠣꠉꠞꠤ · ꠀꠝꠣꠞ ꠡꠧꠘꠣꠞ ꠛꠣꠋꠟꠣ · ২০২৬"),
-                    )
+                    .min_w_0()
                     .child(
                         div()
                             .text_xs()
                             .text_color(palette.text_secondary)
-                            .child(syl_status_line),
+                            .child(format!("{title} · {subtitle} · {status_text}")),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_3()
+                            .child(
+                                div()
+                                    .text_base()
+                                    .font_family(preview_family.clone())
+                                    .text_color(palette.text_primary)
+                                    .child(preview_text),
+                            )
+                            .when(bold_preview, |el| {
+                                el.child(
+                                    div()
+                                        .text_base()
+                                        .font_family(preview_family)
+                                        .font_weight(gpui::FontWeight::BOLD)
+                                        .text_color(palette.text_primary)
+                                        .child(preview_text),
+                                )
+                            }),
                     ),
             )
+            .child(actions)
+    };
+
+    let st_batch = state.clone();
+    let fonts_pack_card = section_card(
+        "Bengali & Syloti Fonts (Ready-to-Use SIL OFL Pack)",
+        Some("Auto-installed offline by Shadhin setup packages without overwriting existing user fonts or increasing core binary size."),
+        palette,
+    )
+    .child(
+        div()
+            .w_full()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(palette.text_secondary)
+                    .child("Use Repair All on Portable/Flatpak builds or to fix missing Linux/Deepin shaping."),
+            )
             .child(action_button(
-                "ui-syl-font-install",
-                syl_btn_label,
-                syl_btn_primary,
+                "ui-fonts-repair-all",
+                batch_label,
+                batch_primary,
                 palette,
                 move |_, _, cx| {
-                    st_syl_install.update(cx, |s, cx| s.install_syloti_font(cx));
+                    st_batch.update(cx, |s, cx| s.install_or_repair_all_fonts(cx));
                 },
             )),
-    );
+    )
+    .child(make_font_row(
+        "ui-font-noto-bn",
+        "Noto Sans Bengali",
+        "Regular + Bold · Recommended UI/Editor · 399 KB · SIL OFL 1.1",
+        "Noto Sans Bengali".into(),
+        "রাব্বি · যুক্তবর্ণ · ১২৩৪",
+        true,
+        noto_status,
+        noto_btn,
+        noto_primary,
+        vec![FontId::BengaliSansRegular, FontId::BengaliSansBold],
+        Some("Noto Sans Bengali"),
+    ))
+    .child(make_font_row(
+        "ui-font-kalpurush",
+        "Kalpurush",
+        "Classic Serif · Documents · 307 KB · SIL OFL 1.0/1.1",
+        "Kalpurush".into(),
+        "আমার সোনার বাংলা · রাব্বি",
+        false,
+        kalp_status,
+        kalp_btn,
+        kalp_primary,
+        vec![FontId::Kalpurush],
+        Some("Kalpurush"),
+    ))
+    .child(make_font_row(
+        "ui-font-syloti",
+        "Noto Sans Syloti Nagri",
+        "Syloti Nagri · U+A800-A82C · 66 KB · SIL OFL 1.1",
+        syl_font_family,
+        "ꠍꠤꠟꠐꠤ ꠘꠣꠉꠞꠤ · ০১২৩",
+        false,
+        syl_status,
+        syl_btn,
+        syl_primary,
+        vec![FontId::SylotiNagri],
+        None,
+    ));
 
     div()
         .w_full()
@@ -381,6 +510,6 @@ pub fn render_interface_tab(
         .child(theme_card)
         .child(close_card)
         .child(typo_card)
-        .child(syloti_font_card)
+        .child(fonts_pack_card)
         .into_any_element()
 }

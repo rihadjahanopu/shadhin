@@ -859,6 +859,12 @@ install: build dict ## Install/stage binaries, C FFI lib/header & IBus XML (supp
 	$(Q)if [ -f "$(FFI_SHARED_LIB)" ]; then $(INSTALL) -m 755 "$(FFI_SHARED_LIB)" "$(DESTDIR)$(LIBDIR)/libbangla_ffi.$(SHLIB_EXT)"; fi
 	$(Q)$(INSTALL) -m 644 "$(FFI_HEADER_CORE)" "$(DESTDIR)$(INCLUDEDIR)/bangla_core.h"
 	$(Q)$(INSTALL) -m 644 "$(DICT_OUT)" "$(DESTDIR)$(DATADIR)/shadhin/bn_seed.fst"
+	$(Q)$(INSTALL) -m 644 packaging/linux/99-shadhin-bengali.conf "$(DESTDIR)$(DATADIR)/shadhin/99-shadhin-bengali.conf"
+	$(Q)$(INSTALL) -m 644 data/fonts/NotoSansBengali-Regular.ttf "$(DESTDIR)$(DATADIR)/fonts/shadhin/NotoSansBengali-Regular.ttf"
+	$(Q)$(INSTALL) -m 644 data/fonts/NotoSansBengali-Bold.ttf "$(DESTDIR)$(DATADIR)/fonts/shadhin/NotoSansBengali-Bold.ttf"
+	$(Q)$(INSTALL) -m 644 data/fonts/OFL-NotoSansBengali.txt "$(DESTDIR)$(DATADIR)/fonts/shadhin/OFL-NotoSansBengali.txt"
+	$(Q)$(INSTALL) -m 644 data/fonts/Kalpurush.ttf "$(DESTDIR)$(DATADIR)/fonts/shadhin/Kalpurush.ttf"
+	$(Q)$(INSTALL) -m 644 data/fonts/OFL-Kalpurush.txt "$(DESTDIR)$(DATADIR)/fonts/shadhin/OFL-Kalpurush.txt"
 	$(Q)$(INSTALL) -m 644 data/fonts/NotoSansSylotiNagri-Regular.ttf "$(DESTDIR)$(DATADIR)/fonts/shadhin/NotoSansSylotiNagri-Regular.ttf"
 	$(Q)$(INSTALL) -m 644 data/fonts/OFL-NotoSansSylotiNagri.txt "$(DESTDIR)$(DATADIR)/fonts/shadhin/OFL-NotoSansSylotiNagri.txt"
 	$(Q)$(INSTALL) -m 644 data/icons/shadhin.svg "$(DESTDIR)$(DATADIR)/icons/hicolor/scalable/apps/shadhin.svg"
@@ -912,6 +918,7 @@ uninstall: ## Remove installed artifacts under $(DESTDIR)$(PREFIX)
 		"$(DESTDIR)$(LIBDIR)/libbangla_ffi.$(SHLIB_EXT)" \
 		"$(DESTDIR)$(INCLUDEDIR)/bangla_core.h" \
 		"$(DESTDIR)$(DATADIR)/shadhin/bn_seed.fst" \
+		"$(DESTDIR)$(DATADIR)/shadhin/99-shadhin-bengali.conf" \
 		"$(DESTDIR)$(DATADIR)/ibus/component/shadhin.xml" \
 		"$(DESTDIR)$(DATADIR)/icons/hicolor/scalable/apps/shadhin.svg" \
 		"$(DESTDIR)$(DATADIR)/icons/hicolor/scalable/status/shadhin.svg" \
@@ -949,6 +956,12 @@ dist: build dict ffi-header-check ## Stage portable cross-distro release tarball
 	if [ -f "$(FFI_SHARED_LIB)" ]; then cp "$(FFI_SHARED_LIB)" "$$stage/lib/"; fi; \
 	cp "$(FFI_HEADER_CORE)" "$$stage/include/"; \
 	cp "$(DICT_OUT)" "$$stage/share/shadhin/bn_seed.fst"; \
+	cp packaging/linux/99-shadhin-bengali.conf "$$stage/share/shadhin/99-shadhin-bengali.conf"; \
+	cp data/fonts/NotoSansBengali-Regular.ttf "$$stage/share/fonts/shadhin/NotoSansBengali-Regular.ttf"; \
+	cp data/fonts/NotoSansBengali-Bold.ttf "$$stage/share/fonts/shadhin/NotoSansBengali-Bold.ttf"; \
+	cp data/fonts/OFL-NotoSansBengali.txt "$$stage/share/fonts/shadhin/OFL-NotoSansBengali.txt"; \
+	cp data/fonts/Kalpurush.ttf "$$stage/share/fonts/shadhin/Kalpurush.ttf"; \
+	cp data/fonts/OFL-Kalpurush.txt "$$stage/share/fonts/shadhin/OFL-Kalpurush.txt"; \
 	cp data/fonts/NotoSansSylotiNagri-Regular.ttf "$$stage/share/fonts/shadhin/NotoSansSylotiNagri-Regular.ttf"; \
 	cp data/fonts/OFL-NotoSansSylotiNagri.txt "$$stage/share/fonts/shadhin/OFL-NotoSansSylotiNagri.txt"; \
 	sed "s|@SHADHIN_VERSION@|$(PROJECT_VERSION)|g" platforms/linux-ibus/data/shadhin.xml \
@@ -995,8 +1008,9 @@ deb: build dict ffi-header-check ## Build zero-setup Debian/Ubuntu/Mint/Deepin .
 	deb_out="$(DIST_DIR)/shadhin-linux-$${file_arch}.deb"; \
 	$(call log_step,Building Debian package -> $$deb_out...); \
 	rm -rf "$$stage"; \
-	mkdir -p "$$stage/DEBIAN" "$$stage/etc/xdg/autostart" "$(DIST_DIR)"; \
+	mkdir -p "$$stage/DEBIAN" "$$stage/etc/xdg/autostart" "$$stage/etc/fonts/conf.d" "$(DIST_DIR)"; \
 	$(MAKE) install DESTDIR="$$stage" PREFIX=/usr PROFILE=$(PROFILE) V=$(V); \
+	$(INSTALL) -m 644 packaging/linux/99-shadhin-bengali.conf "$$stage/etc/fonts/conf.d/99-shadhin-bengali.conf"; \
 	if [ "$(ALLOW_NO_FCITX5)" != "1" ]; then \
 		if [ ! -f "$$stage/usr/share/fcitx5/addon/shadhin.conf" ] || [ ! -f "$$stage/usr/share/fcitx5/inputmethod/shadhin.conf" ] || [ -z "$$(find "$$stage/usr" -name libshadhin.so 2>/dev/null)" ]; then \
 			$(call log_warn,Fcitx5 addon artifacts missing in deb staging! Pass ALLOW_NO_FCITX5=1 only for non-Fcitx5 builds.); \
@@ -1014,13 +1028,13 @@ deb: build dict ffi-header-check ## Build zero-setup Debian/Ubuntu/Mint/Deepin .
 	printf '[Desktop Entry]\nType=Application\nName=Shadhin\nComment=Offline Bengali Input Method & Voice\nExec=/usr/bin/shadhin --tray\nIcon=shadhin\nTerminal=false\nCategories=Utility;\nStartupWMClass=shadhin\nX-GNOME-Autostart-enabled=true\n' \
 		> "$$stage/etc/xdg/autostart/shadhin.desktop"; \
 	chmod 644 "$$stage/etc/xdg/autostart/shadhin.desktop"; \
-	printf 'Package: shadhin\nVersion: %s\nSection: utils\nPriority: optional\nArchitecture: %s\nMaintainer: Shadhin Contributors <dev@shadhin.local>\nReplaces: bangla-ime\nBreaks: bangla-ime\nProvides: bangla-ime\nDepends: libxcb1, libxkbcommon0, libxkbcommon-x11-0\nRecommends: fcitx5 | ibus\nDescription: Shadhin offline-first Bengali IME and Voice engine\n Press F12 in any application to toggle English pass-through and বাংলা.\n Supports Phonetic, Probhat, Jatiya, Smart Word-Guess Cache, and Voice.\n' \
+	printf 'Package: shadhin\nVersion: %s\nSection: utils\nPriority: optional\nArchitecture: %s\nMaintainer: Shadhin Contributors <dev@shadhin.local>\nReplaces: bangla-ime\nBreaks: bangla-ime\nProvides: bangla-ime\nDepends: libxcb1, libxkbcommon0, libxkbcommon-x11-0\nRecommends: fcitx5 | ibus, fonts-noto-core | fonts-beng | fonts-lohit-beng-bengali, fcitx5-frontend-qt5 | fcitx5-frontend-qt6\nDescription: Shadhin offline-first Bengali IME and Voice engine\n Press F12 in any application to toggle English pass-through and বাংলা.\n Supports Phonetic, Probhat, Jatiya, Smart Word-Guess Cache, and Voice.\n' \
 		"$$pkg_ver" "$$deb_arch" > "$$stage/DEBIAN/control"; \
-	printf '#!/bin/sh\nset -e\nif command -v update-desktop-database >/dev/null 2>&1; then\n  update-desktop-database -q /usr/share/applications || true\nfi\nif command -v gtk-update-icon-cache >/dev/null 2>&1; then\n  gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true\nfi\nif command -v ibus >/dev/null 2>&1; then\n  ibus write-cache --system >/dev/null 2>&1 || true\nfi\nif command -v fcitx5-remote >/dev/null 2>&1; then\n  fcitx5-remote -r >/dev/null 2>&1 || true\nfi\nif [ -x /usr/bin/shadhin-enable-input ]; then\n  /usr/bin/shadhin-enable-input --system-sessions || true\nfi\nexit 0\n' \
+	printf '#!/bin/sh\nset -e\nif command -v update-desktop-database >/dev/null 2>&1; then\n  update-desktop-database -q /usr/share/applications || true\nfi\nif command -v gtk-update-icon-cache >/dev/null 2>&1; then\n  gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true\nfi\nif command -v fc-cache >/dev/null 2>&1; then\n  fc-cache -f >/dev/null 2>&1 || true\nfi\nif command -v ibus >/dev/null 2>&1; then\n  ibus write-cache --system >/dev/null 2>&1 || true\nfi\nif command -v fcitx5-remote >/dev/null 2>&1; then\n  fcitx5-remote -r >/dev/null 2>&1 || true\nfi\nif [ -x /usr/bin/shadhin-enable-input ]; then\n  /usr/bin/shadhin-enable-input --system-sessions || true\nfi\nexit 0\n' \
 		> "$$stage/DEBIAN/postinst"; \
 	printf '#!/bin/sh\nset -e\nif [ "$$1" = "remove" ] || [ "$$1" = "deconfigure" ]; then\n  pkill -x shadhin >/dev/null 2>&1 || true\n  pkill -x bangla-wayland >/dev/null 2>&1 || true\n  pkill -x bangla-ibus >/dev/null 2>&1 || true\nfi\nexit 0\n' \
 		> "$$stage/DEBIAN/prerm"; \
-	printf '#!/bin/sh\nset -e\nif command -v update-desktop-database >/dev/null 2>&1; then\n  update-desktop-database -q /usr/share/applications || true\nfi\nif command -v gtk-update-icon-cache >/dev/null 2>&1; then\n  gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true\nfi\nif command -v ibus >/dev/null 2>&1; then\n  ibus write-cache --system >/dev/null 2>&1 || true\nfi\nif command -v fcitx5-remote >/dev/null 2>&1; then\n  fcitx5-remote -r >/dev/null 2>&1 || true\nfi\nexit 0\n' \
+	printf '#!/bin/sh\nset -e\nif command -v update-desktop-database >/dev/null 2>&1; then\n  update-desktop-database -q /usr/share/applications || true\nfi\nif command -v gtk-update-icon-cache >/dev/null 2>&1; then\n  gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true\nfi\nif command -v fc-cache >/dev/null 2>&1; then\n  fc-cache -f >/dev/null 2>&1 || true\nfi\nif command -v ibus >/dev/null 2>&1; then\n  ibus write-cache --system >/dev/null 2>&1 || true\nfi\nif command -v fcitx5-remote >/dev/null 2>&1; then\n  fcitx5-remote -r >/dev/null 2>&1 || true\nfi\nexit 0\n' \
 		> "$$stage/DEBIAN/postrm"; \
 	chmod 755 "$$stage/DEBIAN/postinst" "$$stage/DEBIAN/prerm" "$$stage/DEBIAN/postrm"; \
 	dpkg-deb --build --root-owner-group "$$stage" "$$deb_out"; \
@@ -1054,8 +1068,9 @@ rpm: build dict ffi-header-check ## Build Fedora/RHEL/openSUSE/Mageia .rpm packa
 	fi; \
 	$(call log_step,Staging RPM layout (libdir=$$rpm_libdir, fcitx5=$$with_fcitx5)...); \
 	rm -rf "$$stage" "$$rpm_top"; \
-	mkdir -p "$$stage/etc/xdg/autostart" "$$rpm_top/BUILD" "$$rpm_top/RPMS" "$$rpm_top/SOURCES" "$$rpm_top/SPECS" "$$rpm_top/SRPMS" "$(DIST_DIR)"; \
+	mkdir -p "$$stage/etc/xdg/autostart" "$$stage/etc/fonts/conf.d" "$$rpm_top/BUILD" "$$rpm_top/RPMS" "$$rpm_top/SOURCES" "$$rpm_top/SPECS" "$$rpm_top/SRPMS" "$(DIST_DIR)"; \
 	$(MAKE) install DESTDIR="$$stage" PREFIX=/usr LIBDIR="$$rpm_libdir" PROFILE=$(PROFILE) V=$(V); \
+	$(INSTALL) -m 644 packaging/linux/99-shadhin-bengali.conf "$$stage/etc/fonts/conf.d/99-shadhin-bengali.conf"; \
 	if [ ! -x "$$stage/usr/bin/shadhin" ]; then \
 		$(call log_warn,Shadhin GUI binary missing in rpm staging!); \
 		exit 1; \

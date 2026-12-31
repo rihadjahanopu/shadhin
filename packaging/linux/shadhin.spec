@@ -16,6 +16,7 @@ Requires:       libxkbcommon0
 Requires:       libxkbcommon-x11-0
 Requires:       hicolor-icon-theme
 Recommends:     fcitx5
+Recommends:     noto-sans-bengali-fonts
 Suggests:       ibus
 %else
 Requires:       libxcb
@@ -23,6 +24,7 @@ Requires:       libxkbcommon
 Requires:       libxkbcommon-x11
 Requires:       hicolor-icon-theme
 Recommends:     fcitx5
+Recommends:     google-noto-sans-bengali-fonts
 Suggests:       ibus
 %endif
 
@@ -56,6 +58,12 @@ cp -a %{_stage_dir}/. %{buildroot}/
 %{_libdir}/libbangla_ffi.so
 %{_includedir}/bangla_core.h
 %{_datadir}/shadhin/bn_seed.fst
+%{_datadir}/shadhin/99-shadhin-bengali.conf
+%{_datadir}/fonts/shadhin/NotoSansBengali-Regular.ttf
+%{_datadir}/fonts/shadhin/NotoSansBengali-Bold.ttf
+%{_datadir}/fonts/shadhin/OFL-NotoSansBengali.txt
+%{_datadir}/fonts/shadhin/Kalpurush.ttf
+%{_datadir}/fonts/shadhin/OFL-Kalpurush.txt
 %{_datadir}/fonts/shadhin/NotoSansSylotiNagri-Regular.ttf
 %{_datadir}/fonts/shadhin/OFL-NotoSansSylotiNagri.txt
 %{_datadir}/ibus/component/shadhin.xml
@@ -64,6 +72,7 @@ cp -a %{_stage_dir}/. %{buildroot}/
 %{_datadir}/icons/hicolor/scalable/status/shadhin.svg
 %{_datadir}/icons/hicolor/scalable/apps/fcitx-shadhin.svg
 %{_datadir}/pixmaps/shadhin.svg
+%config(noreplace) /etc/fonts/conf.d/99-shadhin-bengali.conf
 %config(noreplace) /etc/xdg/autostart/shadhin.desktop
 %config(noreplace) /etc/xdg/autostart/shadhin-setup.desktop
 %if 0%{?_with_fcitx5}
@@ -80,7 +89,7 @@ if command -v gtk-update-icon-cache >/dev/null 2>&1; then
   gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor >/dev/null 2>&1 || true
 fi
 if command -v fc-cache >/dev/null 2>&1; then
-  fc-cache -f /usr/share/fonts/shadhin >/dev/null 2>&1 || true
+  fc-cache -f >/dev/null 2>&1 || true
 fi
 if command -v ibus >/dev/null 2>&1; then
   ibus write-cache --system >/dev/null 2>&1 || true
@@ -109,7 +118,7 @@ if command -v gtk-update-icon-cache >/dev/null 2>&1; then
   gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor >/dev/null 2>&1 || true
 fi
 if command -v fc-cache >/dev/null 2>&1; then
-  fc-cache -f /usr/share/fonts/shadhin >/dev/null 2>&1 || true
+  fc-cache -f >/dev/null 2>&1 || true
 fi
 if command -v ibus >/dev/null 2>&1; then
   ibus write-cache --system >/dev/null 2>&1 || true

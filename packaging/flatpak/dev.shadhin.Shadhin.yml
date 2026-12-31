@@ -39,6 +39,14 @@ modules:
       - install -Dm755 target/release/bangla_voice_cli /app/bin/bangla-voice-cli
       - install -Dm755 packaging/activation/linux-activate.sh /app/bin/shadhin-activate
       - install -Dm644 target/bn_seed.fst /app/share/shadhin/bn_seed.fst
+      - install -Dm644 packaging/linux/99-shadhin-bengali.conf /app/share/shadhin/99-shadhin-bengali.conf
+      - install -Dm644 data/fonts/NotoSansBengali-Regular.ttf /app/share/fonts/shadhin/NotoSansBengali-Regular.ttf
+      - install -Dm644 data/fonts/NotoSansBengali-Bold.ttf /app/share/fonts/shadhin/NotoSansBengali-Bold.ttf
+      - install -Dm644 data/fonts/OFL-NotoSansBengali.txt /app/share/fonts/shadhin/OFL-NotoSansBengali.txt
+      - install -Dm644 data/fonts/Kalpurush.ttf /app/share/fonts/shadhin/Kalpurush.ttf
+      - install -Dm644 data/fonts/OFL-Kalpurush.txt /app/share/fonts/shadhin/OFL-Kalpurush.txt
+      - install -Dm644 data/fonts/NotoSansSylotiNagri-Regular.ttf /app/share/fonts/shadhin/NotoSansSylotiNagri-Regular.ttf
+      - install -Dm644 data/fonts/OFL-NotoSansSylotiNagri.txt /app/share/fonts/shadhin/OFL-NotoSansSylotiNagri.txt
       - install -Dm644 data/icons/shadhin.svg /app/share/icons/hicolor/scalable/apps/dev.shadhin.Shadhin.svg
     sources:
       - type: dir

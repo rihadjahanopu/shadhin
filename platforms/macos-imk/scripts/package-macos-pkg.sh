@@ -22,10 +22,16 @@ fi
 rm -rf "$PKG_STAGE" "$PKG_SCRIPTS"
 mkdir -p "$PKG_STAGE/Library/Input Methods" "$PKG_STAGE/Library/Fonts" "$PKG_SCRIPTS" "$OUT_DIR"
 cp -R "$APP_PATH" "$PKG_STAGE/Library/Input Methods/Shadhin.app"
-if [[ -f "$ROOT_DIR/data/fonts/NotoSansSylotiNagri-Regular.ttf" ]]; then
-  cp "$ROOT_DIR/data/fonts/NotoSansSylotiNagri-Regular.ttf" "$PKG_STAGE/Library/Fonts/NotoSansSylotiNagri-Regular.ttf"
-  chmod 644 "$PKG_STAGE/Library/Fonts/NotoSansSylotiNagri-Regular.ttf"
-fi
+for font_file in \
+  NotoSansBengali-Regular.ttf \
+  NotoSansBengali-Bold.ttf \
+  Kalpurush.ttf \
+  NotoSansSylotiNagri-Regular.ttf; do
+  if [[ -f "$ROOT_DIR/data/fonts/$font_file" ]]; then
+    cp "$ROOT_DIR/data/fonts/$font_file" "$PKG_STAGE/Library/Fonts/$font_file"
+    chmod 644 "$PKG_STAGE/Library/Fonts/$font_file"
+  fi
+done
 
 pick_universal_or_native() {
   local bin_name="$1"
@@ -55,6 +61,13 @@ if pick_universal_or_native "shadhin" "$GUI_STAGE/Contents/MacOS/Shadhin"; then
     cp "$ROOT_DIR/data/bn_seed.fst" "$GUI_STAGE/Contents/Resources/bn_seed.fst"
   fi
   cp "$ROOT_DIR/data/icons/shadhin.svg" "$GUI_STAGE/Contents/Resources/shadhin.svg"
+  mkdir -p "$GUI_STAGE/Contents/Resources/licenses"
+  for ofl_file in OFL-NotoSansBengali.txt OFL-Kalpurush.txt OFL-NotoSansSylotiNagri.txt; do
+    if [[ -f "$ROOT_DIR/data/fonts/$ofl_file" ]]; then
+      cp "$ROOT_DIR/data/fonts/$ofl_file" "$GUI_STAGE/Contents/Resources/licenses/$ofl_file"
+      chmod 644 "$GUI_STAGE/Contents/Resources/licenses/$ofl_file"
+    fi
+  done
   if [[ -f "$ROOT_DIR/platforms/macos-imk/Resources/Shadhin.png" ]] && command -v sips >/dev/null 2>&1; then
     sips -s format tiff "$ROOT_DIR/platforms/macos-imk/Resources/Shadhin.png" --out "$GUI_STAGE/Contents/Resources/Shadhin.tiff" >/dev/null || true
   fi

@@ -36,9 +36,19 @@ All core workspace crates (`bangla-core`, `bangla-dict-builder`, `bangla-ffi`), 
   - **License**: **CC0-1.0** (Creative Commons Public Domain Dedication).
 - **Syloti Nagri Lexicon (`data/syloti_words.tsv` -> `data/syloti_seed.fst`)**:
   - Converted deterministically from `data/bn_words.tsv` (`CC0-1.0`) via `bangla-dict-builder --convert-bn-to-syloti` and enriched with clean-room `data/syloti_core_words.tsv` (`MIT OR Apache-2.0`).
+- **Google `Noto Sans Bengali` Font Assets (`data/fonts/NotoSansBengali-Regular.ttf`, `data/fonts/NotoSansBengali-Bold.ttf`)**:
+  - Standalone static hinted TTF assets packaged strictly in OS installers and optional per-user GUI repair (**never** linked/embedded inside Rust crates or DLLs). Full license text at `data/fonts/OFL-NotoSansBengali.txt`.
+  - Source: `notofonts/noto-fonts` (`hinted/ttf/NotoSansBengali/`):
+    - `NotoSansBengali-Regular.ttf` (`200,048 B`, `SHA-256: 6300c5370cd688b0641343de4c786de6d412bb6c578d129dae75e93a0322dcab`).
+    - `NotoSansBengali-Bold.ttf` (`209,084 B`, `SHA-256: 7ad632c41ae1ac0931bfffb703470df0fd03e76bcb78f1fcd023d35fbed5ea8e`).
+  - **License**: **SIL Open Font License, Version 1.1**.
+- **`Kalpurush` Bengali Font Asset (`data/fonts/Kalpurush.ttf`)**:
+  - Unmodified classic Bengali serif font by Md. Tanbin Islam Siyam / OmicronLab, packaged strictly in OS installers and optional per-user GUI repair (**never** linked/embedded inside Rust crates or DLLs). License text at `data/fonts/OFL-Kalpurush.txt` (**Reserved Font Name: `Kalpurush`**).
+  - Source: `https://www.omicronlab.com/download/fonts/kalpurush.ttf` (`314,592 B`, `Version 0.258`, `SHA-256: 83613a03e53aad8337f2be9fb974409a23c1d99b3b4b494567ba9d156c492b01`; byte-identical across independent mirrors).
+  - **License**: **SIL Open Font License** (`nameID 13` in TTF metadata states `Version 1.0`; upstream `potasiyam/Kalpurush` `LICENSE` states `Version 1.1`).
 - **Google `Noto Sans Syloti Nagri` Font Asset (`data/fonts/NotoSansSylotiNagri-Regular.ttf`)**:
   - Standalone font asset packaged strictly in OS installers and optional per-user GUI repair (**never** linked/embedded inside Rust crates or DLLs). Full license text at `data/fonts/OFL-NotoSansSylotiNagri.txt`.
-  - Source: Google Fonts / `notofonts/syloti-nagri` (`SHA-256: 86125713777b45f80ea7f08abe9cc02e2e25cf9a475f8c7e15d29180ab980571`).
+  - Source: Google Fonts / `notofonts/syloti-nagri` (`67,252 B`, `SHA-256: 86125713777b45f80ea7f08abe9cc02e2e25cf9a475f8c7e15d29180ab980571`).
   - **License**: **SIL Open Font License, Version 1.1**.
 - **Clean-Room Offline Unicode 15.1 Emoji Catalog (`core/bangla-core/src/emoji/data.rs`)**:
   - Clean-room curated offline Unicode 15.1 codepoints with English, Bengali, and Banglish search keywords and UTS #51 Fitzpatrick skin-tone rules.

@@ -1752,6 +1752,44 @@ See [SECURITY.md](SECURITY.md) for private vulnerability reporting and [THIRD_PA
 </details>
 
 <details>
+<summary><strong>Broken Bengali conjuncts (e.g. রাব্বি) in Deepin Text Editor or Qt editors</strong></summary>
+
+Shadhin ships a standalone **ready-to-use `SIL OFL` Font Pack** across Windows, macOS, and Linux installers (**0 B added** to `shadhin.exe` / DLLs / core libraries, never overwriting existing user fonts):
+
+| Font | Role | License |
+| :--- | :--- | :--- |
+| `Noto Sans Bengali` (`Regular` + `Bold`) | Primary UI, `deepin-editor`, `monospace`/`sans-serif` `lang=bn` | `SIL OFL 1.1` |
+| `Kalpurush` | Classic serif for Word/LibreOffice & `serif:lang=bn` fallback | `SIL OFL 1.0/1.1` |
+| `Noto Sans Syloti Nagri` | Syloti Nagri script (`U+A800..=U+A82C`) | `SIL OFL 1.1` |
+
+On Portable/Flatpak builds, open **Settings → Interface → Bengali & Syloti Fonts → Repair All** to install them offline per-user.
+
+Shadhin always emits canonical Unicode NFC (`রাব্বি` = `U+09B0 U+09BE U+09AC U+09CD U+09AC U+09BF`, zero stray ZWJ/ZWNJ). If conjuncts such as `ব্ব` still split inside `deepin-editor`, Kate, or other Qt `QPlainTextEdit` editors:
+
+1. Check which Bengali fallback font Fontconfig resolves for `monospace`:
+
+   ```bash
+   fc-match monospace:lang=bn
+   fc-match sans-serif:lang=bn
+   ```
+
+2. Install OpenType-complete Bengali fonts and Qt Fcitx5 frontends (Debian / Deepin / Ubuntu):
+
+   ```bash
+   sudo apt update && sudo apt install -y fonts-noto-core fcitx5-frontend-qt5 fcitx5-frontend-qt6
+   ```
+
+3. Install [`packaging/linux/99-shadhin-bengali.conf`](packaging/linux/99-shadhin-bengali.conf) into `/etc/fonts/conf.d/` (or `~/.config/fontconfig/conf.d/`) to override broken GNU FreeFont (`FreeMono`/`FreeSans`) strictly for `lang=bn`, then refresh Fontconfig:
+
+   ```bash
+   fc-cache -f -v
+   ```
+
+4. Run `shadhin --doctor` and verify `freefont_conflict=false`. *(If `রাব্বি` fixes itself only after pressing <kbd>Space</kbd> while underlined in an older Qt/DTK editor, set `SHADHIN_FCITX5_EXTERNAL_PREEDIT=1` to use Fcitx5's floating preedit panel.)*
+
+</details>
+
+<details>
 <summary><strong>Windows TSF registration or macOS packaging issues</strong></summary>
 
 - **Windows:** Run `.\platforms\windows-tsf\scripts\install-tsf.ps1` from an elevated PowerShell prompt matching your OS architecture (`x64`), then reopen target apps or sign out and back in.

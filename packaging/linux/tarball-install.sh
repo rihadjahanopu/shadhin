@@ -38,20 +38,31 @@ if [[ "$MODE" == "system" ]]; then
   install -m 644 "$HERE/share/icons/hicolor/scalable/apps/shadhin.svg" "$SHARE/icons/hicolor/scalable/apps/shadhin.svg"
   install -m 644 "$HERE/share/icons/hicolor/scalable/status/shadhin.svg" "$SHARE/icons/hicolor/scalable/status/shadhin.svg"
   install -m 644 "$HERE/share/icons/hicolor/scalable/apps/fcitx-shadhin.svg" "$SHARE/icons/hicolor/scalable/apps/fcitx-shadhin.svg"
-  if [[ -f "$HERE/share/fonts/shadhin/NotoSansSylotiNagri-Regular.ttf" ]]; then
-    install -m 644 "$HERE/share/fonts/shadhin/NotoSansSylotiNagri-Regular.ttf" "$SHARE/fonts/shadhin/NotoSansSylotiNagri-Regular.ttf"
-    install -m 644 "$HERE/share/fonts/shadhin/OFL-NotoSansSylotiNagri.txt" "$SHARE/fonts/shadhin/OFL-NotoSansSylotiNagri.txt" 2>/dev/null || true
-    if command -v fc-cache >/dev/null 2>&1; then
-      fc-cache -f "$SHARE/fonts/shadhin" >/dev/null 2>&1 || true
+  fonts_updated=0
+  for font_asset in \
+    NotoSansBengali-Regular.ttf \
+    NotoSansBengali-Bold.ttf \
+    OFL-NotoSansBengali.txt \
+    Kalpurush.ttf \
+    OFL-Kalpurush.txt \
+    NotoSansSylotiNagri-Regular.ttf \
+    OFL-NotoSansSylotiNagri.txt; do
+    if [[ -f "$HERE/share/fonts/shadhin/$font_asset" && ! -f "$SHARE/fonts/shadhin/$font_asset" ]]; then
+      install -m 644 "$HERE/share/fonts/shadhin/$font_asset" "$SHARE/fonts/shadhin/$font_asset"
+      fonts_updated=1
+    fi
+  done
+  install -m 644 "$HERE/share/pixmaps/shadhin.svg" "$SHARE/pixmaps/shadhin.svg"
+  if [[ -f "$HERE/share/shadhin/99-shadhin-bengali.conf" ]]; then
+    install -m 644 "$HERE/share/shadhin/99-shadhin-bengali.conf" "$SHARE/shadhin/99-shadhin-bengali.conf"
+    SYSCONFDIR="${SYSCONFDIR:-/etc}"
+    if [[ -d "$SYSCONFDIR/fonts/conf.d" && ! -f "$SYSCONFDIR/fonts/conf.d/99-shadhin-bengali.conf" ]]; then
+      install -m 644 "$HERE/share/shadhin/99-shadhin-bengali.conf" "$SYSCONFDIR/fonts/conf.d/99-shadhin-bengali.conf"
+      fonts_updated=1
     fi
   fi
-  install -m 644 "$HERE/share/pixmaps/shadhin.svg" "$SHARE/pixmaps/shadhin.svg"
-  if [[ -f "$HERE/share/fonts/shadhin/NotoSansSylotiNagri-Regular.ttf" ]]; then
-    install -m 644 "$HERE/share/fonts/shadhin/NotoSansSylotiNagri-Regular.ttf" "$SHARE/fonts/shadhin/NotoSansSylotiNagri-Regular.ttf"
-    install -m 644 "$HERE/share/fonts/shadhin/OFL-NotoSansSylotiNagri.txt" "$SHARE/fonts/shadhin/OFL-NotoSansSylotiNagri.txt" 2>/dev/null || true
-    if command -v fc-cache >/dev/null 2>&1; then
-      fc-cache -f "$SHARE/fonts/shadhin" >/dev/null 2>&1 || true
-    fi
+  if [[ "$fonts_updated" -eq 1 ]] && command -v fc-cache >/dev/null 2>&1; then
+    fc-cache -f >/dev/null 2>&1 || true
   fi
 
   if [[ -f "$HERE/lib/fcitx5/libshadhin.so" ]]; then
@@ -117,15 +128,33 @@ else
   fi
 
   install -m 644 "$HERE/share/shadhin/bn_seed.fst" "$SHARE/shadhin/bn_seed.fst"
+  fonts_updated=0
+  if [[ -f "$HERE/share/shadhin/99-shadhin-bengali.conf" ]]; then
+    install -m 644 "$HERE/share/shadhin/99-shadhin-bengali.conf" "$SHARE/shadhin/99-shadhin-bengali.conf"
+    mkdir -p "$CFG/fontconfig/conf.d"
+    if [[ ! -f "$CFG/fontconfig/conf.d/99-shadhin-bengali.conf" ]]; then
+      install -m 644 "$HERE/share/shadhin/99-shadhin-bengali.conf" "$CFG/fontconfig/conf.d/99-shadhin-bengali.conf"
+      fonts_updated=1
+    fi
+  fi
   install -m 644 "$HERE/share/icons/hicolor/scalable/apps/shadhin.svg" "$SHARE/icons/hicolor/scalable/apps/shadhin.svg"
   install -m 644 "$HERE/share/icons/hicolor/scalable/status/shadhin.svg" "$SHARE/icons/hicolor/scalable/status/shadhin.svg"
   install -m 644 "$HERE/share/icons/hicolor/scalable/apps/fcitx-shadhin.svg" "$SHARE/icons/hicolor/scalable/apps/fcitx-shadhin.svg"
-  if [[ -f "$HERE/share/fonts/shadhin/NotoSansSylotiNagri-Regular.ttf" ]]; then
-    install -m 644 "$HERE/share/fonts/shadhin/NotoSansSylotiNagri-Regular.ttf" "$SHARE/fonts/shadhin/NotoSansSylotiNagri-Regular.ttf"
-    install -m 644 "$HERE/share/fonts/shadhin/OFL-NotoSansSylotiNagri.txt" "$SHARE/fonts/shadhin/OFL-NotoSansSylotiNagri.txt" 2>/dev/null || true
-    if command -v fc-cache >/dev/null 2>&1; then
-      fc-cache -f "$SHARE/fonts/shadhin" >/dev/null 2>&1 || true
+  for font_asset in \
+    NotoSansBengali-Regular.ttf \
+    NotoSansBengali-Bold.ttf \
+    OFL-NotoSansBengali.txt \
+    Kalpurush.ttf \
+    OFL-Kalpurush.txt \
+    NotoSansSylotiNagri-Regular.ttf \
+    OFL-NotoSansSylotiNagri.txt; do
+    if [[ -f "$HERE/share/fonts/shadhin/$font_asset" && ! -f "$SHARE/fonts/shadhin/$font_asset" ]]; then
+      install -m 644 "$HERE/share/fonts/shadhin/$font_asset" "$SHARE/fonts/shadhin/$font_asset"
+      fonts_updated=1
     fi
+  done
+  if [[ "$fonts_updated" -eq 1 ]] && command -v fc-cache >/dev/null 2>&1; then
+    fc-cache -f >/dev/null 2>&1 || true
   fi
 
   if command -v update-desktop-database >/dev/null 2>&1; then

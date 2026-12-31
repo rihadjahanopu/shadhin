@@ -72,11 +72,31 @@
         <File Id="ShadhinSvg" Source="$(var.BuildRoot)\data\icons\shadhin.svg" />
         <File Id="InstallTsfPs1" Source="$(var.BuildRoot)\platforms\windows-tsf\scripts\install-tsf.ps1" />
         <File Id="WindowsActivatePs1" Source="$(var.BuildRoot)\packaging\activation\windows-activate.ps1" />
+        <File Id="BengaliFontOfl" Source="$(var.BuildRoot)\data\fonts\OFL-NotoSansBengali.txt" />
+        <File Id="KalpurushFontOfl" Source="$(var.BuildRoot)\data\fonts\OFL-Kalpurush.txt" />
         <File Id="SylotiFontOfl" Source="$(var.BuildRoot)\data\fonts\OFL-NotoSansSylotiNagri.txt" />
       </Component>
     </ComponentGroup>
 
     <ComponentGroup Id="ShadhinFonts" Directory="FontsFolder">
+      <Component Id="NotoSansBengaliRegularFont" Guid="C1E2B3A4-5D6E-4F70-8A9B-0C1D2E3F4A18" Permanent="yes">
+        <File Id="NotoSansBengaliRegularTtf"
+              Source="$(var.BuildRoot)\data\fonts\NotoSansBengali-Regular.ttf"
+              TrueType="yes"
+              KeyPath="yes" />
+      </Component>
+      <Component Id="NotoSansBengaliBoldFont" Guid="C1E2B3A4-5D6E-4F70-8A9B-0C1D2E3F4A19" Permanent="yes">
+        <File Id="NotoSansBengaliBoldTtf"
+              Source="$(var.BuildRoot)\data\fonts\NotoSansBengali-Bold.ttf"
+              TrueType="yes"
+              KeyPath="yes" />
+      </Component>
+      <Component Id="KalpurushFont" Guid="C1E2B3A4-5D6E-4F70-8A9B-0C1D2E3F4A20" Permanent="yes">
+        <File Id="KalpurushTtf"
+              Source="$(var.BuildRoot)\data\fonts\Kalpurush.ttf"
+              TrueType="yes"
+              KeyPath="yes" />
+      </Component>
       <Component Id="SylotiNagriFont" Guid="C1E2B3A4-5D6E-4F70-8A9B-0C1D2E3F4A17" Permanent="yes">
         <File Id="NotoSansSylotiNagriTtf"
               Source="$(var.BuildRoot)\data\fonts\NotoSansSylotiNagri-Regular.ttf"

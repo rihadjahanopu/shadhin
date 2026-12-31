@@ -8,6 +8,7 @@ use xgpui_shader::painted;
 use crate::app_state::{AppState, SylotiFontInstallState};
 use crate::text_field::{TextField, render_text_field};
 use crate::ui_widgets::{action_button, pill_chip, section_card, shadhin_svg_logo};
+use bangla_gui_support::font_installer::FontId;
 use bangla_gui_support::gpu_surface::make_gpu_paint_dynamic;
 use bangla_gui_support::theme::ThemePalette;
 
@@ -398,7 +399,7 @@ impl gpui::Render for LayoutViewerWindow {
                 st.shader_surface.clone(),
                 SharedString::from(active_font),
                 st.ui_phase,
-                st.syloti_font_state.clone(),
+                st.font_state(FontId::SylotiNagri).clone(),
             )
         };
         let deck_border = shader

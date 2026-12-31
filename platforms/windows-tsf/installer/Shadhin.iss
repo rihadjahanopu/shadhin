@@ -56,6 +56,11 @@ Source: "..\..\..\target\bn_seed.fst"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\res\shadhin.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\..\data\icons\shadhin.svg"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\scripts\install-tsf.ps1"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\..\data\fonts\NotoSansBengali-Regular.ttf"; DestDir: "{autofonts}"; FontInstall: "Noto Sans Bengali"; Flags: onlyifdoesntexist uninsneveruninstall
+Source: "..\..\..\data\fonts\NotoSansBengali-Bold.ttf"; DestDir: "{autofonts}"; FontInstall: "Noto Sans Bengali Bold"; Flags: onlyifdoesntexist uninsneveruninstall
+Source: "..\..\..\data\fonts\OFL-NotoSansBengali.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
+Source: "..\..\..\data\fonts\Kalpurush.ttf"; DestDir: "{autofonts}"; FontInstall: "Kalpurush"; Flags: onlyifdoesntexist uninsneveruninstall
+Source: "..\..\..\data\fonts\OFL-Kalpurush.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
 Source: "..\..\..\data\fonts\NotoSansSylotiNagri-Regular.ttf"; DestDir: "{autofonts}"; FontInstall: "Noto Sans Syloti Nagri"; Flags: onlyifdoesntexist uninsneveruninstall
 Source: "..\..\..\data\fonts\OFL-NotoSansSylotiNagri.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
 
