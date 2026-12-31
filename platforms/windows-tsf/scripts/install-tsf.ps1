@@ -347,8 +347,12 @@ function Get-ConfiguredRunAtStartup {
 }
 
 function Set-ConfiguredRunAtStartup {
+    [CmdletBinding(SupportsShouldProcess = $true)]
     param([Parameter(Mandatory = $true)][bool]$Enabled)
     $valStr = if ($Enabled) { "true" } else { "false" }
+    if (-not $PSCmdlet.ShouldProcess($ConfigPath, "Set run_at_startup=$valStr")) {
+        return
+    }
     try {
         if (-not (Test-Path -LiteralPath $ConfigDir)) {
             New-Item -ItemType Directory -Path $ConfigDir -Force | Out-Null
