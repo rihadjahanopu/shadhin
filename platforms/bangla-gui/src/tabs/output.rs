@@ -1,7 +1,7 @@
 use bangla_core::{LocaleVariant, OutputEncoding};
 use gpui::{AnyElement, ClipboardItem, Entity, SharedString, Window, div, prelude::*, px};
 
-use crate::app_state::AppState;
+use crate::app_state::{AppState, open_about_dialog};
 use crate::self_update::UpdateState;
 use crate::text_field::{TextField, render_text_field};
 use crate::ui_widgets::{
@@ -251,6 +251,16 @@ pub fn render_output_tab(
             .justify_end()
             .gap_2()
             .pt_1()
+            .child(action_button(
+                "out-open-about",
+                "About Shadhin...",
+                false,
+                palette,
+                {
+                    let st = state.clone();
+                    move |_, _, cx| open_about_dialog(&st, cx)
+                },
+            ))
             .child(action_button(
                 "out-check-updates",
                 out_upd_label,

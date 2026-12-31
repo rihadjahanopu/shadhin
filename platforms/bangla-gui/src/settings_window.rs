@@ -1,7 +1,9 @@
 use gpui::{AnyElement, Context, Entity, SharedString, Window, div, prelude::*, px};
 use xgpui_shader::painted;
 
-use crate::app_state::{AppState, SettingsTab, open_layout_viewer, toggle_top_bar_window};
+use crate::app_state::{
+    AppState, SettingsTab, open_about_dialog, open_layout_viewer, toggle_top_bar_window,
+};
 use crate::self_update::{UpdateState, open_url_in_browser};
 use crate::tabs;
 use crate::text_field::{TextChanged, TextField};
@@ -576,6 +578,7 @@ impl gpui::Render for SettingsWindow {
 
         let st_top = self.state.clone();
         let st_view = self.state.clone();
+        let st_about = self.state.clone();
         let sidebar = div()
             .w(px(sidebar_w))
             .flex_shrink_0()
@@ -656,6 +659,13 @@ impl gpui::Render for SettingsWindow {
                         false,
                         &palette,
                         move |_, _, cx| open_layout_viewer(&st_view, false, cx),
+                    ))
+                    .child(action_button(
+                        "sb-open-about",
+                        "About Shadhin",
+                        false,
+                        &palette,
+                        move |_, _, cx| open_about_dialog(&st_about, cx),
                     )),
             );
 

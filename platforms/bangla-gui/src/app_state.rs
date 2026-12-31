@@ -25,6 +25,7 @@ use gpui::{
     WindowHandle, WindowKind, WindowOptions, px, size,
 };
 
+use crate::about_dialog::AboutWindow;
 use crate::clipboard_mgr::ClipboardHistory;
 use crate::emoji_picker::EmojiPickerWindow;
 use crate::layout_viewer::LayoutViewerWindow;
@@ -234,6 +235,7 @@ pub struct AppState {
     top_bar_pos_save_due: Option<Instant>,
     pub layout_viewer_window: Option<WindowHandle<LayoutViewerWindow>>,
     pub emoji_picker_window: Option<WindowHandle<EmojiPickerWindow>>,
+    pub about_window: Option<WindowHandle<AboutWindow>>,
     pub emoji_prefs: EmojiPrefs,
     pub clipboard_history: ClipboardHistory,
     pub voice_pipeline: Option<VoicePipeline>,
@@ -331,6 +333,7 @@ impl AppState {
             top_bar_pos_save_due: None,
             layout_viewer_window: None,
             emoji_picker_window: None,
+            about_window: None,
             emoji_prefs,
             clipboard_history: ClipboardHistory::new(),
             voice_pipeline: None,
@@ -2266,6 +2269,51 @@ pub fn open_emoji_picker(state: &Entity<AppState>, cx: &mut App) {
     }
 }
 
+/// Opens or focuses the compact floating `About Shadhin` popup dialog (with logo, tabs, GPU info).
+pub fn open_about_dialog(state: &Entity<AppState>, cx: &mut App) {
+    state.update(cx, |st, _| {
+        st.ensure_gpu_info_probe();
+    });
+    let existing = state.read(cx).about_window;
+    if let Some(handle) = existing
+        && handle
+            .update(cx, |dialog, window, cx| {
+                window.activate_window();
+                dialog.focus_dialog(window, cx);
+            })
+            .is_ok()
+    {
+        return;
+    }
+
+    let state_clone = state.clone();
+    let opts = WindowOptions {
+        window_bounds: Some(WindowBounds::centered(size(px(520.), px(410.)), cx)),
+        kind: if cfg!(target_os = "windows") {
+            WindowKind::PopUp
+        } else if cfg!(target_os = "macos") {
+            WindowKind::Floating
+        } else {
+            WindowKind::Normal
+        },
+        app_id: Some(OVERLAY_APP_ID.to_owned()),
+        icon: shadhin_window_icon_64(),
+        titlebar: None,
+        focus: true,
+        show: true,
+        is_movable: true,
+        is_resizable: false,
+        window_decorations: Some(WindowDecorations::Client),
+        ..Default::default()
+    };
+    if let Ok(handle) = cx.open_window(opts, |window, cx| {
+        configure_floating_utility_window(window, true);
+        cx.new(|cx| AboutWindow::new(state_clone.clone(), window, cx))
+    }) {
+        state.update(cx, |st, _| st.about_window = Some(handle));
+    }
+}
+
 /// Dispatches tray click & context-menu actions smoothly inside GPUI `App`.
 pub fn handle_tray_actions(state: &Entity<AppState>, actions: Vec<TrayAction>, cx: &mut App) {
     for action in actions {
@@ -2287,9 +2335,10 @@ pub fn handle_tray_actions(state: &Entity<AppState>, actions: Vec<TrayAction>, c
             TrayAction::OpenAutoCorrectTab | TrayAction::OpenUserDictTab => {
                 open_or_focus_settings(state, Some(SettingsTab::AutoCorrect), cx);
             }
-            TrayAction::OpenOutputConverterTab | TrayAction::OpenAboutTab => {
+            TrayAction::OpenOutputConverterTab => {
                 open_or_focus_settings(state, Some(SettingsTab::GlobalOutput), cx);
             }
+            TrayAction::OpenAboutTab => open_about_dialog(state, cx),
             TrayAction::OpenVoiceTab => {
                 open_or_focus_settings(state, Some(SettingsTab::Voice), cx);
             }
