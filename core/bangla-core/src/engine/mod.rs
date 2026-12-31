@@ -25,7 +25,7 @@ use crate::predict::{
 };
 use crate::smart_cache::{current_unix_secs, SmartCache, SmartCacheStats, SMART_CACHE_FILENAME};
 use crate::snippets::{expand_snippet_placeholders, to_ascii_digits};
-use crate::syloti::SylotiTransliterator;
+use crate::syloti::{contains_syloti_nagri, SylotiTransliterator};
 use crate::voice_ipc::{
     publish_live_ime_status_full, read_live_ime_status_full, VoiceInboundCommand,
 };
@@ -536,8 +536,7 @@ impl Engine {
     pub fn apply_config(&mut self, cfg: &AppConfig) {
         let layout_changed = self.config.layout != cfg.layout;
         if layout_changed {
-            self.reset();
-            self.config.layout = cfg.layout;
+            self.apply_layout_change(cfg.layout);
         }
         let recompute_active =
             !layout_changed && self.config.layout.is_phonetic() && !self.raw_buffer.is_empty();
@@ -665,6 +664,11 @@ impl Engine {
                 matches!(c, '।' | ',' | '!' | '?' | ';' | ':' | '"' | '\'')
             });
             if !trimmed.is_empty() {
+                if contains_syloti_nagri(trimmed) {
+                    prev2.clear();
+                    prev1.clear();
+                    continue;
+                }
                 let p2 = (!prev2.is_empty()).then_some(prev2.as_str());
                 let p1 = (!prev1.is_empty()).then_some(prev1.as_str());
                 self.smart_cache.record_word(p2, p1, trimmed, 1.0, now);
@@ -905,7 +909,15 @@ impl Engine {
     }
 
     fn apply_layout_change(&mut self, layout: LayoutKind) {
+        let crosses_script = (self.config.layout == LayoutKind::SylhetiPhonetic)
+            != (layout == LayoutKind::SylhetiPhonetic);
         self.reset();
+        self.last_commit_info = None;
+        self.pending_correction_from = None;
+        if crosses_script {
+            self.prev_committed_word.clear();
+            self.prev2_committed_word.clear();
+        }
         self.config.layout = layout;
     }
 
@@ -1918,14 +1930,15 @@ impl Engine {
             }
         } else {
             None
-        };
+        }
+        .filter(|hit| !contains_syloti_nagri(hit));
 
         let prev2 =
             (!self.prev2_committed_word.is_empty()).then_some(self.prev2_committed_word.as_str());
         let prev1 =
             (!self.prev_committed_word.is_empty()).then_some(self.prev_committed_word.as_str());
 
-        let ranked = rank_scored_phonetic_candidates(ScoredGuessInput {
+        let mut ranked = rank_scored_phonetic_candidates(ScoredGuessInput {
             raw_buffer: raw_stem,
             scored_candidates: scored_cands,
             dict: &self.dict,
@@ -1941,10 +1954,16 @@ impl Engine {
             max_candidates: max_cands,
             now_secs: now,
         });
+        ranked.retain(|w| !contains_syloti_nagri(w));
         (ranked, autocorrect_hit)
     }
 
     fn record_committed_word_with_weight(&mut self, word: &str, ends_sentence: bool, weight: f32) {
+        if self.config.layout == LayoutKind::SylhetiPhonetic || contains_syloti_nagri(word) {
+            self.prev_committed_word.clear();
+            self.prev2_committed_word.clear();
+            return;
+        }
         if !self.config.phonetic.enable_bigrams {
             self.prev_committed_word.clear();
             self.prev2_committed_word.clear();
@@ -2034,6 +2053,7 @@ impl Engine {
                 cands.push(emoji);
             }
         }
+        cands.retain(|w| !contains_syloti_nagri(w));
         if !cands.is_empty() {
             self.candidates = cands;
             self.selected_candidate = 0;
@@ -2166,6 +2186,13 @@ impl Engine {
             self.last_commit_info = None;
             return;
         }
+        if self.config.layout == LayoutKind::SylhetiPhonetic || contains_syloti_nagri(token) {
+            self.prev_committed_word.clear();
+            self.prev2_committed_word.clear();
+            self.last_commit_info = None;
+            self.pending_correction_from = None;
+            return;
+        }
         let now = current_unix_secs();
         let raw_copy = self.raw_buffer.clone();
         if !raw_copy.is_empty() && !raw_copy.starts_with(':') {
@@ -2277,6 +2304,7 @@ impl Engine {
                 }
             }
         }
+        cands.retain(|w| !contains_syloti_nagri(w));
         self.candidates = cands;
         self.selected_candidate = 0;
         self.standby_candidates = !self.candidates.is_empty();
@@ -2401,7 +2429,7 @@ impl Engine {
     }
 
     fn record_recent_pick(&mut self, word: &str) {
-        if word.is_empty() {
+        if word.is_empty() || contains_syloti_nagri(word) {
             return;
         }
         if let Some(pos) = self.recent_picks.iter().position(|w| w == word) {

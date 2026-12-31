@@ -75,8 +75,8 @@ pub use snippets::{
     to_ascii_digits, to_bengali_digits,
 };
 pub use syloti::{
-    bengali_to_syloti, is_syloti_char, is_valid_syloti_word, search_syloti_conjuncts,
-    SylotiConjunctEntry, SylotiTransliterator, SYLOTI_CONJUNCT_CATALOG,
+    bengali_to_syloti, contains_syloti_nagri, is_syloti_char, is_valid_syloti_word,
+    search_syloti_conjuncts, SylotiConjunctEntry, SylotiTransliterator, SYLOTI_CONJUNCT_CATALOG,
 };
 pub use voice_ipc::{
     default_voice_ipc_dir, publish_live_ime_status, publish_live_ime_status_full,

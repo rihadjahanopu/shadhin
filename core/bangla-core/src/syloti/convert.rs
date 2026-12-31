@@ -51,6 +51,11 @@ pub fn is_syloti_char(ch: char) -> bool {
     matches!(ch, '\u{A800}'..='\u{A827}' | '\u{A82C}')
 }
 
+/// Returns `true` if `text` contains any code point inside the Unicode Syloti Nagri block (`U+A800..=U+A82F`).
+pub fn contains_syloti_nagri(text: &str) -> bool {
+    text.chars().any(|ch| matches!(ch, '\u{A800}'..='\u{A82F}'))
+}
+
 /// Returns `true` if `ch` is a Syloti Nagri consonant letter (`U+A807..=U+A822` excluding `U+A80B`).
 pub fn is_syloti_consonant(ch: char) -> bool {
     matches!(ch, '\u{A807}'..='\u{A80A}' | '\u{A80C}'..='\u{A822}')

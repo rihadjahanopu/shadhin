@@ -10,6 +10,7 @@ use crate::config::PhoneticOptions;
 use crate::dict::{fold_bengali_key, BigramModel, Dict};
 use crate::phonetic::{CandidateSource, ScoredCandidate};
 use crate::smart_cache::{is_learnable_token, SmartCache};
+use crate::syloti::contains_syloti_nagri;
 
 /// High-frequency clean-room Bengali next-word starter priors used before personal history warms up.
 const SEED_NEXT_WORD_PRIORS: &[(&str, &[&str])] = &[
@@ -326,6 +327,7 @@ pub(crate) fn rank_scored_phonetic_candidates(mut input: ScoredGuessInput<'_>) -
 
     scored
         .into_iter()
+        .filter(|(f, _)| !contains_syloti_nagri(&f.word))
         .take(limit)
         .map(|(f, _)| f.word)
         .collect()
@@ -749,6 +751,7 @@ pub fn rank_fixed_completions(input: FixedGuessInput<'_>) -> Vec<String> {
     });
     ranked
         .into_iter()
+        .filter(|(w, _)| !contains_syloti_nagri(w))
         .take(max_candidates)
         .map(|(w, _)| w)
         .collect()
@@ -863,6 +866,7 @@ pub fn predict_next_words_with_model(
     });
     ordered
         .into_iter()
+        .filter(|(w, _)| !contains_syloti_nagri(w))
         .take(max_candidates)
         .map(|(w, _)| w)
         .collect()

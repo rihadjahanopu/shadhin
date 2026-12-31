@@ -1456,3 +1456,85 @@ fn sylheti_phonetic_layout_dict_conjuncts_codemix_and_cycle_work() {
     all.push_str(&engine.commit_preedit().commit);
     assert_eq!(all, all.nfc().collect::<String>());
 }
+
+#[test]
+fn syloti_nagri_never_leaks_into_bengali_suggestions() {
+    let mut cfg = AppConfig {
+        enabled_sylheti_phonetic: true,
+        layout: LayoutKind::SylhetiPhonetic,
+        ..AppConfig::default()
+    };
+    cfg.phonetic.character_mode_default = false;
+    cfg.phonetic.smart_cache_enabled = true;
+    cfg.phonetic.enable_bigrams = true;
+    cfg.phonetic.next_word_prediction = true;
+    cfg.phonetic.learn_roman_picks = true;
+    cfg.phonetic.auto_correct = true;
+
+    let mut engine = Engine::new();
+    engine.apply_config(&cfg);
+    engine.add_user_word("ꠍꠤꠟꠐꠤ", 99_999);
+    engine.add_user_word("বাংলাꠍ", 99_999);
+    engine.add_autocorrect_rule("amar", "ꠀꠝꠣꠞ");
+
+    // 1. Type and commit multiple Syloti Nagri words in Sylheti Phonetic mode.
+    let out = type_str(&mut engine, "amar bangla siloTi ");
+    assert!(out.contains("ꠀꠝꠣꠞ"));
+    assert!(engine.last_committed_word().is_empty());
+
+    // 2. Also simulate an external mixed-script sentence commit.
+    engine.record_external_sentence("আমার ꠍꠤꠟꠐꠤ বাংলাꠍ কাজ");
+    assert_eq!(engine.cache_stats().roman_picks, 0);
+
+    // 3. Switch across all Bengali layouts and assert zero Syloti Nagri candidates ever appear.
+    let assert_no_syloti = |label: &str, eng: &Engine| {
+        assert!(
+            !bangla_core::contains_syloti_nagri(eng.preedit()),
+            "Syloti leaked into preedit in {label}: {:?}",
+            eng.preedit()
+        );
+        for c in eng.candidates() {
+            assert!(
+                !bangla_core::contains_syloti_nagri(c),
+                "Syloti leaked into candidates in {label}: {:?}",
+                eng.candidates()
+            );
+        }
+    };
+
+    for layout in [
+        LayoutKind::Phonetic,
+        LayoutKind::Probhat,
+        LayoutKind::Jatiya,
+    ] {
+        engine.set_layout(LayoutKind::SylhetiPhonetic);
+        let _ = type_str(&mut engine, "amar ");
+        assert!(engine.last_committed_word().is_empty());
+        engine.set_layout(layout);
+        assert!(engine.last_committed_word().is_empty());
+        if layout == LayoutKind::Phonetic {
+            for probe in ["amar", "bangla", "siloTi", "kaj"] {
+                engine.reset();
+                for ch in probe.chars() {
+                    engine.process_key(press_char(ch));
+                }
+                assert_no_syloti(&format!("Phonetic({probe})"), &engine);
+                let _ = engine.process_key(press_code(KeyCode::Space));
+                assert_no_syloti(&format!("Phonetic-standby({probe})"), &engine);
+            }
+        } else {
+            engine.reset();
+            for ch in "kjb".chars() {
+                engine.process_key(press_char(ch));
+            }
+            assert_no_syloti(&format!("{layout:?}"), &engine);
+        }
+    }
+
+    // 4. Sylheti Phonetic itself continues working normally.
+    engine.set_layout(LayoutKind::SylhetiPhonetic);
+    for ch in "siloTi".chars() {
+        engine.process_key(press_char(ch));
+    }
+    assert!(engine.candidates().iter().any(|c| c == "ꠍꠤꠟꠐꠤ"));
+}

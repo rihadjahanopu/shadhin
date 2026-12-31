@@ -839,6 +839,11 @@ pub fn is_learnable_token(word: &str) -> bool {
         if ch.is_whitespace() || ch.is_control() || ch.is_ascii_digit() {
             return false;
         }
+        // Strictly block Syloti Nagri code points (including mixed Bengali+Syloti tokens)
+        // so Sylheti Nagri words can never leak into Bengali suggestions via learned_cache.bin.
+        if matches!(ch, '\u{A800}'..='\u{A82F}') {
+            return false;
+        }
         if matches!(
             ch,
             '@' | '/' | '\\' | '`' | '~' | '#' | '$' | '%' | '^' | '*' | '=' | '+'
@@ -1052,6 +1057,10 @@ mod tests {
         assert!(is_learnable_token("বাংলাদেশ"));
         assert!(is_learnable_token("আমি"));
         assert!(is_learnable_token("হ্যাঁ"));
+        assert!(!is_learnable_token("ꠀꠝꠣꠞ"));
+        assert!(!is_learnable_token("ꠍꠤꠟꠐꠤ"));
+        assert!(!is_learnable_token("বাংলাꠍ"));
+        assert!(!is_learnable_token("ꠀꠝꠣꠞক"));
     }
 
     #[test]
