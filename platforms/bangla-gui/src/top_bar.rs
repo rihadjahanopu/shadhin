@@ -499,8 +499,14 @@ impl gpui::Render for TopBarWindow {
             ),
         };
         let voice_title: SharedString = if !st.voice_partial.is_empty() {
-            let trimmed: String = st.voice_partial.chars().take(24).collect();
-            format!("Listening: {trimmed}").into()
+            let total = st.voice_partial.chars().count();
+            let snippet = if total > 30 {
+                let tail: String = st.voice_partial.chars().skip(total - 30).collect();
+                format!("…{tail}")
+            } else {
+                st.voice_partial.clone()
+            };
+            format!("Listening: {snippet}").into()
         } else if let Some(ref hint) = st.voice_abstain_hint {
             let trimmed: String = hint.chars().take(24).collect();
             trimmed.into()

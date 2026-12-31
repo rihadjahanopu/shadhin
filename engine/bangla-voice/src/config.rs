@@ -13,6 +13,9 @@ pub struct VoiceEngineConfig {
     pub second_pass_verifier: bool,
     pub noise_suppression: bool,
     pub numeral_normalize: bool,
+    pub realtime_word_commit: bool,
+    pub partial_emit_ms: usize,
+    pub provisional_threshold: f32,
     pub capture_sample_rate: usize,
     pub target_sample_rate: usize,
     pub vad_onset_prob: f32,
@@ -40,10 +43,16 @@ impl VoiceEngineConfig {
     pub fn from_core_options(opts: &VoiceOptions) -> Self {
         let user_pct =
             (f32::from(opts.abstain_threshold_pct.clamp(50, 98)) / 100.0).clamp(0.50, 0.98);
-        let abstain_threshold = match opts.strictness {
-            VoiceStrictness::Strict99 => user_pct.max(0.85),
-            VoiceStrictness::Balanced => user_pct.clamp(0.68, 0.78),
-            VoiceStrictness::FastStreaming => 0.62,
+        let (
+            abstain_threshold,
+            provisional_threshold,
+            min_speech_ms,
+            partial_emit_ms,
+            endpoint_silence_ms,
+        ) = match opts.strictness {
+            VoiceStrictness::Strict99 => (user_pct.max(0.85), 0.55, 180, 260, 560),
+            VoiceStrictness::Balanced => (user_pct.clamp(0.68, 0.78), 0.48, 160, 220, 480),
+            VoiceStrictness::FastStreaming => (0.62, 0.42, 120, 180, 380),
         };
         Self {
             enabled: opts.enabled,
@@ -55,13 +64,16 @@ impl VoiceEngineConfig {
                 && opts.strictness != VoiceStrictness::FastStreaming,
             noise_suppression: opts.noise_suppression,
             numeral_normalize: opts.numeral_normalize,
+            realtime_word_commit: opts.realtime_word_commit,
+            partial_emit_ms,
+            provisional_threshold,
             capture_sample_rate: 48_000,
             target_sample_rate: 16_000,
             vad_onset_prob: 0.62,
             vad_hangover_prob: 0.42,
-            min_speech_ms: 220,
+            min_speech_ms,
             pre_roll_ms: 250,
-            endpoint_silence_ms: 650,
+            endpoint_silence_ms,
             max_utterance_ms: 15_000,
             max_no_speech_prob: 0.55,
             min_avg_logprob: -0.85,

@@ -23,7 +23,8 @@ pub struct SpeechSegment {
 /// Events produced incrementally while streaming audio into `VoiceActivityDetector`.
 #[derive(Debug, Clone)]
 pub enum VadEvent {
-    SpeechStarted,
+    SpeechStarted { pre_roll_and_onset_16k: Vec<f32> },
+    StreamChunk(Vec<f32>),
     Partial(SpeechSegment),
     UtteranceComplete(SpeechSegment),
     ShortNoiseDropped { duration_ms: usize },
@@ -170,7 +171,7 @@ impl VoiceActivityDetector {
             min_speech_samples: (sr * cfg.min_speech_ms.max(80)) / 1_000,
             endpoint_silence_samples: (sr * cfg.endpoint_silence_ms.max(200)) / 1_000,
             max_utterance_samples: (sr * cfg.max_utterance_ms.max(2_000)) / 1_000,
-            partial_emit_interval_samples: (sr * 720) / 1_000,
+            partial_emit_interval_samples: (sr * cfg.partial_emit_ms.clamp(120, 1_000)) / 1_000,
             pre_roll: RingBufferF32::with_capacity(pre_roll_samples.max(VAD_WINDOW_16K)),
             phase: VadPhase::Silence,
             pending_buf: Vec::new(),
@@ -297,9 +298,11 @@ impl VoiceActivityDetector {
                     self.active_buf.extend_from_slice(&self.pending_buf);
                     self.pending_buf.clear();
                     self.trailing_silence_samples = 0;
-                    self.since_partial_samples = self.active_buf.len();
+                    self.since_partial_samples = 0;
                     self.phase = VadPhase::ActiveSpeech;
-                    out.push(VadEvent::SpeechStarted);
+                    out.push(VadEvent::SpeechStarted {
+                        pre_roll_and_onset_16k: self.active_buf.clone(),
+                    });
                 }
             }
             VadPhase::ActiveSpeech => {
@@ -307,10 +310,24 @@ impl VoiceActivityDetector {
                 self.prob_sum += prob;
                 self.prob_frames += 1;
                 self.since_partial_samples += frame.len();
+                out.push(VadEvent::StreamChunk(frame.to_vec()));
 
                 if prob < self.hangover_prob {
                     self.trailing_silence_samples = frame.len();
                     self.phase = VadPhase::TrailingSilence;
+                    // Flush an immediate partial on word end so even a single short word
+                    // ("হ্যালো", "বাংলাদেশ") appears at the cursor before endpoint silence finishes.
+                    if self.active_buf.len() >= self.min_speech_samples
+                        && self.since_partial_samples > 0
+                    {
+                        self.since_partial_samples = 0;
+                        out.push(VadEvent::Partial(SpeechSegment {
+                            samples_16k: self.active_buf.clone(),
+                            duration_ms: self.samples_to_ms(self.active_buf.len()),
+                            mean_vad_prob: self.mean_prob(),
+                            is_final: false,
+                        }));
+                    }
                 } else if self.since_partial_samples >= self.partial_emit_interval_samples {
                     self.since_partial_samples = 0;
                     out.push(VadEvent::Partial(SpeechSegment {
@@ -328,6 +345,7 @@ impl VoiceActivityDetector {
             }
             VadPhase::TrailingSilence => {
                 self.active_buf.extend_from_slice(frame);
+                out.push(VadEvent::StreamChunk(frame.to_vec()));
                 if prob >= self.onset_prob {
                     self.trailing_silence_samples = 0;
                     self.phase = VadPhase::ActiveSpeech;

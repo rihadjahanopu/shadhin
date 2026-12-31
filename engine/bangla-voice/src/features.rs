@@ -151,6 +151,165 @@ impl KaldiFbank {
         }
         arr
     }
+
+    fn compute_frame(
+        &self,
+        raw_frame: &[f32],
+        fft: &dyn rustfft::Fft<f32>,
+        fft_buf: &mut [Complex32],
+        mag_sq: &mut [f32],
+        out: &mut Vec<f32>,
+    ) {
+        let frame_mean: f32 = raw_frame.iter().copied().sum::<f32>() / self.win_len as f32;
+        fft_buf.fill(Complex32::new(0.0, 0.0));
+        for i in 0..self.win_len {
+            let cur = raw_frame[i] - frame_mean;
+            let prev = if i == 0 {
+                cur
+            } else {
+                raw_frame[i - 1] - frame_mean
+            };
+            let emph = cur - self.pre_emphasis * prev;
+            fft_buf[i] = Complex32::new(emph * self.window[i], 0.0);
+        }
+        fft.process(fft_buf);
+        for (k, bin) in mag_sq.iter_mut().enumerate() {
+            *bin = fft_buf[k].norm_sqr();
+        }
+        for filter in &self.mel_filters {
+            let energy: f32 = filter.iter().zip(mag_sq.iter()).map(|(&w, &p)| w * p).sum();
+            out.push(energy.max(1e-10).ln());
+        }
+    }
+}
+
+/// Incremental `snip_edges = false`, un-normalized Kaldi log-Mel extractor matching
+/// `KaldiFbank::extract_with_options(samples, false, false)` in `O(new_samples)` per chunk.
+pub struct StreamingKaldiFbank {
+    fbank: KaldiFbank,
+    fft: std::sync::Arc<dyn rustfft::Fft<f32>>,
+    buf: Vec<f32>,
+    buf_start_sample: usize,
+    next_frame: usize,
+    fft_buf: Vec<Complex32>,
+    mag_sq: Vec<f32>,
+    raw_frame: Vec<f32>,
+}
+
+impl Default for StreamingKaldiFbank {
+    fn default() -> Self {
+        Self::new(KaldiFbank::default())
+    }
+}
+
+impl StreamingKaldiFbank {
+    pub fn new(fbank: KaldiFbank) -> Self {
+        let mut planner = FftPlanner::<f32>::new();
+        let fft = planner.plan_fft_forward(fbank.fft_size);
+        let n_bins = fbank.fft_size / 2 + 1;
+        let win_len = fbank.win_len;
+        let fft_size = fbank.fft_size;
+        Self {
+            fbank,
+            fft,
+            buf: Vec::with_capacity(16_000),
+            buf_start_sample: 0,
+            next_frame: 0,
+            fft_buf: vec![Complex32::new(0.0, 0.0); fft_size],
+            mag_sq: vec![0.0f32; n_bins],
+            raw_frame: vec![0.0f32; win_len],
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.buf.clear();
+        self.buf_start_sample = 0;
+        self.next_frame = 0;
+    }
+
+    /// Feeds newly arrived 16 kHz samples and returns only newly completed `[F, n_mels]` frames.
+    pub fn push_samples(&mut self, samples_16k: &[f32]) -> Vec<f32> {
+        if samples_16k.is_empty() {
+            return Vec::new();
+        }
+        self.buf.extend_from_slice(samples_16k);
+        self.emit_available(false)
+    }
+
+    /// Appends `pad_silence_samples` zeros and flushes all remaining frames for utterance end.
+    pub fn flush(&mut self, pad_silence_samples: usize) -> Vec<f32> {
+        if pad_silence_samples > 0 {
+            self.buf.resize(self.buf.len() + pad_silence_samples, 0.0);
+        }
+        let out = self.emit_available(true);
+        self.reset();
+        out
+    }
+
+    pub fn n_mels(&self) -> usize {
+        self.fbank.n_mels
+    }
+
+    fn emit_available(&mut self, flush_all: bool) -> Vec<f32> {
+        let total_samples = self.buf_start_sample + self.buf.len();
+        if total_samples == 0 {
+            return Vec::new();
+        }
+        let hop = self.fbank.hop_len;
+        let win = self.fbank.win_len;
+        let half_win = (win / 2) as isize;
+        let half_hop = (hop / 2) as isize;
+        let max_sample = (total_samples - 1) as isize;
+        let target_frames = if flush_all {
+            total_samples.div_ceil(hop)
+        } else {
+            // Only emit frames whose full `[start_signed, start_signed + win)` window has arrived.
+            let mut n = self.next_frame;
+            while (n * hop) as isize + half_hop - half_win + win as isize <= total_samples as isize
+            {
+                n += 1;
+            }
+            n
+        };
+
+        if target_frames <= self.next_frame {
+            return Vec::new();
+        }
+        let mut out = Vec::with_capacity((target_frames - self.next_frame) * self.fbank.n_mels);
+        for frame_idx in self.next_frame..target_frames {
+            let start_signed = (frame_idx * hop) as isize + half_hop - half_win;
+            for (i, slot) in self.raw_frame.iter_mut().enumerate() {
+                let mut p = start_signed + i as isize;
+                if p < 0 {
+                    p = (-p - 1).min(max_sample);
+                } else if p > max_sample {
+                    let rev = 2 * max_sample + 1 - p;
+                    p = rev.clamp(0, max_sample);
+                }
+                let local = (p as usize).saturating_sub(self.buf_start_sample);
+                *slot = self.buf.get(local).copied().unwrap_or(0.0);
+            }
+            self.fbank.compute_frame(
+                &self.raw_frame,
+                self.fft.as_ref(),
+                &mut self.fft_buf,
+                &mut self.mag_sq,
+                &mut out,
+            );
+        }
+        self.next_frame = target_frames;
+
+        if !flush_all {
+            let min_needed =
+                ((self.next_frame * hop) as isize + half_hop - half_win).max(0) as usize;
+            if min_needed > self.buf_start_sample {
+                let drop_n = (min_needed - self.buf_start_sample).min(self.buf.len());
+                self.buf.drain(..drop_n);
+                self.buf_start_sample += drop_n;
+            }
+        }
+        out
+    }
 }
 
 /// Whisper-compatible Log-Mel extractor (`n_fft = 400`, `hop = 160`, padded to 3000 frames).

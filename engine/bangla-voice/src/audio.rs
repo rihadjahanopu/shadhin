@@ -128,7 +128,7 @@ impl VoiceResampler {
                 pending_in: Vec::new(),
             });
         }
-        let chunk = (in_rate / 25).max(256);
+        let chunk = (in_rate / 60).max(256);
         let resampler = Fft::<f32>::new(in_rate, out_rate, chunk, 1, FixedSync::Input)
             .map_err(|e| VoiceError::Audio(format!("Resampler init failed: {e}")))?;
         Ok(Self {
@@ -398,6 +398,14 @@ impl AudioCaptureHandle {
             chunks.push(chunk);
         }
         chunks
+    }
+
+    /// Takes ownership of the underlying PCM receiver so a dedicated worker thread can
+    /// block-wait directly on incoming microphone audio with zero UI-loop bounce latency.
+    pub fn take_receiver(&mut self) -> Option<mpsc::Receiver<Vec<f32>>> {
+        // Swap with a disconnected dummy receiver without changing struct layout for CLI callers.
+        let (_dummy_tx, dummy_rx) = mpsc::channel();
+        Some(std::mem::replace(&mut self.rx, dummy_rx))
     }
 
     pub fn stop(&mut self) {

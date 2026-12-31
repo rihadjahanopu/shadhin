@@ -115,7 +115,10 @@ pub struct VoiceWorkerHandle {
 }
 
 impl VoiceWorkerHandle {
-    fn spawn(pipeline: VoicePipeline) -> Result<Self, Box<VoicePipeline>> {
+    fn spawn(
+        pipeline: VoicePipeline,
+        direct_audio_rx: Option<mpsc::Receiver<Vec<f32>>>,
+    ) -> Result<Self, Box<VoicePipeline>> {
         let (cmd_tx, cmd_rx) = mpsc::sync_channel::<VoiceWorkerCmd>(256);
         let (out_tx, out_rx) = mpsc::channel::<VoiceWorkerOut>();
         let stop_requested = Arc::new(AtomicBool::new(false));
@@ -128,33 +131,73 @@ impl VoiceWorkerHandle {
                 let Some(mut pipeline) = handoff_bg.lock().ok().and_then(|mut g| g.take()) else {
                     return;
                 };
-                while let Ok(cmd) = cmd_rx.recv() {
-                    if stop_bg.load(Ordering::Acquire) {
-                        if let Ok(evs) = pipeline.flush()
-                            && !evs.is_empty()
-                        {
-                            let _ = out_tx.send(VoiceWorkerOut::Events(evs));
-                        }
-                        break;
+                let flush_and_send = |p: &mut VoicePipeline| {
+                    if let Ok(evs) = p.flush()
+                        && !evs.is_empty()
+                    {
+                        let _ = out_tx.send(VoiceWorkerOut::Events(evs));
                     }
-                    match cmd {
-                        VoiceWorkerCmd::AudioChunk(chunk) => {
-                            if let Ok(evs) = pipeline.push_capture_audio(&chunk)
-                                && !evs.is_empty()
-                            {
-                                let _ = out_tx.send(VoiceWorkerOut::Events(evs));
+                };
+                if let Some(audio_rx) = direct_audio_rx {
+                    loop {
+                        let mut stop_now = stop_bg.load(Ordering::Acquire);
+                        while let Ok(cmd) = cmd_rx.try_recv() {
+                            match cmd {
+                                VoiceWorkerCmd::AudioChunk(chunk) => {
+                                    if let Ok(evs) = pipeline.push_capture_audio(&chunk)
+                                        && !evs.is_empty()
+                                    {
+                                        let _ = out_tx.send(VoiceWorkerOut::Events(evs));
+                                    }
+                                }
+                                VoiceWorkerCmd::ApplyConfig(cfg) => {
+                                    pipeline.apply_app_config(&cfg);
+                                }
+                                VoiceWorkerCmd::FlushAndStop => {
+                                    stop_now = true;
+                                }
                             }
                         }
-                        VoiceWorkerCmd::ApplyConfig(cfg) => {
-                            pipeline.apply_app_config(&cfg);
-                        }
-                        VoiceWorkerCmd::FlushAndStop => {
-                            if let Ok(evs) = pipeline.flush()
-                                && !evs.is_empty()
-                            {
-                                let _ = out_tx.send(VoiceWorkerOut::Events(evs));
-                            }
+                        if stop_now {
+                            flush_and_send(&mut pipeline);
                             break;
+                        }
+                        match audio_rx.recv_timeout(Duration::from_millis(8)) {
+                            Ok(chunk) => {
+                                if let Ok(evs) = pipeline.push_capture_audio(&chunk)
+                                    && !evs.is_empty()
+                                {
+                                    let _ = out_tx.send(VoiceWorkerOut::Events(evs));
+                                }
+                            }
+                            Err(mpsc::RecvTimeoutError::Timeout) => {}
+                            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                                flush_and_send(&mut pipeline);
+                                break;
+                            }
+                        }
+                    }
+                } else {
+                    while let Ok(cmd) = cmd_rx.recv() {
+                        if stop_bg.load(Ordering::Acquire) {
+                            flush_and_send(&mut pipeline);
+                            break;
+                        }
+                        match cmd {
+                            VoiceWorkerCmd::AudioChunk(chunk) => {
+                                if let Ok(evs) = pipeline.push_capture_audio(&chunk)
+                                    && !evs.is_empty()
+                                {
+                                    let _ = out_tx.send(VoiceWorkerOut::Events(evs));
+                                }
+                            }
+                            VoiceWorkerCmd::ApplyConfig(cfg) => {
+                                pipeline.apply_app_config(&cfg);
+                            }
+                            VoiceWorkerCmd::FlushAndStop => {
+                                flush_and_send(&mut pipeline);
+                                break;
+                            }
                         }
                     }
                 }
@@ -1122,13 +1165,14 @@ impl AppState {
         }
 
         match AudioCaptureHandle::start(&self.draft.voice.mic_device) {
-            Ok(cap) => {
+            Ok(mut cap) => {
                 let sample_rate = cap.sample_rate();
+                let direct_rx = cap.take_receiver();
                 if let Some(mut vp) = self.voice_pipeline.take() {
                     vp.reset();
                     vp.apply_app_config(&self.draft);
                     let _ = vp.set_capture_sample_rate(sample_rate);
-                    match VoiceWorkerHandle::spawn(vp) {
+                    match VoiceWorkerHandle::spawn(vp, direct_rx) {
                         Ok(worker) => self.voice_worker = Some(worker),
                         Err(recovered) => self.voice_pipeline = Some(*recovered),
                     }
@@ -1706,10 +1750,13 @@ impl AppState {
 
     fn dispatch_voice_events(&mut self, events: Vec<VoicePipelineEvent>) {
         let mut stop_after = false;
-        for ev in events {
+        let last_preedit_idx = events
+            .iter()
+            .rposition(|e| matches!(e, VoicePipelineEvent::Preedit { .. }));
+        for (idx, ev) in events.iter().enumerate() {
             match ev {
                 VoicePipelineEvent::Energy { rms, .. } => {
-                    self.voice_rms = rms;
+                    self.voice_rms = *rms;
                 }
                 VoicePipelineEvent::ListeningStarted => {
                     self.voice_abstain_hint = None;
@@ -1717,12 +1764,23 @@ impl AppState {
                 VoicePipelineEvent::Preedit { text, confidence } => {
                     self.voice_partial = text.clone();
                     self.voice_abstain_hint = None;
+                    let superseded = Some(idx) != last_preedit_idx
+                        || events[idx + 1..].iter().any(|later| {
+                            matches!(
+                                later,
+                                VoicePipelineEvent::Commit { .. }
+                                    | VoicePipelineEvent::Abstained { .. }
+                            )
+                        });
+                    if superseded {
+                        continue;
+                    }
                     if let Some(ipc) = self.voice_ipc.as_mut() {
                         ipc.publish(
                             VoiceIpcOp::Preedit,
                             0,
-                            &text,
-                            (confidence * 10_000.0) as u16,
+                            text,
+                            (*confidence * 10_000.0) as u16,
                         );
                     }
                 }
@@ -1738,15 +1796,15 @@ impl AppState {
                     if let Some(ipc) = self.voice_ipc.as_mut() {
                         ipc.publish(
                             VoiceIpcOp::Commit,
-                            utterance_id,
-                            &text,
-                            (confidence * 10_000.0) as u16,
+                            *utterance_id,
+                            text,
+                            (*confidence * 10_000.0) as u16,
                         );
                     }
                 }
                 VoicePipelineEvent::Abstained { message_bn, .. } => {
                     self.voice_partial.clear();
-                    self.voice_abstain_hint = Some(message_bn);
+                    self.voice_abstain_hint = Some(message_bn.clone());
                     if let Some(ipc) = self.voice_ipc.as_mut() {
                         ipc.publish(VoiceIpcOp::ClearPreedit, 0, "", 0);
                     }

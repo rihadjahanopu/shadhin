@@ -497,6 +497,7 @@ pub struct VoiceOptions {
     pub second_pass_verifier: bool,
     pub noise_suppression: bool,
     pub numeral_normalize: bool,
+    pub realtime_word_commit: bool,
     pub voice_hotkey: HotkeyBinding,
     pub active_model_pack: String,
     pub mic_device: String,
@@ -513,6 +514,7 @@ impl Default for VoiceOptions {
             second_pass_verifier: true,
             noise_suppression: true,
             numeral_normalize: false,
+            realtime_word_commit: true,
             voice_hotkey: HotkeyBinding::F7,
             active_model_pack: "zipformer-bn-int8".to_owned(),
             mic_device: String::new(),
@@ -995,6 +997,10 @@ impl AppConfig {
             self.voice.numeral_normalize
         ));
         out.push_str(&format!(
+            "voice.realtime_word_commit={}\n",
+            self.voice.realtime_word_commit
+        ));
+        out.push_str(&format!(
             "voice.voice_hotkey={}\n",
             self.voice.voice_hotkey.as_str()
         ));
@@ -1250,6 +1256,9 @@ impl AppConfig {
                 }
                 "voice.numeral_normalize" => {
                     cfg.voice.numeral_normalize = parse_bool(val, cfg.voice.numeral_normalize)
+                }
+                "voice.realtime_word_commit" => {
+                    cfg.voice.realtime_word_commit = parse_bool(val, cfg.voice.realtime_word_commit)
                 }
                 "voice.voice_hotkey" => {
                     cfg.voice.voice_hotkey = HotkeyBinding::from_config_str(val)

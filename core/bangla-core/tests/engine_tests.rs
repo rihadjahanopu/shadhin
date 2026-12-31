@@ -438,8 +438,10 @@ fn config_ini_and_tsv_roundtrip_and_options_behavior() {
 #[test]
 fn voice_config_ini_and_asr_confusion_rescorer_work() {
     let mut cfg = AppConfig::default();
+    assert!(AppConfig::default().voice.realtime_word_commit);
     cfg.voice.strictness = VoiceStrictness::Balanced;
     cfg.voice.abstain_threshold_pct = 78;
+    cfg.voice.realtime_word_commit = false;
     cfg.voice.voice_hotkey = HotkeyBinding::CtrlAltV;
     cfg.voice.mic_device = "Built-in Mic".to_owned();
     let parsed = AppConfig::from_ini(&cfg.to_ini());

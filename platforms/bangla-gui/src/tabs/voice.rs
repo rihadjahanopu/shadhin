@@ -307,6 +307,7 @@ fn build_live_control_card(
             .child(format!("Safe Abstained: {}", stats.abstained_count))
             .child(format!("Short Clicks Filtered: {}", stats.dropped_short_clicks))
             .child(format!("Last Confidence: {:.2}", stats.last_confidence))
+            .child(format!("First Word: {} ms", stats.first_partial_latency_ms))
             .child(format!("Latency: {} ms", stats.last_latency_ms)),
     )
 }
@@ -376,6 +377,7 @@ fn build_guard_policy_card(
     let st_punc = state.clone();
     let st_cmd = state.clone();
     let st_num = state.clone();
+    let st_rt = state.clone();
 
     section_card(
         "99% Anti-Hallucination & Pipeline Policy",
@@ -449,6 +451,19 @@ fn build_guard_policy_card(
         move |_, _, cx| {
             st_cmd.update(cx, |s, cx| {
                 s.draft.voice.spoken_commands = !s.draft.voice.spoken_commands;
+                cx.notify();
+            });
+        },
+    ))
+    .child(toggle_row(
+        "voice-realtime-commit",
+        "Realtime Word-by-Word Commit (Google-Style)",
+        "Shows live underlined words immediately and locks stable prefix words as you speak (Strict99 still guards final commits).",
+        voice.realtime_word_commit,
+        palette,
+        move |_, _, cx| {
+            st_rt.update(cx, |s, cx| {
+                s.draft.voice.realtime_word_commit = !s.draft.voice.realtime_word_commit;
                 cx.notify();
             });
         },

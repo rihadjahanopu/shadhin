@@ -207,6 +207,37 @@ impl<'a> HallucinationGuard<'a> {
             agreement_score,
         }
     }
+
+    /// Lightweight safety gate for live underlined `Preedit` hypotheses while speaking.
+    /// Keeps silence, repetition-loop, phantom-phrase, and script-purity guards active,
+    /// while using a lower acoustic floor so partial words appear immediately like Google Voice.
+    pub fn evaluate_provisional(
+        &self,
+        primary: &RawHypothesis,
+        provisional_floor: f32,
+    ) -> GuardVerdict {
+        let trimmed = collapse_spaces(&primary.text);
+        if trimmed.is_empty() {
+            return abstained(AbstainReason::EmptyTranscript, trimmed, 0.0);
+        }
+        if primary.no_speech_prob > self.cfg.max_no_speech_prob
+            || primary.blank_dominance_ratio > 0.992
+        {
+            return abstained(AbstainReason::HighNoSpeechProb, trimmed, 0.12);
+        }
+        if let Some(reason) = check_text_anomalies(&trimmed, primary.mean_token_prob, self.cfg) {
+            return abstained(reason, trimmed, 0.18);
+        }
+        let conf = calibrated_confidence(primary);
+        if conf < provisional_floor.clamp(0.25, 0.95) {
+            return abstained(AbstainReason::LowAcousticConfidence, trimmed, conf);
+        }
+        GuardVerdict::Accepted {
+            text: trimmed,
+            confidence: conf,
+            agreement_score: 1.0,
+        }
+    }
 }
 
 fn check_text_anomalies(

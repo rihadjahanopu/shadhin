@@ -347,32 +347,7 @@ impl BanglaTextService_Impl {
                     st.last_voice_utf16_len = frame.text.encode_utf16().count();
                 }
             }
-            let action = match frame.op {
-                VoiceIpcOp::Preedit => EngineAction {
-                    consume: true,
-                    preedit: frame.text,
-                    commit: String::new(),
-                    cursor_chars: 0,
-                    candidates: Vec::new(),
-                    selected_candidate: 0,
-                },
-                VoiceIpcOp::ClearPreedit | VoiceIpcOp::UndoLast => EngineAction {
-                    consume: true,
-                    preedit: String::new(),
-                    commit: String::new(),
-                    cursor_chars: 0,
-                    candidates: Vec::new(),
-                    selected_candidate: 0,
-                },
-                VoiceIpcOp::Commit => EngineAction {
-                    consume: true,
-                    preedit: String::new(),
-                    commit: frame.text,
-                    cursor_chars: 0,
-                    candidates: Vec::new(),
-                    selected_candidate: 0,
-                },
-            };
+            let action = voice_frame_to_engine_action(frame.op, frame.text);
             let session: ITfEditSession = ApplyActionEditSession::new(
                 context.clone(),
                 comp_sink.clone(),
@@ -433,7 +408,7 @@ impl BanglaTextService_Impl {
         st.voice_sub.sync_baseline();
         st.voice_alive.set(true);
         if st.voice_timer_id == 0 {
-            let tid = unsafe { SetTimer(None, 0, 50, Some(voice_poll_timer_proc)) };
+            let tid = unsafe { SetTimer(None, 0, 25, Some(voice_poll_timer_proc)) };
             if tid != 0 {
                 st.voice_timer_id = tid;
                 let addr = self as *const Self as usize;
@@ -977,5 +952,64 @@ impl IClassFactory_Impl for BanglaClassFactory_Impl {
             ACTIVE_COM_OBJECTS.fetch_sub(1, Ordering::Relaxed);
         }
         Ok(())
+    }
+}
+
+/// Converts a `VoiceIpcOp` frame into an `EngineAction` with the caret placed at the
+/// **end** of live preedit text (`frame.text.chars().count()`), keeping RichEdit/Notepad
+/// inline replacement (`select_matching_inline_range`) and user cursor position aligned.
+pub(crate) fn voice_frame_to_engine_action(op: VoiceIpcOp, text: String) -> EngineAction {
+    match op {
+        VoiceIpcOp::Preedit => {
+            let cursor_chars = text.chars().count();
+            EngineAction {
+                consume: true,
+                preedit: text,
+                commit: String::new(),
+                cursor_chars,
+                candidates: Vec::new(),
+                selected_candidate: 0,
+            }
+        }
+        VoiceIpcOp::ClearPreedit | VoiceIpcOp::UndoLast => EngineAction {
+            consume: true,
+            preedit: String::new(),
+            commit: String::new(),
+            cursor_chars: 0,
+            candidates: Vec::new(),
+            selected_candidate: 0,
+        },
+        VoiceIpcOp::Commit => EngineAction {
+            consume: true,
+            preedit: String::new(),
+            commit: text,
+            cursor_chars: 0,
+            candidates: Vec::new(),
+            selected_candidate: 0,
+        },
+    }
+}
+
+#[cfg(test)]
+mod voice_cursor_tests {
+    use super::*;
+
+    #[test]
+    fn voice_preedit_places_cursor_at_end_of_text() {
+        let sample = "আমার সোনার বাংলা";
+        let pre = voice_frame_to_engine_action(VoiceIpcOp::Preedit, sample.to_owned());
+        assert_eq!(pre.preedit, sample);
+        assert_eq!(pre.cursor_chars, sample.chars().count());
+        assert!(pre.commit.is_empty());
+
+        let com = voice_frame_to_engine_action(VoiceIpcOp::Commit, sample.to_owned());
+        assert_eq!(com.commit, sample);
+        assert!(com.preedit.is_empty());
+        assert_eq!(com.cursor_chars, 0);
+
+        let clr = voice_frame_to_engine_action(VoiceIpcOp::ClearPreedit, String::new());
+        assert!(clr.preedit.is_empty());
+        assert!(clr.commit.is_empty());
+        assert_eq!(clr.cursor_chars, 0);
     }
 }

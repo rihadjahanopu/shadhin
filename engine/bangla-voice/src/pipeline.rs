@@ -60,6 +60,7 @@ pub struct VoiceStats {
     pub last_speech_prob: f32,
     pub last_confidence: f32,
     pub last_latency_ms: u64,
+    pub first_partial_latency_ms: u64,
     pub last_abstain_reason: Option<AbstainReason>,
     pub runtime_ready: bool,
     pub runtime_note: String,
@@ -83,6 +84,10 @@ pub struct VoicePipeline {
     uses_custom_backends: bool,
     next_utterance_id: u64,
     last_raw_hypothesis: Option<RawHypothesis>,
+    speech_started_at: Option<Instant>,
+    first_partial_recorded: bool,
+    prev_provisional_words: Vec<String>,
+    committed_prefix_words: usize,
     pub stats: VoiceStats,
 }
 
@@ -193,6 +198,10 @@ impl VoicePipeline {
             uses_custom_backends: false,
             next_utterance_id: 1,
             last_raw_hypothesis: None,
+            speech_started_at: None,
+            first_partial_recorded: false,
+            prev_provisional_words: Vec::new(),
+            committed_prefix_words: 0,
             stats: VoiceStats {
                 runtime_ready: loaded.runtime_ready,
                 runtime_note: loaded.runtime_note,
@@ -227,6 +236,10 @@ impl VoicePipeline {
             uses_custom_backends: true,
             next_utterance_id: 1,
             last_raw_hypothesis: None,
+            speech_started_at: None,
+            first_partial_recorded: false,
+            prev_provisional_words: Vec::new(),
+            committed_prefix_words: 0,
             stats: VoiceStats {
                 runtime_ready: true,
                 runtime_note: "Custom injected backend".to_owned(),
@@ -295,8 +308,19 @@ impl VoicePipeline {
     pub fn reset(&mut self) {
         self.denoiser.reset();
         self.vad.reset();
+        if let Some(p) = self.primary_backend.as_mut() {
+            p.reset_stream();
+        }
+        self.reset_streaming_agreement();
         self.stats.last_rms = 0.0;
         self.stats.last_speech_prob = 0.0;
+    }
+
+    fn reset_streaming_agreement(&mut self) {
+        self.speech_started_at = None;
+        self.first_partial_recorded = false;
+        self.prev_provisional_words.clear();
+        self.committed_prefix_words = 0;
     }
 
     /// Feeds incoming `capture_sample_rate` (default 48 kHz) mono PCM chunks through RNNoise,
@@ -377,12 +401,16 @@ impl VoicePipeline {
         );
 
         let guard = HallucinationGuard::new(&self.cfg);
-        let verdict = guard.evaluate(
-            &primary,
-            verifier.as_ref(),
-            pre_lex.verified_ratio,
-            pre_lex.total_words,
-        );
+        let verdict = if is_final {
+            guard.evaluate(
+                &primary,
+                verifier.as_ref(),
+                pre_lex.verified_ratio,
+                pre_lex.total_words,
+            )
+        } else {
+            guard.evaluate_provisional(&primary, self.cfg.provisional_threshold)
+        };
 
         match verdict {
             GuardVerdict::Abstained {
@@ -421,15 +449,28 @@ impl VoicePipeline {
                     if post.text.is_empty() {
                         return Vec::new();
                     }
-                    return vec![VoicePipelineEvent::Preedit {
-                        text: post.text,
+                    if !self.first_partial_recorded
+                        && let Some(t0) = self.speech_started_at
+                    {
+                        self.first_partial_recorded = true;
+                        self.stats.first_partial_latency_ms = t0.elapsed().as_millis() as u64;
+                    }
+                    return self.process_provisional_with_agreement(
+                        &post.text,
                         confidence,
-                    }];
+                        pre_lex.verified_ratio,
+                        elapsed_ms,
+                    );
                 }
 
                 let mut out = Vec::new();
-                if !post.text.is_empty() {
-                    self.record_session_bigrams(&post.text);
+                let final_text = if self.committed_prefix_words > 0 {
+                    slice_uncommitted_words(&post.text, self.committed_prefix_words)
+                } else {
+                    post.text
+                };
+                if !final_text.is_empty() {
+                    self.record_session_bigrams(&final_text);
                     let id = self.next_utterance_id;
                     self.next_utterance_id += 1;
                     self.stats.accepted_count += 1;
@@ -438,7 +479,7 @@ impl VoicePipeline {
                     self.stats.last_latency_ms = elapsed_ms;
                     out.push(VoicePipelineEvent::Commit {
                         utterance_id: id,
-                        text: post.text,
+                        text: final_text,
                         confidence,
                         verified_ratio: post.verified_ratio,
                         lexicon_corrections: post.lexicon_corrections,
@@ -453,21 +494,154 @@ impl VoicePipeline {
         }
     }
 
+    fn process_provisional_with_agreement(
+        &mut self,
+        text: &str,
+        confidence: f32,
+        verified_ratio: f32,
+        elapsed_ms: u64,
+    ) -> Vec<VoicePipelineEvent> {
+        let cur_words: Vec<String> = text.split_whitespace().map(ToOwned::to_owned).collect();
+        let mut out = Vec::new();
+
+        if self.cfg.realtime_word_commit
+            && cur_words.len() >= 3
+            && self.prev_provisional_words.len() >= 3
+            && confidence >= self.cfg.abstain_threshold
+        {
+            let max_stable = cur_words
+                .len()
+                .min(self.prev_provisional_words.len())
+                .saturating_sub(1);
+            let mut lcp = 0usize;
+            while lcp < max_stable && cur_words[lcp] == self.prev_provisional_words[lcp] {
+                lcp += 1;
+            }
+            if lcp > self.committed_prefix_words {
+                let mut safe_end = self.committed_prefix_words;
+                for w in &cur_words[self.committed_prefix_words..lcp] {
+                    if is_potential_spoken_command_word(w) {
+                        break;
+                    }
+                    safe_end += 1;
+                }
+                if safe_end > self.committed_prefix_words {
+                    let locked_slice = &cur_words[self.committed_prefix_words..safe_end];
+                    let commit_text = format!("{} ", locked_slice.join(" "));
+                    self.committed_prefix_words = safe_end;
+                    self.record_session_bigrams(&commit_text);
+                    let id = self.next_utterance_id;
+                    self.next_utterance_id += 1;
+                    self.stats.accepted_count += 1;
+                    self.stats.last_confidence = confidence;
+                    self.stats.last_abstain_reason = None;
+                    self.stats.last_latency_ms = elapsed_ms;
+                    out.push(VoicePipelineEvent::Commit {
+                        utterance_id: id,
+                        text: commit_text,
+                        confidence,
+                        verified_ratio,
+                        lexicon_corrections: 0,
+                        latency_ms: elapsed_ms,
+                    });
+                }
+            }
+        }
+
+        self.prev_provisional_words = cur_words;
+        let tail = if self.committed_prefix_words > 0 {
+            slice_uncommitted_words(text, self.committed_prefix_words)
+        } else {
+            text.to_owned()
+        };
+        if !tail.is_empty() {
+            out.push(VoicePipelineEvent::Preedit {
+                text: tail,
+                confidence,
+            });
+        }
+        out
+    }
+
     fn handle_vad_events(&mut self, vad_events: Vec<VadEvent>, out: &mut Vec<VoicePipelineEvent>) {
         for ev in vad_events {
             match ev {
-                VadEvent::SpeechStarted => out.push(VoicePipelineEvent::ListeningStarted),
+                VadEvent::SpeechStarted {
+                    pre_roll_and_onset_16k,
+                } => {
+                    self.reset_streaming_agreement();
+                    self.speech_started_at = Some(Instant::now());
+                    if let Some(primary) = self.primary_backend.as_mut()
+                        && primary.supports_incremental()
+                    {
+                        primary.begin_stream();
+                        let _ = primary.push_stream_audio(&pre_roll_and_onset_16k, false);
+                    }
+                    out.push(VoicePipelineEvent::ListeningStarted);
+                }
+                VadEvent::StreamChunk(chunk) => {
+                    let t0 = Instant::now();
+                    let hyp_opt = if let Some(primary) = self.primary_backend.as_mut()
+                        && primary.supports_incremental()
+                    {
+                        match primary.push_stream_audio(&chunk, false) {
+                            Ok(opt) => {
+                                self.stats.last_decode_error = None;
+                                opt
+                            }
+                            Err(err) => {
+                                self.stats.last_decode_error = Some(err.to_string());
+                                None
+                            }
+                        }
+                    } else {
+                        None
+                    };
+                    if let Some(hyp) = hyp_opt {
+                        self.last_raw_hypothesis = Some(hyp.clone());
+                        let elapsed_ms = t0.elapsed().as_millis() as u64;
+                        out.extend(self.evaluate_hypotheses(hyp, None, false, elapsed_ms));
+                    }
+                }
                 VadEvent::ShortNoiseDropped { duration_ms } => {
+                    if let Some(primary) = self.primary_backend.as_mut() {
+                        primary.reset_stream();
+                    }
+                    self.reset_streaming_agreement();
                     self.stats.dropped_short_clicks += 1;
                     out.push(VoicePipelineEvent::ShortNoiseIgnored { duration_ms });
                 }
                 VadEvent::Partial(seg) => {
-                    if seg.duration_ms <= 3_500 {
+                    let incremental = self
+                        .primary_backend
+                        .as_ref()
+                        .is_some_and(|p| p.supports_incremental());
+                    if incremental {
+                        let t0 = Instant::now();
+                        let hyp_opt = self.primary_backend.as_mut().and_then(|p| {
+                            match p.push_stream_audio(&[], true) {
+                                Ok(opt) => {
+                                    self.stats.last_decode_error = None;
+                                    opt
+                                }
+                                Err(err) => {
+                                    self.stats.last_decode_error = Some(err.to_string());
+                                    None
+                                }
+                            }
+                        });
+                        if let Some(hyp) = hyp_opt {
+                            self.last_raw_hypothesis = Some(hyp.clone());
+                            let elapsed_ms = t0.elapsed().as_millis() as u64;
+                            out.extend(self.evaluate_hypotheses(hyp, None, false, elapsed_ms));
+                        }
+                    } else if seg.duration_ms <= 12_000 {
                         self.decode_segment_and_push(&seg, false, out);
                     }
                 }
                 VadEvent::UtteranceComplete(seg) => {
                     self.decode_segment_and_push(&seg, true, out);
+                    self.reset_streaming_agreement();
                 }
             }
         }
@@ -483,7 +657,12 @@ impl VoicePipeline {
             return;
         };
         let t0 = Instant::now();
-        let primary_hyp = match primary.decode_segment(&seg.samples_16k) {
+        let primary_res = if is_final && primary.supports_incremental() {
+            primary.finish_stream(&seg.samples_16k)
+        } else {
+            primary.decode_segment(&seg.samples_16k)
+        };
+        let primary_hyp = match primary_res {
             Ok(hyp) => {
                 self.stats.last_decode_error = None;
                 self.last_raw_hypothesis = Some(hyp.clone());
@@ -547,4 +726,37 @@ impl Drop for VoicePipeline {
             let _ = cache.flush();
         }
     }
+}
+
+fn slice_uncommitted_words(text: &str, committed_prefix_words: usize) -> String {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    if committed_prefix_words >= words.len() {
+        String::new()
+    } else {
+        words[committed_prefix_words..].join(" ")
+    }
+}
+
+fn is_potential_spoken_command_word(word: &str) -> bool {
+    let w = word.trim_matches(|c: char| matches!(c, '।' | ',' | '?' | '!' | '.'));
+    matches!(
+        w,
+        "দাঁড়ি"
+            | "দাড়ি"
+            | "পূর্ণচ্ছেদ"
+            | "কমা"
+            | "প্রশ্নবোধক"
+            | "বিস্ময়সূচক"
+            | "কোলন"
+            | "সেমিকোলন"
+            | "নতুন"
+            | "লাইন"
+            | "প্যারাগ্রাফ"
+            | "মুছো"
+            | "মুছে"
+            | "আন্ডু"
+            | "বাতিল"
+            | "থামো"
+            | "মাইক"
+    )
 }

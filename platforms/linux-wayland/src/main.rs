@@ -265,7 +265,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     std::thread::Builder::new()
         .name("bangla-wayland-voice-ipc".to_owned())
         .spawn(move || loop {
-            std::thread::sleep(std::time::Duration::from_millis(35));
+            std::thread::sleep(std::time::Duration::from_millis(20));
             let Ok(mut guard) = voice_shared.lock() else {
                 break;
             };

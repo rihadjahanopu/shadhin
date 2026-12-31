@@ -5,7 +5,7 @@ use std::path::Path;
 use ndarray::{Array1, Array2, Array3, ArrayD, IxDyn};
 
 use crate::error::VoiceError;
-use crate::features::KaldiFbank;
+use crate::features::{KaldiFbank, StreamingKaldiFbank};
 use crate::hallucination_guard::{DecoderSource, RawHypothesis};
 use crate::models::find_file_in_pack_dir;
 use crate::pure_nn::{NnTensor, OnnxDtype, PureSession};
@@ -142,6 +142,136 @@ enum StateTensor {
 /// Abstract backend trait enabling seamless execution on ONNX models or offline synthetic tests.
 pub trait AsrDecoderBackend: Send {
     fn decode_segment(&mut self, samples_16k: &[f32]) -> Result<RawHypothesis, VoiceError>;
+
+    /// Returns `true` when this backend maintains incremental acoustic/decoder state
+    /// across chunks (`O(new_frames)` per partial instead of re-decoding from `t = 0`).
+    fn supports_incremental(&self) -> bool {
+        false
+    }
+
+    /// Initializes streaming state at utterance onset.
+    fn begin_stream(&mut self) {}
+
+    /// Feeds newly arrived 16 kHz samples and returns an updated hypothesis when new
+    /// acoustic frames advance the decoder. When `allow_partial_peek` is `true`, a
+    /// stateful chunked backend may speculatively decode one trailing incomplete chunk
+    /// without mutating its committed streaming cache.
+    fn push_stream_audio(
+        &mut self,
+        _samples_16k: &[f32],
+        _allow_partial_peek: bool,
+    ) -> Result<Option<RawHypothesis>, VoiceError> {
+        Ok(None)
+    }
+
+    /// Flushes remaining buffered audio (e.g. final silence right-context) and resets stream state.
+    fn finish_stream(&mut self, full_segment_16k: &[f32]) -> Result<RawHypothesis, VoiceError> {
+        self.decode_segment(full_segment_16k)
+    }
+
+    /// Discards any in-progress stream state (e.g. short noise blip or stop).
+    fn reset_stream(&mut self) {}
+}
+
+struct StreamingZipformerState {
+    fbank_stream: StreamingKaldiFbank,
+    pending_feats: Vec<f32>,
+    states: Vec<StateTensor>,
+    transducer_context: [i64; 2],
+    cached_dec_context: Option<[i64; 2]>,
+    cached_dec_frame: Option<Array2<f32>>,
+    token_ids: Vec<usize>,
+    token_probs: Vec<f32>,
+    ctc_prev_id: Option<usize>,
+    logprob_sum: f32,
+    total_frames: usize,
+    blank_frames: usize,
+    emitted_tokens: usize,
+    last_emitted_len: usize,
+    last_text: String,
+}
+
+impl StreamingZipformerState {
+    fn new(specs: &[StateSpec]) -> Self {
+        let states = specs
+            .iter()
+            .map(|spec| {
+                if spec.is_int64 {
+                    StateTensor::I64(ArrayD::zeros(IxDyn(&spec.init_shape)))
+                } else {
+                    StateTensor::F32(ArrayD::zeros(IxDyn(&spec.init_shape)))
+                }
+            })
+            .collect();
+        Self {
+            fbank_stream: StreamingKaldiFbank::default(),
+            pending_feats: Vec::new(),
+            states,
+            transducer_context: [0; 2],
+            cached_dec_context: None,
+            cached_dec_frame: None,
+            token_ids: Vec::new(),
+            token_probs: Vec::new(),
+            ctc_prev_id: None,
+            logprob_sum: 0.0,
+            total_frames: 0,
+            blank_frames: 0,
+            emitted_tokens: 0,
+            last_emitted_len: 0,
+            last_text: String::new(),
+        }
+    }
+
+    fn build_hypothesis(&self, vocab: &TokenVocab, is_transducer: bool) -> RawHypothesis {
+        let (text, mean_prob, blank_ratio) = if is_transducer {
+            let mut s = String::new();
+            for &id in &self.token_ids {
+                if let Some(tok) = vocab.id_to_token.get(&id)
+                    && !is_special_token(tok)
+                {
+                    if let Some(rest) = tok.strip_prefix('\u{2581}') {
+                        if !s.is_empty() && !s.ends_with(' ') {
+                            s.push(' ');
+                        }
+                        s.push_str(rest);
+                    } else {
+                        s.push_str(tok);
+                    }
+                }
+            }
+            let mp = if self.token_probs.is_empty() {
+                0.0
+            } else {
+                self.token_probs.iter().sum::<f32>() / self.token_probs.len() as f32
+            };
+            let br = if self.total_frames == 0 {
+                1.0
+            } else {
+                self.blank_frames as f32 / self.total_frames as f32
+            };
+            (s.trim().to_owned(), mp, br)
+        } else {
+            vocab.decode_ctc_ids(&self.token_ids, &self.token_probs)
+        };
+        let avg_logprob = if self.emitted_tokens == 0 {
+            -2.0
+        } else {
+            self.logprob_sum / self.emitted_tokens as f32
+        };
+        let no_speech_prob = if text.is_empty() || blank_ratio > 0.985 {
+            0.85
+        } else {
+            0.05
+        };
+        RawHypothesis {
+            text,
+            mean_token_prob: mean_prob,
+            avg_logprob,
+            no_speech_prob,
+            blank_dominance_ratio: blank_ratio,
+            source: DecoderSource::ZipformerCtc,
+        }
+    }
 }
 
 /// ONNX Runtime CTC / Zipformer Transducer decoder (`encoder.onnx` or `ctc.onnx` + optional
@@ -154,6 +284,7 @@ pub struct ZipformerCtcEngine {
     vocab: TokenVocab,
     fbank: KaldiFbank,
     streaming_states: Vec<StateSpec>,
+    stream_state: Option<StreamingZipformerState>,
     chunk_t: usize,
     decode_chunk_len: usize,
     apply_cmvn: bool,
@@ -245,6 +376,7 @@ impl ZipformerCtcEngine {
             vocab,
             fbank: KaldiFbank::default(),
             streaming_states,
+            stream_state: None,
             chunk_t,
             decode_chunk_len,
             apply_cmvn,
@@ -599,9 +731,407 @@ impl ZipformerCtcEngine {
             self.decode_greedy_logits(&full_enc.view())
         }
     }
+
+    fn drain_streaming_chunks(&mut self, flush_all: bool) -> Result<bool, VoiceError> {
+        let Some(mut st) = self.stream_state.take() else {
+            return Ok(false);
+        };
+        let n_mels = st.fbank_stream.n_mels();
+        let chunk_t = self.chunk_t.max(1);
+        let step = self.decode_chunk_len.max(1);
+        let silence_floor = 1e-10_f32.ln();
+        let x_name = self
+            .encoder
+            .inputs()
+            .first()
+            .map(|o| o.name.clone())
+            .unwrap_or_else(|| "x".to_owned());
+        let is_transducer = self.decoder.is_some() && self.joiner.is_some();
+        let mut ran_any = false;
+
+        let res = (|eng: &mut Self, st: &mut StreamingZipformerState| -> Result<(), VoiceError> {
+            loop {
+                let n_frames = st.pending_feats.len() / n_mels;
+                let enough = if flush_all {
+                    n_frames > 0
+                } else {
+                    n_frames >= chunk_t
+                };
+                if !enough {
+                    break;
+                }
+                ran_any = true;
+                let mut x_chunk = Array3::<f32>::from_elem((1, chunk_t, n_mels), silence_floor);
+                let avail = n_frames.min(chunk_t);
+                for t in 0..avail {
+                    for m in 0..n_mels {
+                        x_chunk[[0, t, m]] = st.pending_feats[t * n_mels + m];
+                    }
+                }
+
+                let mut inputs: Vec<(String, NnTensor)> =
+                    Vec::with_capacity(1 + eng.streaming_states.len());
+                inputs.push((x_name.clone(), NnTensor::F32(x_chunk.into_dyn())));
+                for (spec, tensor) in eng.streaming_states.iter().zip(st.states.iter()) {
+                    let val = match tensor {
+                        StateTensor::F32(arr) => NnTensor::F32(arr.clone()),
+                        StateTensor::I64(arr) => NnTensor::I64(arr.clone()),
+                    };
+                    inputs.push((spec.input_name.clone(), val));
+                }
+
+                let outputs = eng.encoder.run(inputs)?;
+                let first_out = outputs.first().ok_or_else(|| {
+                    VoiceError::Inference("Streaming encoder produced zero outputs".to_owned())
+                })?;
+                let out0 = first_out.1.as_f32()?;
+                let shape = out0.shape();
+                if shape.len() == 3 && shape[1] > 0 && shape[2] > 0 {
+                    let enc_frames = shape[1];
+                    let enc_dim = shape[2];
+                    let owned_slice: Vec<f32> = out0
+                        .as_slice()
+                        .map(|s| s.to_vec())
+                        .unwrap_or_else(|| out0.iter().copied().collect());
+                    if is_transducer {
+                        eng.advance_transducer_frames(st, &owned_slice, enc_frames, enc_dim)?;
+                    } else {
+                        eng.advance_ctc_frames(st, &owned_slice, enc_frames, enc_dim);
+                    }
+                }
+
+                let mut out_map: HashMap<String, NnTensor> = outputs.into_iter().collect();
+                let prev_states = std::mem::take(&mut st.states);
+                let mut next_states = Vec::with_capacity(eng.streaming_states.len());
+                for (spec, prev_st) in eng.streaming_states.iter().zip(prev_states) {
+                    if let Some(val) = out_map.remove(&spec.output_name) {
+                        match val {
+                            NnTensor::I64(arr) if spec.is_int64 => {
+                                next_states.push(StateTensor::I64(arr));
+                                continue;
+                            }
+                            NnTensor::F32(arr) if !spec.is_int64 => {
+                                next_states.push(StateTensor::F32(arr));
+                                continue;
+                            }
+                            _ => {}
+                        }
+                    }
+                    next_states.push(prev_st);
+                }
+                st.states = next_states;
+
+                let drop_elems = step.min(n_frames) * n_mels;
+                st.pending_feats.drain(..drop_elems);
+            }
+            Ok(())
+        })(self, &mut st);
+
+        self.stream_state = Some(st);
+        res?;
+        Ok(ran_any)
+    }
+
+    fn peek_streaming_tail(&mut self) -> Result<Option<RawHypothesis>, VoiceError> {
+        let Some(st) = self.stream_state.as_ref() else {
+            return Ok(None);
+        };
+        let n_mels = st.fbank_stream.n_mels();
+        let n_frames = st.pending_feats.len() / n_mels;
+        if n_frames < 16 {
+            return Ok(None);
+        }
+        let chunk_t = self.chunk_t.max(1);
+        let silence_floor = 1e-10_f32.ln();
+        let mut x_chunk = Array3::<f32>::from_elem((1, chunk_t, n_mels), silence_floor);
+        let avail = n_frames.min(chunk_t);
+        for t in 0..avail {
+            for m in 0..n_mels {
+                x_chunk[[0, t, m]] = st.pending_feats[t * n_mels + m];
+            }
+        }
+        let x_name = self
+            .encoder
+            .inputs()
+            .first()
+            .map(|o| o.name.clone())
+            .unwrap_or_else(|| "x".to_owned());
+        let mut inputs: Vec<(String, NnTensor)> =
+            Vec::with_capacity(1 + self.streaming_states.len());
+        inputs.push((x_name, NnTensor::F32(x_chunk.into_dyn())));
+        for (spec, tensor) in self.streaming_states.iter().zip(st.states.iter()) {
+            let val = match tensor {
+                StateTensor::F32(arr) => NnTensor::F32(arr.clone()),
+                StateTensor::I64(arr) => NnTensor::I64(arr.clone()),
+            };
+            inputs.push((spec.input_name.clone(), val));
+        }
+
+        let outputs = self.encoder.run(inputs)?;
+        let first_out = outputs.first().ok_or_else(|| {
+            VoiceError::Inference("Streaming encoder peek produced zero outputs".to_owned())
+        })?;
+        let out0 = first_out.1.as_f32()?;
+        let shape = out0.shape();
+        if shape.len() != 3 || shape[1] == 0 || shape[2] == 0 {
+            return Ok(None);
+        }
+        let enc_frames = shape[1];
+        let enc_dim = shape[2];
+        let owned_slice: Vec<f32> = out0
+            .as_slice()
+            .map(|s| s.to_vec())
+            .unwrap_or_else(|| out0.iter().copied().collect());
+        let is_transducer = self.decoder.is_some() && self.joiner.is_some();
+
+        // Clone only tiny scalar/token metadata so committed streaming state stays exact.
+        let mut tmp_st = StreamingZipformerState {
+            fbank_stream: StreamingKaldiFbank::default(),
+            pending_feats: Vec::new(),
+            states: Vec::new(),
+            transducer_context: st.transducer_context,
+            cached_dec_context: st.cached_dec_context,
+            cached_dec_frame: st.cached_dec_frame.clone(),
+            token_ids: st.token_ids.clone(),
+            token_probs: st.token_probs.clone(),
+            ctc_prev_id: st.ctc_prev_id,
+            logprob_sum: st.logprob_sum,
+            total_frames: st.total_frames,
+            blank_frames: st.blank_frames,
+            emitted_tokens: st.emitted_tokens,
+            last_emitted_len: st.last_emitted_len,
+            last_text: st.last_text.clone(),
+        };
+        if is_transducer {
+            self.advance_transducer_frames(&mut tmp_st, &owned_slice, enc_frames, enc_dim)?;
+        } else {
+            self.advance_ctc_frames(&mut tmp_st, &owned_slice, enc_frames, enc_dim);
+        }
+        let hyp = tmp_st.build_hypothesis(&self.vocab, is_transducer);
+        if hyp.text.is_empty() {
+            Ok(None)
+        } else {
+            Ok(Some(hyp))
+        }
+    }
+
+    fn advance_ctc_frames(
+        &self,
+        st: &mut StreamingZipformerState,
+        slice: &[f32],
+        frames: usize,
+        vocab_size: usize,
+    ) {
+        for t in 0..frames {
+            let row = &slice[t * vocab_size..(t + 1) * vocab_size];
+            let (best_id, best_prob) = softmax_argmax(row);
+            st.total_frames += 1;
+            if best_id == self.vocab.blank_id {
+                st.blank_frames += 1;
+                st.ctc_prev_id = Some(best_id);
+                st.token_ids.push(best_id);
+                st.token_probs.push(best_prob);
+                continue;
+            }
+            if st.ctc_prev_id != Some(best_id) {
+                st.logprob_sum += best_prob.max(1e-7).ln();
+                st.emitted_tokens += 1;
+            }
+            st.ctc_prev_id = Some(best_id);
+            st.token_ids.push(best_id);
+            st.token_probs.push(best_prob);
+        }
+    }
+
+    fn advance_transducer_frames(
+        &mut self,
+        st: &mut StreamingZipformerState,
+        enc_slice: &[f32],
+        frames: usize,
+        enc_dim: usize,
+    ) -> Result<(), VoiceError> {
+        let Some(decoder) = self.decoder.as_mut() else {
+            return Ok(());
+        };
+        let Some(joiner) = self.joiner.as_mut() else {
+            return Ok(());
+        };
+        let dec_in_name = decoder
+            .inputs()
+            .first()
+            .map(|o| o.name.clone())
+            .unwrap_or_else(|| "y".to_owned());
+        let join_enc_name = joiner
+            .inputs()
+            .first()
+            .map(|o| o.name.clone())
+            .unwrap_or_else(|| "encoder_out".to_owned());
+        let join_dec_name = joiner
+            .inputs()
+            .get(1)
+            .map(|o| o.name.clone())
+            .unwrap_or_else(|| "decoder_out".to_owned());
+
+        for t in 0..frames {
+            st.total_frames += 1;
+            let enc_frame = Array2::from_shape_vec(
+                (1, enc_dim),
+                enc_slice[t * enc_dim..(t + 1) * enc_dim].to_vec(),
+            )
+            .map_err(|e| VoiceError::Inference(e.to_string()))?;
+
+            if st.cached_dec_context != Some(st.transducer_context) {
+                let dec_in = Array2::from_shape_vec((1, 2), st.transducer_context.to_vec())
+                    .map_err(|e| VoiceError::Inference(e.to_string()))?;
+                let dec_out = decoder.run(vec![(
+                    dec_in_name.clone(),
+                    NnTensor::I64(dec_in.into_dyn()),
+                )])?;
+                let first_dec = dec_out.first().ok_or_else(|| {
+                    VoiceError::Inference("Transducer decoder produced zero outputs".to_owned())
+                })?;
+                let dec_vec = first_dec.1.as_f32()?.iter().copied().collect::<Vec<f32>>();
+                st.cached_dec_frame = Some(
+                    Array2::from_shape_vec((1, dec_vec.len()), dec_vec)
+                        .map_err(|e| VoiceError::Inference(e.to_string()))?,
+                );
+                st.cached_dec_context = Some(st.transducer_context);
+            }
+            let Some(dec_frame) = st.cached_dec_frame.as_ref() else {
+                continue;
+            };
+            let join_out = joiner.run(vec![
+                (join_enc_name.clone(), NnTensor::F32(enc_frame.into_dyn())),
+                (
+                    join_dec_name.clone(),
+                    NnTensor::F32(dec_frame.clone().into_dyn()),
+                ),
+            ])?;
+            let first_join = join_out.first().ok_or_else(|| {
+                VoiceError::Inference("Transducer joiner produced zero outputs".to_owned())
+            })?;
+            let join_arr = first_join.1.as_f32()?;
+            let Some(logits) = join_arr.as_slice() else {
+                continue;
+            };
+            let (best_id, best_prob) = softmax_argmax(logits);
+            if best_id == self.vocab.blank_id {
+                st.blank_frames += 1;
+            } else {
+                st.transducer_context[0] = st.transducer_context[1];
+                st.transducer_context[1] = best_id as i64;
+                st.token_ids.push(best_id);
+                st.token_probs.push(best_prob);
+                st.logprob_sum += best_prob.max(1e-7).ln();
+                st.emitted_tokens += 1;
+            }
+        }
+        Ok(())
+    }
 }
 
 impl AsrDecoderBackend for ZipformerCtcEngine {
+    fn supports_incremental(&self) -> bool {
+        !self.streaming_states.is_empty()
+    }
+
+    fn begin_stream(&mut self) {
+        if self.streaming_states.is_empty() {
+            self.stream_state = None;
+            return;
+        }
+        let mut st = StreamingZipformerState::new(&self.streaming_states);
+        st.transducer_context = [self.vocab.blank_id as i64; 2];
+        self.stream_state = Some(st);
+    }
+
+    fn push_stream_audio(
+        &mut self,
+        samples_16k: &[f32],
+        allow_partial_peek: bool,
+    ) -> Result<Option<RawHypothesis>, VoiceError> {
+        if self.streaming_states.is_empty() {
+            return Ok(None);
+        }
+        if self.stream_state.is_none() {
+            if samples_16k.is_empty() {
+                return Ok(None);
+            }
+            self.begin_stream();
+        }
+        if !samples_16k.is_empty()
+            && let Some(st) = self.stream_state.as_mut()
+        {
+            let feats = st.fbank_stream.push_samples(samples_16k);
+            if !feats.is_empty() {
+                st.pending_feats.extend_from_slice(&feats);
+            }
+        }
+        let ran = self.drain_streaming_chunks(false)?;
+        if !ran {
+            if allow_partial_peek {
+                return self.peek_streaming_tail();
+            }
+            return Ok(None);
+        }
+        let is_transducer = self.decoder.is_some() && self.joiner.is_some();
+        let Some(st) = self.stream_state.as_mut() else {
+            return Ok(None);
+        };
+        if st.token_ids.len() == st.last_emitted_len && !st.last_text.is_empty() {
+            if allow_partial_peek {
+                return self.peek_streaming_tail();
+            }
+            return Ok(None);
+        }
+        let hyp = st.build_hypothesis(&self.vocab, is_transducer);
+        if hyp.text.is_empty() {
+            return Ok(None);
+        }
+        st.last_emitted_len = st.token_ids.len();
+        st.last_text = hyp.text.clone();
+        Ok(Some(hyp))
+    }
+
+    fn finish_stream(&mut self, full_segment_16k: &[f32]) -> Result<RawHypothesis, VoiceError> {
+        if self.streaming_states.is_empty() {
+            return self.decode_segment(full_segment_16k);
+        }
+        if self.stream_state.is_none() {
+            self.begin_stream();
+            if let Some(st) = self.stream_state.as_mut() {
+                let feats = st.fbank_stream.push_samples(full_segment_16k);
+                st.pending_feats.extend_from_slice(&feats);
+            }
+        }
+        if let Some(st) = self.stream_state.as_mut() {
+            // Append 0.5 s silence tail once at utterance end so Zipformer right-context flushes.
+            let tail = st.fbank_stream.flush(8_000);
+            if !tail.is_empty() {
+                st.pending_feats.extend_from_slice(&tail);
+            }
+        }
+        self.drain_streaming_chunks(true)?;
+        let is_transducer = self.decoder.is_some() && self.joiner.is_some();
+        let hyp = self
+            .stream_state
+            .take()
+            .map(|st| st.build_hypothesis(&self.vocab, is_transducer))
+            .unwrap_or(RawHypothesis {
+                text: String::new(),
+                mean_token_prob: 0.0,
+                avg_logprob: -3.0,
+                no_speech_prob: 0.99,
+                blank_dominance_ratio: 1.0,
+                source: DecoderSource::ZipformerCtc,
+            });
+        Ok(hyp)
+    }
+
+    fn reset_stream(&mut self) {
+        self.stream_state = None;
+    }
+
     fn decode_segment(&mut self, samples_16k: &[f32]) -> Result<RawHypothesis, VoiceError> {
         if !self.streaming_states.is_empty() {
             return self.decode_streaming_zipformer(samples_16k);

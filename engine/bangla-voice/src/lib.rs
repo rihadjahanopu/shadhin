@@ -36,12 +36,14 @@ mod tests {
     use crate::commands::{VoiceCommand, apply_spoken_commands};
     use crate::config::VoiceEngineConfig;
     use crate::denoise::{SpeechDenoiser, compute_rms};
+    use crate::error::VoiceError;
     use crate::eval::{builtin_eval_suite, run_eval_fixtures};
     use crate::features::{KaldiFbank, WhisperMelExtractor};
     use crate::hallucination_guard::{
         AbstainReason, DecoderSource, GuardVerdict, HallucinationGuard, RawHypothesis,
         has_repetitive_ngram_loop, zlib_compression_ratio,
     };
+    use crate::pipeline::{VoicePipeline, VoicePipelineEvent};
     use crate::vad::{VadEvent, VoiceActivityDetector};
 
     #[test]
@@ -197,5 +199,194 @@ mod tests {
         assert_eq!(rep.clean_exact_matches, rep.clean_total);
         assert_eq!(rep.clean_pass_rate_pct, 100.0);
         assert_eq!(rep.zero_hallucination_rate_pct, 100.0);
+    }
+
+    #[test]
+    fn streaming_kaldi_fbank_matches_batch_extraction() {
+        let samples: Vec<f32> = (0..16_000)
+            .map(|i| 0.25 * (2.0 * PI * 310.0 * i as f32 / 16_000.0).sin())
+            .collect();
+        let batch = KaldiFbank::default().extract_with_options(&samples, false, false);
+        let mut stream = crate::features::StreamingKaldiFbank::default();
+        let mut flat = Vec::new();
+        for chunk in samples.chunks(512) {
+            flat.extend_from_slice(&stream.push_samples(chunk));
+        }
+        flat.extend_from_slice(&stream.flush(0));
+        assert_eq!(flat.len(), batch.len());
+        let max_diff = flat
+            .iter()
+            .zip(batch.iter())
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0_f32, f32::max);
+        assert!(max_diff < 1e-4, "max_diff={max_diff}");
+    }
+
+    #[test]
+    fn single_word_emits_partial_before_endpoint_silence() {
+        let cfg = VoiceEngineConfig::default();
+        let mut vad = VoiceActivityDetector::new(&cfg, None);
+        // ~352 ms voiced tone (11 frames * 512 samples) + brief silence entering TrailingSilence.
+        let word: Vec<f32> = (0..5_632)
+            .map(|i| 0.35 * (2.0 * PI * 240.0 * i as f32 / 16_000.0).sin())
+            .collect();
+        let mut events = vad.push_16k(&word, Some(0.95));
+        events.extend(vad.push_16k(&vec![0.0_f32; 1_024], Some(0.02)));
+        assert!(
+            events.iter().any(|e| matches!(e, VadEvent::Partial(_))),
+            "expected immediate Partial for single word on TrailingSilence"
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, VadEvent::UtteranceComplete(_))),
+            "endpoint silence should not have finished yet"
+        );
+    }
+
+    #[test]
+    fn provisional_guard_shows_live_partial_while_keeping_strict_final_abstain() {
+        let cfg = VoiceEngineConfig::default();
+        let guard = HallucinationGuard::new(&cfg);
+        let mid_conf = RawHypothesis {
+            text: "বাংলাদেশ".to_owned(),
+            mean_token_prob: 0.62,
+            avg_logprob: -0.45,
+            no_speech_prob: 0.05,
+            blank_dominance_ratio: 0.65,
+            source: DecoderSource::ZipformerCtc,
+        };
+        assert!(matches!(
+            guard.evaluate_provisional(&mid_conf, cfg.provisional_threshold),
+            GuardVerdict::Accepted { .. }
+        ));
+        assert!(matches!(
+            guard.evaluate(&mid_conf, None, 1.0, 1),
+            GuardVerdict::Abstained {
+                reason: AbstainReason::LowAcousticConfidence,
+                ..
+            }
+        ));
+        let loop_hyp = RawHypothesis {
+            text: "কথা কথা কথা কথা".to_owned(),
+            mean_token_prob: 0.95,
+            avg_logprob: -0.1,
+            no_speech_prob: 0.02,
+            blank_dominance_ratio: 0.5,
+            source: DecoderSource::ZipformerCtc,
+        };
+        assert!(matches!(
+            guard.evaluate_provisional(&loop_hyp, cfg.provisional_threshold),
+            GuardVerdict::Abstained { .. }
+        ));
+    }
+
+    #[test]
+    fn local_agreement_commits_stable_prefix_once_without_duplication() {
+        struct StubBackend;
+        impl crate::asr_ctc::AsrDecoderBackend for StubBackend {
+            fn decode_segment(&mut self, _: &[f32]) -> Result<RawHypothesis, VoiceError> {
+                Ok(RawHypothesis {
+                    text: "আমি বাংলা লিখছি এখন".to_owned(),
+                    mean_token_prob: 0.95,
+                    avg_logprob: -0.1,
+                    no_speech_prob: 0.01,
+                    blank_dominance_ratio: 0.4,
+                    source: DecoderSource::SyntheticTest,
+                })
+            }
+        }
+
+        let cfg = VoiceEngineConfig::default();
+        let dict = std::sync::Arc::new(bangla_core::Dict::embedded().clone());
+        let mut pipe =
+            VoicePipeline::with_backends(cfg, dict, Box::new(StubBackend), None).expect("pipeline");
+
+        let mk = |t: &str| RawHypothesis {
+            text: t.to_owned(),
+            mean_token_prob: 0.92,
+            avg_logprob: -0.1,
+            no_speech_prob: 0.01,
+            blank_dominance_ratio: 0.4,
+            source: DecoderSource::SyntheticTest,
+        };
+        let e1 = pipe.evaluate_hypotheses(mk("আমি বাংলা লিখছি"), None, false, 10);
+        assert!(
+            matches!(e1.as_slice(), [VoicePipelineEvent::Preedit { text, .. }] if text == "আমি বাংলা লিখছি")
+        );
+
+        let e2 = pipe.evaluate_hypotheses(mk("আমি বাংলা লিখছি এখন"), None, false, 12);
+        assert_eq!(e2.len(), 2);
+        assert!(matches!(&e2[0], VoicePipelineEvent::Commit { text, .. } if text == "আমি বাংলা "));
+        assert!(matches!(&e2[1], VoicePipelineEvent::Preedit { text, .. } if text == "লিখছি এখন"));
+
+        let e3 = pipe.evaluate_hypotheses(mk("আমি বাংলা লিখছি এখন"), None, true, 15);
+        assert!(
+            matches!(e3.as_slice(), [VoicePipelineEvent::Commit { text, .. }] if text == "লিখছি এখন।")
+        );
+    }
+
+    #[test]
+    fn incremental_backend_streams_partials_past_3500ms() {
+        struct StreamStub {
+            chunks: usize,
+        }
+        impl crate::asr_ctc::AsrDecoderBackend for StreamStub {
+            fn supports_incremental(&self) -> bool {
+                true
+            }
+            fn push_stream_audio(
+                &mut self,
+                _: &[f32],
+                allow_partial_peek: bool,
+            ) -> Result<Option<RawHypothesis>, VoiceError> {
+                self.chunks += 1;
+                if allow_partial_peek {
+                    Ok(Some(RawHypothesis {
+                        text: "আমি বাংলা".to_owned(),
+                        mean_token_prob: 0.90,
+                        avg_logprob: -0.2,
+                        no_speech_prob: 0.02,
+                        blank_dominance_ratio: 0.5,
+                        source: DecoderSource::SyntheticTest,
+                    }))
+                } else {
+                    Ok(None)
+                }
+            }
+            fn decode_segment(&mut self, _: &[f32]) -> Result<RawHypothesis, VoiceError> {
+                Ok(RawHypothesis {
+                    text: "আমি বাংলা".to_owned(),
+                    mean_token_prob: 0.90,
+                    avg_logprob: -0.2,
+                    no_speech_prob: 0.02,
+                    blank_dominance_ratio: 0.5,
+                    source: DecoderSource::SyntheticTest,
+                })
+            }
+        }
+
+        let cfg = VoiceEngineConfig::default();
+        let dict = std::sync::Arc::new(bangla_core::Dict::embedded().clone());
+        let mut pipe =
+            VoicePipeline::with_backends(cfg, dict, Box::new(StreamStub { chunks: 0 }), None)
+                .expect("pipeline");
+
+        // Feed 4.5 s of continuous speech (well past the old 3.5 s partial cutoff).
+        let speech: Vec<f32> = (0..72_000)
+            .map(|i| 0.35 * (2.0 * PI * 240.0 * i as f32 / 16_000.0).sin())
+            .collect();
+        let mut preedits = 0usize;
+        for chunk in speech.chunks(4_000) {
+            for ev in pipe.push_16k_audio(chunk) {
+                if matches!(ev, VoicePipelineEvent::Preedit { .. }) {
+                    preedits += 1;
+                }
+            }
+        }
+        assert!(
+            preedits >= 3,
+            "expected streaming preedits past 3.5s, got {preedits}"
+        );
     }
 }
