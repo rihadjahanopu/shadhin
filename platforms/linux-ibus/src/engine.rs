@@ -271,9 +271,7 @@ impl IbusSessionState {
                 self.clear_preedit_cmds(&mut cmds);
                 if !self.last_voice_text.is_empty() {
                     let trimmed = self.last_voice_text.trim_end_matches(' ');
-                    let cut_idx = trimmed
-                        .rfind(|c: char| matches!(c, ' ' | '\t' | '\n' | '\r'))
-                        .map_or(0, |i| i + 1);
+                    let cut_idx = trimmed.rfind([' ', '\t', '\n', '\r']).map_or(0, |i| i + 1);
                     let del_chars = self.last_voice_text[cut_idx..].chars().count() as u32;
                     self.last_voice_text.truncate(cut_idx);
                     self.last_voice_chars = self.last_voice_text.chars().count() as u32;
@@ -290,7 +288,7 @@ impl IbusSessionState {
                 if !self.last_voice_text.is_empty() {
                     let cut_idx = self
                         .last_voice_text
-                        .rfind(|c: char| matches!(c, '\n' | '\r'))
+                        .rfind(['\n', '\r'])
                         .map_or(0, |i| i + 1);
                     let del_chars = self.last_voice_text[cut_idx..].chars().count() as u32;
                     self.last_voice_text.truncate(cut_idx);
