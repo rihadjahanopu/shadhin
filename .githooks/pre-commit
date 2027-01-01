@@ -49,14 +49,16 @@ for file in "${STAGED_FILES[@]}"; do
 
   case "$file" in
     *.rs) HAS_RUST=true ;;
-    core/bangla-ffi/*|core/bangla-core/src/voice_ipc.rs|platforms/macos-imk/Sources/BanglaCBridge/include/bangla_core.h)
-      HAS_FFI_HEADER=true
-      ;;
     Cargo.toml|*/Cargo.toml|Cargo.lock)
       HAS_CARGO_MANIFEST=true
       ;;
     *.sh|packaging/linux/AppRun)
       HAS_SH=true
+      ;;
+  esac
+  case "$file" in
+    core/bangla-ffi/*|core/bangla-core/src/voice_ipc.rs|platforms/macos-imk/Sources/BanglaCBridge/include/bangla_core.h)
+      HAS_FFI_HEADER=true
       ;;
   esac
 done
