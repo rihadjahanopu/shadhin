@@ -53,6 +53,7 @@ pub enum SettingsTab {
     #[default]
     General,
     Interface,
+    Fonts,
     Hotkeys,
     Phonetic,
     AvroGuide,
@@ -70,6 +71,7 @@ impl SettingsTab {
     pub const ALL: &'static [Self] = &[
         Self::General,
         Self::Interface,
+        Self::Fonts,
         Self::Hotkeys,
         Self::Phonetic,
         Self::AvroGuide,
@@ -86,6 +88,7 @@ impl SettingsTab {
         match self {
             Self::General => "general",
             Self::Interface => "interface",
+            Self::Fonts => "fonts",
             Self::Hotkeys => "hotkeys",
             Self::Phonetic => "phonetic",
             Self::AvroGuide => "avro-guide",

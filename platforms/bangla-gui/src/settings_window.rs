@@ -215,7 +215,10 @@ impl SettingsWindow {
         };
         match tab {
             SettingsTab::General => tabs::general::render_general_tab(&self.state, &palette, cx),
-            SettingsTab::Interface => tabs::interface::render_interface_tab(
+            SettingsTab::Interface => {
+                tabs::interface::render_interface_tab(&self.state, &palette, cx)
+            }
+            SettingsTab::Fonts => tabs::fonts::render_fonts_tab(
                 &self.state,
                 &self.ui_font_field,
                 &palette,
@@ -379,6 +382,7 @@ impl gpui::Render for SettingsWindow {
             let st = self.state.read(cx);
             (st.update_state.clone(), st.update_banner_dismissed)
         };
+        let fonts_missing_count = self.state.read(cx).missing_font_ids().len();
         let (update_available_ver, update_badge_active) = match &update_state {
             UpdateState::Available(u) => (Some(u.version.clone()), true),
             UpdateState::Downloading { .. } | UpdateState::ReadyToRestart { .. } => (None, true),
@@ -791,6 +795,16 @@ impl gpui::Render for SettingsWindow {
                                         .text_xs()
                                         .text_color(palette.text_secondary)
                                         .child("Offline"),
+                                )
+                            })
+                            .when(tab == SettingsTab::Fonts && fonts_missing_count > 0, |d| {
+                                d.child(
+                                    div()
+                                        .w(px(7.))
+                                        .h(px(7.))
+                                        .rounded_full()
+                                        .bg(palette.warning)
+                                        .flex_shrink_0(),
                                 )
                             })
                             .when(tab == SettingsTab::Updates && update_badge_active, |d| {

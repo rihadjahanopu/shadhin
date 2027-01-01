@@ -371,7 +371,7 @@ pub fn render_general_tab(
                         palette,
                         move |_, _, cx| {
                             st_open_fonts.update(cx, |s, cx| {
-                                s.active_tab = SettingsTab::Interface;
+                                s.active_tab = SettingsTab::Fonts;
                                 cx.notify();
                             });
                         },

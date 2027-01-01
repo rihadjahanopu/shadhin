@@ -2,6 +2,7 @@ pub mod autocorrect;
 pub mod avro_guide;
 pub mod emoji;
 pub mod fixed;
+pub mod fonts;
 pub mod general;
 pub mod hotkeys;
 pub mod interface;

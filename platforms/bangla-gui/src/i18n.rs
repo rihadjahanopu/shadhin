@@ -27,6 +27,7 @@ impl SettingsGroup {
             Self::Core => &[
                 SettingsTab::General,
                 SettingsTab::Interface,
+                SettingsTab::Fonts,
                 SettingsTab::Hotkeys,
             ],
             Self::Typing => &[
@@ -64,6 +65,8 @@ pub fn tab_label(tab: SettingsTab, lang: UiLanguage) -> &'static str {
         (SettingsTab::General, UiLanguage::Bengali) => "সাধারণ",
         (SettingsTab::Interface, UiLanguage::English) => "Appearance & Themes",
         (SettingsTab::Interface, UiLanguage::Bengali) => "থিম ও ইন্টারফেস",
+        (SettingsTab::Fonts, UiLanguage::English) => "Fonts",
+        (SettingsTab::Fonts, UiLanguage::Bengali) => "ফন্ট",
         (SettingsTab::Hotkeys, UiLanguage::English) => "Hotkeys",
         (SettingsTab::Hotkeys, UiLanguage::Bengali) => "শর্টকাট কি",
         (SettingsTab::Phonetic, UiLanguage::English) => "Phonetic",

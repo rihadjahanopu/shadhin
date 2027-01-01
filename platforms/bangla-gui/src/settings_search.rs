@@ -62,10 +62,10 @@ pub static SEARCH_INDEX: &[SearchEntry] = &[
         keywords: "theme skin color dark light daylight custom accent থিম রঙ",
     },
     SearchEntry {
-        tab: SettingsTab::Interface,
+        tab: SettingsTab::Fonts,
         label_en: "Fonts & Font Studio",
         label_bn: "ফন্ট ও ফন্ট স্টুডিও",
-        keywords: "font kalpurush noto sans bengali ui font studio ফন্ট কালপুরুষ",
+        keywords: "font kalpurush noto sans bengali syloti repair ui font studio ফন্ট কালপুরুষ সিলেটি",
     },
     SearchEntry {
         tab: SettingsTab::Interface,
@@ -208,7 +208,7 @@ mod tests {
         assert!(voice_bn.iter().any(|e| e.tab == SettingsTab::Voice));
 
         let font = search_settings("ফন্ট", 5);
-        assert!(font.iter().any(|e| e.tab == SettingsTab::Interface));
+        assert!(font.iter().any(|e| e.tab == SettingsTab::Fonts));
 
         // Oversized multi-byte query never panics.
         let huge = "বাংলা ".repeat(60);
