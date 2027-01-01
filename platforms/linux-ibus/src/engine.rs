@@ -68,6 +68,7 @@ pub struct IbusSessionState {
     secure_input: bool,
     focus_epoch: u64,
     last_voice_chars: u32,
+    last_voice_text: String,
     voice_sub: VoiceIpcSubscriber,
 }
 
@@ -103,6 +104,7 @@ impl IbusSessionState {
             secure_input: false,
             focus_epoch: 0,
             last_voice_chars: 0,
+            last_voice_text: String::new(),
             voice_sub: VoiceIpcSubscriber::new(),
         }
     }
@@ -249,6 +251,7 @@ impl IbusSessionState {
                 self.clear_preedit_cmds(&mut cmds);
                 if !frame.text.is_empty() {
                     self.last_voice_chars = frame.text.chars().count() as u32;
+                    self.last_voice_text = frame.text.clone();
                     cmds.push(IbusCommand::CommitText(frame.text.clone()));
                 }
             }
@@ -257,10 +260,47 @@ impl IbusSessionState {
                 if self.last_voice_chars > 0 {
                     let n = self.last_voice_chars;
                     self.last_voice_chars = 0;
+                    self.last_voice_text.clear();
                     cmds.push(IbusCommand::DeleteSurrounding {
                         offset: -(n as i32),
                         n_chars: n,
                     });
+                }
+            }
+            VoiceIpcOp::DeletePrevWord => {
+                self.clear_preedit_cmds(&mut cmds);
+                if !self.last_voice_text.is_empty() {
+                    let trimmed = self.last_voice_text.trim_end_matches(' ');
+                    let cut_idx = trimmed
+                        .rfind(|c: char| matches!(c, ' ' | '\t' | '\n' | '\r'))
+                        .map_or(0, |i| i + 1);
+                    let del_chars = self.last_voice_text[cut_idx..].chars().count() as u32;
+                    self.last_voice_text.truncate(cut_idx);
+                    self.last_voice_chars = self.last_voice_text.chars().count() as u32;
+                    if del_chars > 0 {
+                        cmds.push(IbusCommand::DeleteSurrounding {
+                            offset: -(del_chars as i32),
+                            n_chars: del_chars,
+                        });
+                    }
+                }
+            }
+            VoiceIpcOp::DeleteLine => {
+                self.clear_preedit_cmds(&mut cmds);
+                if !self.last_voice_text.is_empty() {
+                    let cut_idx = self
+                        .last_voice_text
+                        .rfind(|c: char| matches!(c, '\n' | '\r'))
+                        .map_or(0, |i| i + 1);
+                    let del_chars = self.last_voice_text[cut_idx..].chars().count() as u32;
+                    self.last_voice_text.truncate(cut_idx);
+                    self.last_voice_chars = self.last_voice_text.chars().count() as u32;
+                    if del_chars > 0 {
+                        cmds.push(IbusCommand::DeleteSurrounding {
+                            offset: -(del_chars as i32),
+                            n_chars: del_chars,
+                        });
+                    }
                 }
             }
         }

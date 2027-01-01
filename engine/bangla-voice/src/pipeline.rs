@@ -2,19 +2,22 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
 
-use bangla_core::{AppConfig, Dict, SmartCache, current_unix_secs, default_config_dir};
+use bangla_core::{
+    AppConfig, Dict, SmartCache, VoiceStrictness, current_unix_secs, default_config_dir,
+    fold_bengali_key,
+};
 
 use crate::asr_ctc::{AsrDecoderBackend, ZipformerCtcEngine};
 use crate::asr_whisper::WhisperBnVerifier;
 use crate::audio::VoiceResampler;
-use crate::commands::VoiceCommand;
+use crate::commands::{VoiceCommand, is_potential_command_word};
 use crate::config::VoiceEngineConfig;
 use crate::denoise::SpeechDenoiser;
 use crate::error::VoiceError;
 use crate::hallucination_guard::{AbstainReason, GuardVerdict, HallucinationGuard, RawHypothesis};
 use crate::models::{ModelPackStatus, find_file_in_pack_dir, inspect_all_packs};
 use crate::postprocess::{
-    PostprocessContext, finalize_bengali_utterance, finalize_bengali_utterance_with_options,
+    PostprocessContext, finalize_bengali_utterance, finalize_bengali_utterance_with_confidences,
 };
 use crate::vad::{SileroVadOnnx, SpeechSegment, VadEvent, VoiceActivityDetector};
 
@@ -87,7 +90,9 @@ pub struct VoicePipeline {
     speech_started_at: Option<Instant>,
     first_partial_recorded: bool,
     prev_provisional_words: Vec<String>,
-    committed_prefix_words: usize,
+    committed_prefix_tokens: Vec<String>,
+    last_word_confs: Vec<f32>,
+    last_visible_preedit: Option<String>,
     pub stats: VoiceStats,
 }
 
@@ -170,7 +175,10 @@ impl VoicePipeline {
         } else {
             "Acoustic VAD"
         };
-        let loaded = load_runtime_backends(&cfg, vad_tag);
+        let mut loaded = load_runtime_backends(&cfg, vad_tag);
+        if let Some(p) = loaded.primary.as_mut() {
+            p.set_lexicon_context(Arc::clone(&dict), HashMap::new());
+        }
 
         let denoiser = SpeechDenoiser::new(cfg.noise_suppression, cfg.capture_sample_rate);
         let vad = VoiceActivityDetector::new(&cfg, silero);
@@ -201,7 +209,9 @@ impl VoicePipeline {
             speech_started_at: None,
             first_partial_recorded: false,
             prev_provisional_words: Vec::new(),
-            committed_prefix_words: 0,
+            committed_prefix_tokens: Vec::new(),
+            last_word_confs: Vec::new(),
+            last_visible_preedit: None,
             stats: VoiceStats {
                 runtime_ready: loaded.runtime_ready,
                 runtime_note: loaded.runtime_note,
@@ -214,9 +224,10 @@ impl VoicePipeline {
     pub fn with_backends(
         cfg: VoiceEngineConfig,
         dict: Arc<Dict>,
-        primary: Box<dyn AsrDecoderBackend>,
+        mut primary: Box<dyn AsrDecoderBackend>,
         verifier: Option<Box<dyn AsrDecoderBackend>>,
     ) -> Result<Self, VoiceError> {
+        primary.set_lexicon_context(Arc::clone(&dict), HashMap::new());
         let resampler = VoiceResampler::new(cfg.capture_sample_rate, cfg.target_sample_rate)?;
         let denoiser = SpeechDenoiser::new(cfg.noise_suppression, cfg.capture_sample_rate);
         let vad = VoiceActivityDetector::new(&cfg, None);
@@ -239,7 +250,9 @@ impl VoicePipeline {
             speech_started_at: None,
             first_partial_recorded: false,
             prev_provisional_words: Vec::new(),
-            committed_prefix_words: 0,
+            committed_prefix_tokens: Vec::new(),
+            last_word_confs: Vec::new(),
+            last_visible_preedit: None,
             stats: VoiceStats {
                 runtime_ready: true,
                 runtime_note: "Custom injected backend".to_owned(),
@@ -269,7 +282,10 @@ impl VoicePipeline {
             } else {
                 "Acoustic VAD"
             };
-            let loaded = load_runtime_backends(&self.cfg, vad_tag);
+            let mut loaded = load_runtime_backends(&self.cfg, vad_tag);
+            if let Some(p) = loaded.primary.as_mut() {
+                p.set_lexicon_context(Arc::clone(&self.dict), self.bigrams.clone());
+            }
             self.primary_backend = loaded.primary;
             self.verifier_backend = loaded.verifier;
             self.stats.runtime_ready = loaded.runtime_ready;
@@ -320,7 +336,9 @@ impl VoicePipeline {
         self.speech_started_at = None;
         self.first_partial_recorded = false;
         self.prev_provisional_words.clear();
-        self.committed_prefix_words = 0;
+        self.committed_prefix_tokens.clear();
+        self.last_word_confs.clear();
+        self.last_visible_preedit = None;
     }
 
     /// Feeds incoming `capture_sample_rate` (default 48 kHz) mono PCM chunks through RNNoise,
@@ -412,16 +430,38 @@ impl VoicePipeline {
             guard.evaluate_provisional(&primary, self.cfg.provisional_threshold)
         };
 
+        let primary_avg_logprob = primary.avg_logprob;
+        let primary_no_speech = primary.no_speech_prob;
+        let primary_blank_ratio = primary.blank_dominance_ratio;
+
         match verdict {
             GuardVerdict::Abstained {
-                reason, confidence, ..
+                reason,
+                best_guess,
+                confidence,
             } => {
                 if !is_final {
                     return Vec::new();
                 }
+                // Non-destructive borderline policy: outside Strict99, never wipe real Bengali
+                // speech that was already clean enough to preview (`>= provisional_threshold`),
+                // provided acoustic logprob & lexicon signals reject mumbles/silence/noise.
+                let lex_ok = pre_lex.total_words < 2 || pre_lex.verified_ratio >= 0.34;
+                let allow_borderline_commit = reason == AbstainReason::LowAcousticConfidence
+                    && self.cfg.strictness != VoiceStrictness::Strict99
+                    && confidence >= self.cfg.provisional_threshold
+                    && primary_avg_logprob >= self.cfg.min_avg_logprob
+                    && primary_no_speech <= self.cfg.max_no_speech_prob
+                    && primary_blank_ratio <= 0.90
+                    && lex_ok
+                    && !best_guess.trim().is_empty();
+                if allow_borderline_commit {
+                    return self.finalize_and_commit_text(&best_guess, confidence, elapsed_ms);
+                }
                 self.stats.abstained_count += 1;
                 self.stats.last_confidence = confidence;
                 self.stats.last_abstain_reason = Some(reason);
+                self.last_visible_preedit = None;
                 vec![VoicePipelineEvent::Abstained {
                     reason,
                     message_bn: reason.user_hint_bn().to_owned(),
@@ -431,21 +471,22 @@ impl VoicePipeline {
             GuardVerdict::Accepted {
                 text, confidence, ..
             } => {
-                let post = finalize_bengali_utterance_with_options(
-                    &text,
-                    &PostprocessContext {
-                        dict: &self.dict,
-                        user_words: &self.user_words,
-                        autocorrect: &self.autocorrect_rules,
-                        bigrams: Some(&self.bigrams),
-                        spoken_commands: is_final && self.cfg.spoken_commands,
-                        auto_punctuate: self.cfg.auto_punctuate,
-                        is_final,
-                    },
-                    is_final && self.cfg.numeral_normalize,
-                );
-
                 if !is_final {
+                    let word_confs = std::mem::take(&mut self.last_word_confs);
+                    let post = finalize_bengali_utterance_with_confidences(
+                        &text,
+                        &word_confs,
+                        &PostprocessContext {
+                            dict: &self.dict,
+                            user_words: &self.user_words,
+                            autocorrect: &self.autocorrect_rules,
+                            bigrams: Some(&self.bigrams),
+                            spoken_commands: false,
+                            auto_punctuate: false,
+                            is_final: false,
+                        },
+                        false,
+                    );
                     if post.text.is_empty() {
                         return Vec::new();
                     }
@@ -463,35 +504,64 @@ impl VoicePipeline {
                     );
                 }
 
-                let mut out = Vec::new();
-                let final_text = if self.committed_prefix_words > 0 {
-                    slice_uncommitted_words(&post.text, self.committed_prefix_words)
-                } else {
-                    post.text
-                };
-                if !final_text.is_empty() {
-                    self.record_session_bigrams(&final_text);
-                    let id = self.next_utterance_id;
-                    self.next_utterance_id += 1;
-                    self.stats.accepted_count += 1;
-                    self.stats.last_confidence = confidence;
-                    self.stats.last_abstain_reason = None;
-                    self.stats.last_latency_ms = elapsed_ms;
-                    out.push(VoicePipelineEvent::Commit {
-                        utterance_id: id,
-                        text: final_text,
-                        confidence,
-                        verified_ratio: post.verified_ratio,
-                        lexicon_corrections: post.lexicon_corrections,
-                        latency_ms: elapsed_ms,
-                    });
-                }
-                for cmd in post.commands {
-                    out.push(VoicePipelineEvent::Command(cmd));
-                }
-                out
+                self.finalize_and_commit_text(&text, confidence, elapsed_ms)
             }
         }
+    }
+
+    fn finalize_and_commit_text(
+        &mut self,
+        accepted_text: &str,
+        confidence: f32,
+        elapsed_ms: u64,
+    ) -> Vec<VoicePipelineEvent> {
+        let word_confs = std::mem::take(&mut self.last_word_confs);
+        let raw_words: Vec<&str> = accepted_text.split_whitespace().collect();
+        let (uncommitted_raw, aligned_offset) =
+            strip_committed_prefix_with_offset(&raw_words, &self.committed_prefix_tokens);
+        let tail_confs = word_confs
+            .get(aligned_offset..)
+            .unwrap_or(&[]);
+
+        let post = finalize_bengali_utterance_with_confidences(
+            &uncommitted_raw,
+            tail_confs,
+            &PostprocessContext {
+                dict: &self.dict,
+                user_words: &self.user_words,
+                autocorrect: &self.autocorrect_rules,
+                bigrams: Some(&self.bigrams),
+                spoken_commands: self.cfg.spoken_commands,
+                auto_punctuate: self.cfg.auto_punctuate,
+                is_final: true,
+            },
+            self.cfg.numeral_normalize,
+        );
+
+        let mut out = Vec::new();
+        let final_text = post.text;
+        if !final_text.is_empty() {
+            self.record_session_bigrams(&final_text);
+            let id = self.next_utterance_id;
+            self.next_utterance_id += 1;
+            self.stats.accepted_count += 1;
+            self.stats.last_confidence = confidence;
+            self.stats.last_abstain_reason = None;
+            self.stats.last_latency_ms = elapsed_ms;
+            self.last_visible_preedit = None;
+            out.push(VoicePipelineEvent::Commit {
+                utterance_id: id,
+                text: final_text,
+                confidence,
+                verified_ratio: post.verified_ratio,
+                lexicon_corrections: post.lexicon_corrections,
+                latency_ms: elapsed_ms,
+            });
+        }
+        for cmd in post.commands {
+            out.push(VoicePipelineEvent::Command(cmd));
+        }
+        out
     }
 
     fn process_provisional_with_agreement(
@@ -504,31 +574,35 @@ impl VoicePipeline {
         let cur_words: Vec<String> = text.split_whitespace().map(ToOwned::to_owned).collect();
         let mut out = Vec::new();
 
+        // Safe 2-word trailing buffer: require 2 consecutive agreeing provisional snapshots and
+        // keep at least 2 trailing right-context words underlined before locking prefix tokens.
         if self.cfg.realtime_word_commit
-            && cur_words.len() >= 3
+            && cur_words.len() >= 4
             && self.prev_provisional_words.len() >= 3
             && confidence >= self.cfg.abstain_threshold
         {
             let max_stable = cur_words
                 .len()
                 .min(self.prev_provisional_words.len())
-                .saturating_sub(1);
+                .saturating_sub(2);
             let mut lcp = 0usize;
             while lcp < max_stable && cur_words[lcp] == self.prev_provisional_words[lcp] {
                 lcp += 1;
             }
-            if lcp > self.committed_prefix_words {
-                let mut safe_end = self.committed_prefix_words;
-                for w in &cur_words[self.committed_prefix_words..lcp] {
-                    if is_potential_spoken_command_word(w) {
+            let committed_len = self.committed_prefix_tokens.len();
+            if lcp > committed_len {
+                let mut safe_end = committed_len;
+                for w in &cur_words[committed_len..lcp] {
+                    if is_potential_command_word(w) {
                         break;
                     }
                     safe_end += 1;
                 }
-                if safe_end > self.committed_prefix_words {
-                    let locked_slice = &cur_words[self.committed_prefix_words..safe_end];
+                if safe_end > committed_len {
+                    let locked_slice = &cur_words[committed_len..safe_end];
                     let commit_text = format!("{} ", locked_slice.join(" "));
-                    self.committed_prefix_words = safe_end;
+                    self.committed_prefix_tokens
+                        .extend(locked_slice.iter().cloned());
                     self.record_session_bigrams(&commit_text);
                     let id = self.next_utterance_id;
                     self.next_utterance_id += 1;
@@ -549,12 +623,14 @@ impl VoicePipeline {
         }
 
         self.prev_provisional_words = cur_words;
-        let tail = if self.committed_prefix_words > 0 {
-            slice_uncommitted_words(text, self.committed_prefix_words)
-        } else {
-            text.to_owned()
-        };
+        let word_refs: Vec<&str> = self
+            .prev_provisional_words
+            .iter()
+            .map(String::as_str)
+            .collect();
+        let (tail, _) = strip_committed_prefix_with_offset(&word_refs, &self.committed_prefix_tokens);
         if !tail.is_empty() {
+            self.last_visible_preedit = Some(tail.clone());
             out.push(VoicePipelineEvent::Preedit {
                 text: tail,
                 confidence,
@@ -571,13 +647,31 @@ impl VoicePipeline {
                 } => {
                     self.reset_streaming_agreement();
                     self.speech_started_at = Some(Instant::now());
-                    if let Some(primary) = self.primary_backend.as_mut()
+                    out.push(VoicePipelineEvent::ListeningStarted);
+                    let t0 = Instant::now();
+                    let hyp_opt = if let Some(primary) = self.primary_backend.as_mut()
                         && primary.supports_incremental()
                     {
                         primary.begin_stream();
-                        let _ = primary.push_stream_audio(&pre_roll_and_onset_16k, false);
+                        match primary.push_stream_audio(&pre_roll_and_onset_16k, false) {
+                            Ok(opt) => {
+                                self.stats.last_decode_error = None;
+                                self.last_word_confs = primary.last_word_confidences().to_vec();
+                                opt
+                            }
+                            Err(err) => {
+                                self.stats.last_decode_error = Some(err.to_string());
+                                None
+                            }
+                        }
+                    } else {
+                        None
+                    };
+                    if let Some(hyp) = hyp_opt {
+                        self.last_raw_hypothesis = Some(hyp.clone());
+                        let elapsed_ms = t0.elapsed().as_millis() as u64;
+                        out.extend(self.evaluate_hypotheses(hyp, None, false, elapsed_ms));
                     }
-                    out.push(VoicePipelineEvent::ListeningStarted);
                 }
                 VadEvent::StreamChunk(chunk) => {
                     let t0 = Instant::now();
@@ -587,6 +681,7 @@ impl VoicePipeline {
                         match primary.push_stream_audio(&chunk, false) {
                             Ok(opt) => {
                                 self.stats.last_decode_error = None;
+                                self.last_word_confs = primary.last_word_confidences().to_vec();
                                 opt
                             }
                             Err(err) => {
@@ -622,6 +717,7 @@ impl VoicePipeline {
                             match p.push_stream_audio(&[], true) {
                                 Ok(opt) => {
                                     self.stats.last_decode_error = None;
+                                    self.last_word_confs = p.last_word_confidences().to_vec();
                                     opt
                                 }
                                 Err(err) => {
@@ -665,6 +761,7 @@ impl VoicePipeline {
         let primary_hyp = match primary_res {
             Ok(hyp) => {
                 self.stats.last_decode_error = None;
+                self.last_word_confs = primary.last_word_confidences().to_vec();
                 self.last_raw_hypothesis = Some(hyp.clone());
                 hyp
             }
@@ -702,6 +799,9 @@ impl VoicePipeline {
                 *count = count.saturating_add(1);
             }
         }
+        if let Some(p) = self.primary_backend.as_mut() {
+            p.set_lexicon_context(Arc::clone(&self.dict), self.bigrams.clone());
+        }
         if self.smart_cache_enabled
             && let Some(cache) = self.smart_cache.as_mut()
         {
@@ -728,35 +828,47 @@ impl Drop for VoicePipeline {
     }
 }
 
-fn slice_uncommitted_words(text: &str, committed_prefix_words: usize) -> String {
-    let words: Vec<&str> = text.split_whitespace().collect();
-    if committed_prefix_words >= words.len() {
-        String::new()
-    } else {
-        words[committed_prefix_words..].join(" ")
-    }
+fn norm_word_key(word: &str) -> String {
+    fold_bengali_key(
+        word.trim_matches(|c: char| matches!(c, '।' | ',' | '?' | '!' | '.' | ';' | ':')),
+    )
+    .into_owned()
 }
 
-fn is_potential_spoken_command_word(word: &str) -> bool {
-    let w = word.trim_matches(|c: char| matches!(c, '।' | ',' | '?' | '!' | '.'));
-    matches!(
-        w,
-        "দাঁড়ি"
-            | "দাড়ি"
-            | "পূর্ণচ্ছেদ"
-            | "কমা"
-            | "প্রশ্নবোধক"
-            | "বিস্ময়সূচক"
-            | "কোলন"
-            | "সেমিকোলন"
-            | "নতুন"
-            | "লাইন"
-            | "প্যারাগ্রাফ"
-            | "মুছো"
-            | "মুছে"
-            | "আন্ডু"
-            | "বাতিল"
-            | "থামো"
-            | "মাইক"
-    )
+/// Token-anchored prefix stripper preventing dropped or duplicated words if final postprocessing
+/// shifts punctuation or merges/splits a boundary word relative to the committed prefix.
+fn strip_committed_prefix_with_offset(
+    words: &[&str],
+    committed: &[String],
+) -> (String, usize) {
+    if committed.is_empty() {
+        return (words.join(" "), 0);
+    }
+    if committed.len() <= words.len() {
+        let exact = committed
+            .iter()
+            .zip(words.iter())
+            .all(|(c, w)| norm_word_key(c) == norm_word_key(w));
+        if exact {
+            return (words[committed.len()..].join(" "), committed.len());
+        }
+    }
+    // Bounded anchor fallback: align the last 1–2 committed tokens near the expected boundary.
+    let anchor_end = committed.len().min(words.len());
+    if let Some(last_committed) = committed.last() {
+        let last_key = norm_word_key(last_committed);
+        let search_start = anchor_end.saturating_sub(2);
+        let search_end = (committed.len() + 2).min(words.len());
+        for idx in search_start..search_end {
+            if norm_word_key(words[idx]) == last_key {
+                let start = idx + 1;
+                return (words[start..].join(" "), start);
+            }
+        }
+    }
+    if committed.len() >= words.len() {
+        (String::new(), words.len())
+    } else {
+        (words[committed.len()..].join(" "), committed.len())
+    }
 }

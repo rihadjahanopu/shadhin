@@ -11,6 +11,7 @@
 #include <fcitx/inputpanel.h>
 #include <fcitx/text.h>
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
@@ -479,6 +480,18 @@ void BanglaEnginePlugin::pollVoiceEvents(fcitx::InputContext* ic) {
                 }
             }
         } else if (vev.op == BANGLA_VOICE_UNDO_LAST) {
+            if (session && session->lastVoiceChars() > 0) {
+                const uint32_t nchars = session->lastVoiceChars();
+                ic->deleteSurroundingText(-static_cast<int>(nchars), nchars);
+                session->setLastVoiceChars(0);
+            }
+        } else if (vev.op == BANGLA_VOICE_DELETE_PREV_WORD) {
+            if (session && session->lastVoiceChars() > 0) {
+                const uint32_t nchars = std::min<uint32_t>(session->lastVoiceChars(), 32);
+                ic->deleteSurroundingText(-static_cast<int>(nchars), nchars);
+                session->setLastVoiceChars(session->lastVoiceChars() - nchars);
+            }
+        } else if (vev.op == BANGLA_VOICE_DELETE_LINE) {
             if (session && session->lastVoiceChars() > 0) {
                 const uint32_t nchars = session->lastVoiceChars();
                 ic->deleteSurroundingText(-static_cast<int>(nchars), nchars);

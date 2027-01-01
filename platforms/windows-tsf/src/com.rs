@@ -71,7 +71,8 @@ struct TextServiceState {
     voice_sub: VoiceIpcSubscriber,
     voice_timer_id: usize,
     voice_alive: Rc<Cell<bool>>,
-    last_voice_utf16_len: usize,
+    last_voice_text: String,
+    last_voice_focus_epoch: u64,
 }
 
 const FOCUS_CONFIG_DEBOUNCE: Duration = Duration::from_millis(250);
@@ -168,7 +169,8 @@ impl TextServiceState {
             voice_sub: VoiceIpcSubscriber::new(),
             voice_timer_id: 0,
             voice_alive: Rc::new(Cell::new(true)),
-            last_voice_utf16_len: 0,
+            last_voice_text: String::new(),
+            last_voice_focus_epoch: 0,
         }
     }
 
@@ -315,7 +317,7 @@ impl BanglaTextService_Impl {
             return;
         };
 
-        let events = {
+        let (events, focus_epoch) = {
             let Ok(mut st) = self.inner.try_borrow_mut() else {
                 return;
             };
@@ -323,31 +325,98 @@ impl BanglaTextService_Impl {
             if evs.is_empty() {
                 return;
             }
-            evs
+            (evs, st.focus_epoch)
         };
 
         let comp_sink = self.to_interface::<ITfCompositionSink>();
-        for frame in events {
-            if frame.op == VoiceIpcOp::UndoLast {
-                let n_u16 = self
-                    .inner
-                    .try_borrow_mut()
-                    .map(|mut st| core::mem::take(&mut st.last_voice_utf16_len))
-                    .unwrap_or(0);
-                if n_u16 > 0 {
+        let mut idx = 0usize;
+        while idx < events.len() {
+            let frame = &events[idx];
+            match frame.op {
+                VoiceIpcOp::UndoLast => {
+                    let expected = self
+                        .inner
+                        .try_borrow_mut()
+                        .ok()
+                        .and_then(|mut st| {
+                            if st.last_voice_focus_epoch == focus_epoch
+                                && !st.last_voice_text.is_empty()
+                            {
+                                Some(core::mem::take(&mut st.last_voice_text))
+                            } else {
+                                None
+                            }
+                        });
+                    if let Some(txt) = expected {
+                        let exp_u16: Vec<u16> = txt.encode_utf16().collect();
+                        let session: ITfEditSession = UndoLastVoiceEditSession::new(
+                            context.clone(),
+                            exp_u16,
+                            Rc::clone(&tracker),
+                        )
+                        .into();
+                        request_edit_session(&context, client_id, &session);
+                    }
+                    idx += 1;
+                    continue;
+                }
+                VoiceIpcOp::DeletePrevWord => {
+                    if let Ok(mut st) = self.inner.try_borrow_mut() {
+                        st.last_voice_text.clear();
+                    }
                     let session: ITfEditSession =
-                        UndoLastVoiceEditSession::new(context.clone(), n_u16, Rc::clone(&tracker))
+                        UndoLastVoiceEditSession::new_prev_word(context.clone(), Rc::clone(&tracker))
                             .into();
                     request_edit_session(&context, client_id, &session);
+                    idx += 1;
+                    continue;
                 }
-                continue;
-            }
-            if frame.op == VoiceIpcOp::Commit {
-                if let Ok(mut st) = self.inner.try_borrow_mut() {
-                    st.last_voice_utf16_len = frame.text.encode_utf16().count();
+                VoiceIpcOp::DeleteLine => {
+                    if let Ok(mut st) = self.inner.try_borrow_mut() {
+                        st.last_voice_text.clear();
+                    }
+                    let session: ITfEditSession = UndoLastVoiceEditSession::new_current_line(
+                        context.clone(),
+                        Rc::clone(&tracker),
+                    )
+                    .into();
+                    request_edit_session(&context, client_id, &session);
+                    idx += 1;
+                    continue;
                 }
+                VoiceIpcOp::Commit => {
+                    if let Ok(mut st) = self.inner.try_borrow_mut() {
+                        st.last_voice_text = frame.text.clone();
+                        st.last_voice_focus_epoch = focus_epoch;
+                    }
+                    // Coalesce Commit + immediately following Preedit into one atomic edit session.
+                    if let Some(next) = events.get(idx + 1) {
+                        if next.op == VoiceIpcOp::Preedit && !next.text.is_empty() {
+                            let cursor_chars = next.text.chars().count();
+                            let action = EngineAction {
+                                consume: true,
+                                commit: frame.text.clone(),
+                                preedit: next.text.clone(),
+                                cursor_chars,
+                                candidates: Vec::new(),
+                                selected_candidate: 0,
+                            };
+                            let session: ITfEditSession = ApplyActionEditSession::new(
+                                context.clone(),
+                                comp_sink.clone(),
+                                action,
+                                Rc::clone(&tracker),
+                            )
+                            .into();
+                            request_edit_session(&context, client_id, &session);
+                            idx += 2;
+                            continue;
+                        }
+                    }
+                }
+                VoiceIpcOp::Preedit | VoiceIpcOp::ClearPreedit => {}
             }
-            let action = voice_frame_to_engine_action(frame.op, frame.text);
+            let action = voice_frame_to_engine_action(frame.op, frame.text.clone());
             let session: ITfEditSession = ApplyActionEditSession::new(
                 context.clone(),
                 comp_sink.clone(),
@@ -356,6 +425,7 @@ impl BanglaTextService_Impl {
             )
             .into();
             request_edit_session(&context, client_id, &session);
+            idx += 1;
         }
     }
     fn activate_internal(&self, thread_mgr: Option<&ITfThreadMgr>, tid: u32) -> Result<()> {
@@ -426,7 +496,8 @@ impl BanglaTextService_Impl {
     fn clear_composition_on_focus_change(&self) {
         if let Ok(mut st) = self.inner.try_borrow_mut() {
             st.engine.reset();
-            st.last_voice_utf16_len = 0;
+            st.last_voice_text.clear();
+            st.last_voice_focus_epoch = st.focus_epoch;
             if let Ok(mut t) = st.tracker.try_borrow_mut() {
                 t.active = None;
                 t.inline_preedit_u16.clear();
@@ -624,7 +695,7 @@ impl ITfKeyEventSink_Impl for BanglaTextService_Impl {
             return Ok(BOOL(0));
         };
         if let Ok(mut st) = self.inner.try_borrow_mut() {
-            st.last_voice_utf16_len = 0;
+            st.last_voice_text.clear();
             if let Some(cmd) = st
                 .engine
                 .match_host_command(ev.code, ev.ascii, ev.modifiers)
@@ -971,7 +1042,10 @@ pub(crate) fn voice_frame_to_engine_action(op: VoiceIpcOp, text: String) -> Engi
                 selected_candidate: 0,
             }
         }
-        VoiceIpcOp::ClearPreedit | VoiceIpcOp::UndoLast => EngineAction {
+        VoiceIpcOp::ClearPreedit
+        | VoiceIpcOp::UndoLast
+        | VoiceIpcOp::DeletePrevWord
+        | VoiceIpcOp::DeleteLine => EngineAction {
             consume: true,
             preedit: String::new(),
             commit: String::new(),

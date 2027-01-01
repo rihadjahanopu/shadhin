@@ -91,7 +91,10 @@ pub fn render_voice_tab(
         &ui_font,
         palette,
     );
-    let guard_card = build_guard_policy_card(state, voice, palette);
+    let whisper_installed = statuses
+        .iter()
+        .any(|p| p.id == "whisper-turbo-bn-q5" && p.installed);
+    let guard_card = build_guard_policy_card(state, voice, whisper_installed, palette);
     let models_card = build_model_packs_card(
         state,
         &voice.active_model_pack,
@@ -315,6 +318,7 @@ fn build_live_control_card(
 fn build_guard_policy_card(
     state: &Entity<AppState>,
     voice: &bangla_core::VoiceOptions,
+    whisper_installed: bool,
     palette: &ThemePalette,
 ) -> gpui::Div {
     let mut strict_rows = div().flex().flex_col().gap_1p5();
@@ -429,6 +433,14 @@ fn build_guard_policy_card(
             });
         },
     ))
+    .when(voice.second_pass_verifier && !whisper_installed, |d| {
+        d.child(info_banner(
+            "Second-pass verifier enabled, but whisper-turbo-bn-q5 (~760 MB) is not installed yet. Download it below or disable this toggle."
+                .to_owned(),
+            true,
+            palette,
+        ))
+    })
     .child(toggle_row(
         "voice-auto-punc",
         "Auto Bengali Punctuation & NFC/Hasanta Cleanup",

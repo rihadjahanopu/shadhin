@@ -50,9 +50,9 @@ impl VoiceEngineConfig {
             partial_emit_ms,
             endpoint_silence_ms,
         ) = match opts.strictness {
-            VoiceStrictness::Strict99 => (user_pct.max(0.85), 0.55, 180, 260, 560),
-            VoiceStrictness::Balanced => (user_pct.clamp(0.68, 0.78), 0.48, 160, 220, 480),
-            VoiceStrictness::FastStreaming => (0.62, 0.42, 120, 180, 380),
+            VoiceStrictness::Strict99 => (user_pct.max(0.85), 0.55, 160, 240, 680),
+            VoiceStrictness::Balanced => (user_pct.clamp(0.62, 0.80), 0.45, 140, 200, 650),
+            VoiceStrictness::FastStreaming => (0.60, 0.40, 120, 180, 520),
         };
         Self {
             enabled: opts.enabled,
@@ -72,7 +72,7 @@ impl VoiceEngineConfig {
             vad_onset_prob: 0.62,
             vad_hangover_prob: 0.42,
             min_speech_ms,
-            pre_roll_ms: 250,
+            pre_roll_ms: 300,
             endpoint_silence_ms,
             max_utterance_ms: 15_000,
             max_no_speech_prob: 0.55,

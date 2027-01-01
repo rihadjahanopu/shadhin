@@ -150,6 +150,12 @@ mod tests {
         ));
 
         // Dual-engine strong consensus promotes confidence above Strict99 threshold (0.85).
+        let strict_cfg = VoiceEngineConfig::from_core_options(&bangla_core::VoiceOptions {
+            strictness: bangla_core::VoiceStrictness::Strict99,
+            abstain_threshold_pct: 85,
+            ..bangla_core::VoiceOptions::default()
+        });
+        let strict_guard = HallucinationGuard::new(&strict_cfg);
         let ctc = RawHypothesis {
             text: "বাংলাদেশ সুন্দর".to_owned(),
             mean_token_prob: 0.90,
@@ -167,14 +173,22 @@ mod tests {
             source: DecoderSource::WhisperBn,
         };
         assert!(matches!(
-            guard.evaluate(&ctc, Some(&whisper), 1.0, 2),
+            strict_guard.evaluate(&ctc, Some(&whisper), 1.0, 2),
             GuardVerdict::Accepted { .. }
         ));
 
-        // Spoken commands attach punctuation and emit UndoLastUtterance cleanly.
+        // Spoken commands attach punctuation and emit tail UndoLastUtterance cleanly,
+        // while mid-sentence mentions stay literal and never wipe text.
         let parsed = apply_spoken_commands("সে আসবে কমা আমিও যাব দাঁড়ি মুছে ফেলো", true);
         assert_eq!(parsed.text, "সে আসবে, আমিও যাব।");
         assert_eq!(parsed.commands, vec![VoiceCommand::UndoLastUtterance]);
+        let mid_mention = apply_spoken_commands("সে মুছে ফেলো বলেছিল", true);
+        assert_eq!(mid_mention.text, "সে মুছে ফেলো বলেছিল");
+        assert!(mid_mention.commands.is_empty());
+        assert!(crate::commands::is_potential_command_word("ভয়েস"));
+        assert!(crate::commands::is_potential_command_word("পূর্বের"));
+        assert!(crate::commands::is_potential_command_word("আগের"));
+        assert!(crate::commands::is_potential_command_word("পুরো"));
         assert_eq!(
             crate::commands::normalize_spoken_bengali_numerals("পাঁচশো টাকা আর দশ মিনিট"),
             "৫০০ টাকা আর ১০ মিনিট"
@@ -245,8 +259,53 @@ mod tests {
     }
 
     #[test]
-    fn provisional_guard_shows_live_partial_while_keeping_strict_final_abstain() {
+    fn non_destructive_balanced_mode_commits_borderline_speech_instead_of_wiping() {
+        struct BorderlineStub;
+        impl crate::asr_ctc::AsrDecoderBackend for BorderlineStub {
+            fn decode_segment(&mut self, _: &[f32]) -> Result<RawHypothesis, VoiceError> {
+                Ok(RawHypothesis {
+                    text: "আমি বাংলা লিখছি".to_owned(),
+                    mean_token_prob: 0.65,
+                    avg_logprob: -0.40,
+                    no_speech_prob: 0.04,
+                    blank_dominance_ratio: 0.60,
+                    source: DecoderSource::ZipformerCtc,
+                })
+            }
+        }
         let cfg = VoiceEngineConfig::default();
+        assert_eq!(cfg.strictness, bangla_core::VoiceStrictness::Balanced);
+        let dict = std::sync::Arc::new(bangla_core::Dict::embedded().clone());
+        let mut pipe =
+            VoicePipeline::with_backends(cfg, dict, Box::new(BorderlineStub), None).expect("pipe");
+        let hyp = RawHypothesis {
+            text: "আমি বাংলা লিখছি".to_owned(),
+            mean_token_prob: 0.65,
+            avg_logprob: -0.40,
+            no_speech_prob: 0.04,
+            blank_dominance_ratio: 0.60,
+            source: DecoderSource::ZipformerCtc,
+        };
+        let pre = pipe.evaluate_hypotheses(hyp.clone(), None, false, 10);
+        assert!(pre.iter().any(|e| matches!(e, VoicePipelineEvent::Preedit { .. })));
+        let fin = pipe.evaluate_hypotheses(hyp, None, true, 12);
+        assert!(
+            fin.iter().any(|e| matches!(e, VoicePipelineEvent::Commit { text, .. } if text.contains("বাংলা"))),
+            "borderline speech in Balanced mode must commit, not wipe: {fin:?}"
+        );
+        assert!(
+            !fin.iter().any(|e| matches!(e, VoicePipelineEvent::Abstained { .. })),
+            "must not emit Abstained/ClearPreedit on clean borderline Bengali speech"
+        );
+    }
+
+    #[test]
+    fn provisional_guard_shows_live_partial_while_keeping_strict_final_abstain() {
+        let cfg = VoiceEngineConfig::from_core_options(&bangla_core::VoiceOptions {
+            strictness: bangla_core::VoiceStrictness::Strict99,
+            abstain_threshold_pct: 85,
+            ..bangla_core::VoiceOptions::default()
+        });
         let guard = HallucinationGuard::new(&cfg);
         let mid_conf = RawHypothesis {
             text: "বাংলাদেশ".to_owned(),
@@ -317,12 +376,17 @@ mod tests {
 
         let e2 = pipe.evaluate_hypotheses(mk("আমি বাংলা লিখছি এখন"), None, false, 12);
         assert_eq!(e2.len(), 2);
-        assert!(matches!(&e2[0], VoicePipelineEvent::Commit { text, .. } if text == "আমি বাংলা "));
-        assert!(matches!(&e2[1], VoicePipelineEvent::Preedit { text, .. } if text == "লিখছি এখন"));
+        assert!(matches!(&e2[0], VoicePipelineEvent::Commit { text, .. } if text == "আমি "));
+        assert!(matches!(&e2[1], VoicePipelineEvent::Preedit { text, .. } if text == "বাংলা লিখছি এখন"));
 
-        let e3 = pipe.evaluate_hypotheses(mk("আমি বাংলা লিখছি এখন"), None, true, 15);
+        let e3 = pipe.evaluate_hypotheses(mk("আমি বাংলা লিখছি এখন দ্রুত"), None, false, 14);
+        assert_eq!(e3.len(), 2);
+        assert!(matches!(&e3[0], VoicePipelineEvent::Commit { text, .. } if text == "বাংলা "));
+        assert!(matches!(&e3[1], VoicePipelineEvent::Preedit { text, .. } if text == "লিখছি এখন দ্রুত"));
+
+        let e4 = pipe.evaluate_hypotheses(mk("আমি বাংলা লিখছি এখন দ্রুত"), None, true, 15);
         assert!(
-            matches!(e3.as_slice(), [VoicePipelineEvent::Commit { text, .. }] if text == "লিখছি এখন।")
+            matches!(e4.as_slice(), [VoicePipelineEvent::Commit { text, .. }] if text == "লিখছি এখন দ্রুত।")
         );
     }
 

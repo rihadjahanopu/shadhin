@@ -93,23 +93,46 @@ fn is_richedit_context(context: &ITfContext) -> bool {
     is_richedit_class_name(&name)
 }
 
-/// Synchronous edit session removing `delete_utf16_len` code units preceding the caret on Voice Undo.
+/// Guarded deletion mode for Voice Undo / Delete commands inside `UndoLastVoiceEditSession`.
+pub enum VoiceDeleteMode {
+    ExactMatch(Vec<u16>),
+    PrevWord,
+    CurrentLine,
+}
+
+/// Synchronous edit session performing guarded text deletion immediately preceding the caret.
 #[implement(ITfEditSession)]
 pub struct UndoLastVoiceEditSession {
     context: ITfContext,
-    delete_utf16_len: usize,
+    mode: VoiceDeleteMode,
     tracker: Rc<RefCell<CompositionTracker>>,
 }
 
 impl UndoLastVoiceEditSession {
     pub fn new(
         context: ITfContext,
-        delete_utf16_len: usize,
+        expected_utf16: Vec<u16>,
         tracker: Rc<RefCell<CompositionTracker>>,
     ) -> Self {
         Self {
             context,
-            delete_utf16_len,
+            mode: VoiceDeleteMode::ExactMatch(expected_utf16),
+            tracker,
+        }
+    }
+
+    pub fn new_prev_word(context: ITfContext, tracker: Rc<RefCell<CompositionTracker>>) -> Self {
+        Self {
+            context,
+            mode: VoiceDeleteMode::PrevWord,
+            tracker,
+        }
+    }
+
+    pub fn new_current_line(context: ITfContext, tracker: Rc<RefCell<CompositionTracker>>) -> Self {
+        Self {
+            context,
+            mode: VoiceDeleteMode::CurrentLine,
             tracker,
         }
     }
@@ -117,9 +140,6 @@ impl UndoLastVoiceEditSession {
 
 impl ITfEditSession_Impl for UndoLastVoiceEditSession_Impl {
     fn DoEditSession(&self, ec: u32) -> Result<()> {
-        if self.delete_utf16_len == 0 {
-            return Ok(());
-        }
         unsafe {
             let mut sel = [TF_SELECTION::default(); 1];
             let mut fetched = 0u32;
@@ -130,13 +150,50 @@ impl ITfEditSession_Impl for UndoLastVoiceEditSession_Impl {
                 && fetched > 0
             {
                 if let Some(range) = ManuallyDrop::into_inner(core::ptr::read(&sel[0].range)) {
-                    let mut shifted = 0i32;
-                    let shift_delta = -(self.delete_utf16_len.min(i32::MAX as usize) as i32);
-                    let _ = range.ShiftStart(ec, shift_delta, &mut shifted, core::ptr::null());
-                    if shifted < 0 {
-                        let _ = range.SetText(ec, 0, &[]);
-                        let _ = range.Collapse(ec, TF_ANCHOR_END);
-                        set_caret(&self.context, ec, &range);
+                    let _ = range.Collapse(ec, TF_ANCHOR_END);
+                    let max_lookback: usize = match &self.mode {
+                        VoiceDeleteMode::ExactMatch(exp) => exp.len(),
+                        VoiceDeleteMode::PrevWord => 128,
+                        VoiceDeleteMode::CurrentLine => 512,
+                    };
+                    if max_lookback > 0 {
+                        let mut shifted = 0i32;
+                        let shift_delta = -(max_lookback.min(i32::MAX as usize) as i32);
+                        let _ = range.ShiftStart(ec, shift_delta, &mut shifted, core::ptr::null());
+                        let avail = (-shifted).max(0) as usize;
+                        if avail > 0 {
+                            let mut buf = vec![0u16; avail];
+                            let mut cch = 0u32;
+                            let got = range.GetText(ec, 0, &mut buf, &mut cch).is_ok()
+                                && cch as usize <= avail;
+                            let slice = if got { &buf[..cch as usize] } else { &[] };
+                            let delete_len = match &self.mode {
+                                VoiceDeleteMode::ExactMatch(exp) => {
+                                    if slice == exp.as_slice() {
+                                        exp.len()
+                                    } else {
+                                        0
+                                    }
+                                }
+                                VoiceDeleteMode::PrevWord => prev_word_utf16_len(slice),
+                                VoiceDeleteMode::CurrentLine => current_line_utf16_len(slice),
+                            };
+                            if delete_len > 0 && delete_len <= avail {
+                                let keep = avail - delete_len;
+                                if keep > 0 {
+                                    let mut fwd = 0i32;
+                                    let _ = range.ShiftStart(
+                                        ec,
+                                        keep as i32,
+                                        &mut fwd,
+                                        core::ptr::null(),
+                                    );
+                                }
+                                let _ = range.SetText(ec, 0, &[]);
+                                let _ = range.Collapse(ec, TF_ANCHOR_END);
+                                set_caret(&self.context, ec, &range);
+                            }
+                        }
                     }
                 }
             }
@@ -147,6 +204,44 @@ impl ITfEditSession_Impl for UndoLastVoiceEditSession_Impl {
         }
         Ok(())
     }
+}
+
+fn prev_word_utf16_len(buf: &[u16]) -> usize {
+    if buf.is_empty() {
+        return 0;
+    }
+    let mut end = buf.len();
+    while end > 0 && (buf[end - 1] == b' ' as u16 || buf[end - 1] == b'\t' as u16) {
+        end -= 1;
+    }
+    if end == 0 {
+        return buf.len();
+    }
+    let mut start = end;
+    while start > 0 {
+        let ch = buf[start - 1];
+        if ch == b' ' as u16
+            || ch == b'\t' as u16
+            || ch == b'\n' as u16
+            || ch == b'\r' as u16
+        {
+            break;
+        }
+        start -= 1;
+    }
+    buf.len() - start
+}
+
+fn current_line_utf16_len(buf: &[u16]) -> usize {
+    let mut start = buf.len();
+    while start > 0 {
+        let ch = buf[start - 1];
+        if ch == b'\n' as u16 || ch == b'\r' as u16 {
+            break;
+        }
+        start -= 1;
+    }
+    buf.len() - start
 }
 
 /// Synchronous edit session updating `ITfComposition`, display attributes, cursor, and text rect.
@@ -547,7 +642,7 @@ unsafe fn set_caret(context: &ITfContext, ec: u32, range: &ITfRange) {
 
 #[cfg(test)]
 mod tests {
-    use super::is_richedit_class_name;
+    use super::{current_line_utf16_len, is_richedit_class_name, prev_word_utf16_len};
 
     #[test]
     fn matches_richedit_and_notepad_classes_only() {
@@ -559,5 +654,17 @@ mod tests {
         assert!(!is_richedit_class_name("Chrome_WidgetWin_1"));
         assert!(!is_richedit_class_name("Edit"));
         assert!(!is_richedit_class_name(""));
+    }
+
+    #[test]
+    fn voice_delete_helpers_bound_to_word_and_current_line() {
+        let sample: Vec<u16> = "প্রথম লাইন\nদ্বিতীয় বাক্য ".encode_utf16().collect();
+        let word_len = prev_word_utf16_len(&sample);
+        let word_expected = "বাক্য ".encode_utf16().count();
+        assert_eq!(word_len, word_expected);
+
+        let line_len = current_line_utf16_len(&sample);
+        let line_expected = "দ্বিতীয় বাক্য ".encode_utf16().count();
+        assert_eq!(line_len, line_expected);
     }
 }

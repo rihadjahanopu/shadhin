@@ -1,7 +1,9 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
+use std::sync::Arc;
 
+use bangla_core::{Dict, fold_bengali_key};
 use ndarray::{Array1, Array2, Array3, ArrayD, IxDyn};
 
 use crate::error::VoiceError;
@@ -171,6 +173,45 @@ pub trait AsrDecoderBackend: Send {
 
     /// Discards any in-progress stream state (e.g. short noise blip or stop).
     fn reset_stream(&mut self) {}
+
+    /// Supplies optional offline Bengali dictionary and session bigrams for shallow beam fusion.
+    fn set_lexicon_context(
+        &mut self,
+        _dict: Arc<Dict>,
+        _bigrams: HashMap<(String, String), u64>,
+    ) {
+    }
+
+    /// Returns per-word mean token confidence scores aligned to the most recent hypothesis.
+    fn last_word_confidences(&self) -> &[f32] {
+        &[]
+    }
+}
+
+const MAX_SYM_PER_FRAME: usize = 3;
+const TRANSDUCER_BEAM_SIZE: usize = 4;
+const ADAPTIVE_BEAM_TRIGGER_PROB: f32 = 0.90;
+const MAX_DECODER_CACHE_ENTRIES: usize = 256;
+
+#[derive(Debug, Clone)]
+struct BeamHyp {
+    token_ids: Vec<usize>,
+    token_probs: Vec<f32>,
+    context: [i64; 2],
+    log_score: f32,
+    logprob_sum: f32,
+}
+
+impl BeamHyp {
+    fn new(blank_id: usize) -> Self {
+        Self {
+            token_ids: Vec::new(),
+            token_probs: Vec::new(),
+            context: [blank_id as i64; 2],
+            log_score: 0.0,
+            logprob_sum: 0.0,
+        }
+    }
 }
 
 struct StreamingZipformerState {
@@ -180,6 +221,8 @@ struct StreamingZipformerState {
     transducer_context: [i64; 2],
     cached_dec_context: Option<[i64; 2]>,
     cached_dec_frame: Option<Array2<f32>>,
+    dec_cache: HashMap<[i64; 2], Array2<f32>>,
+    beams: Vec<BeamHyp>,
     token_ids: Vec<usize>,
     token_probs: Vec<f32>,
     ctc_prev_id: Option<usize>,
@@ -192,7 +235,7 @@ struct StreamingZipformerState {
 }
 
 impl StreamingZipformerState {
-    fn new(specs: &[StateSpec]) -> Self {
+    fn new(specs: &[StateSpec], blank_id: usize) -> Self {
         let states = specs
             .iter()
             .map(|spec| {
@@ -207,9 +250,11 @@ impl StreamingZipformerState {
             fbank_stream: StreamingKaldiFbank::default(),
             pending_feats: Vec::new(),
             states,
-            transducer_context: [0; 2],
+            transducer_context: [blank_id as i64; 2],
             cached_dec_context: None,
             cached_dec_frame: None,
+            dec_cache: HashMap::new(),
+            beams: vec![BeamHyp::new(blank_id)],
             token_ids: Vec::new(),
             token_probs: Vec::new(),
             ctc_prev_id: None,
@@ -222,36 +267,26 @@ impl StreamingZipformerState {
         }
     }
 
-    fn build_hypothesis(&self, vocab: &TokenVocab, is_transducer: bool) -> RawHypothesis {
-        let (text, mean_prob, blank_ratio) = if is_transducer {
-            let mut s = String::new();
-            for &id in &self.token_ids {
-                if let Some(tok) = vocab.id_to_token.get(&id)
-                    && !is_special_token(tok)
-                {
-                    if let Some(rest) = tok.strip_prefix('\u{2581}') {
-                        if !s.is_empty() && !s.ends_with(' ') {
-                            s.push(' ');
-                        }
-                        s.push_str(rest);
-                    } else {
-                        s.push_str(tok);
-                    }
-                }
-            }
-            let mp = if self.token_probs.is_empty() {
-                0.0
-            } else {
-                self.token_probs.iter().sum::<f32>() / self.token_probs.len() as f32
-            };
-            let br = if self.total_frames == 0 {
-                1.0
-            } else {
-                self.blank_frames as f32 / self.total_frames as f32
-            };
-            (s.trim().to_owned(), mp, br)
+    fn sync_from_best_beam(&mut self) {
+        if let Some(best) = self
+            .beams
+            .iter()
+            .max_by(|a, b| a.log_score.total_cmp(&b.log_score))
+        {
+            self.token_ids = best.token_ids.clone();
+            self.token_probs = best.token_probs.clone();
+            self.transducer_context = best.context;
+            self.logprob_sum = best.logprob_sum;
+            self.emitted_tokens = best.token_ids.len();
+        }
+    }
+
+    fn build_hypothesis(&self, vocab: &TokenVocab, is_transducer: bool) -> (RawHypothesis, Vec<f32>) {
+        let (text, mean_prob, blank_ratio, word_confs) = if is_transducer {
+            decode_transducer_tokens_with_word_confs(vocab, &self.token_ids, &self.token_probs, self.total_frames, self.blank_frames)
         } else {
-            vocab.decode_ctc_ids(&self.token_ids, &self.token_probs)
+            let (t, mp, br) = vocab.decode_ctc_ids(&self.token_ids, &self.token_probs);
+            (t, mp, br, Vec::new())
         };
         let avg_logprob = if self.emitted_tokens == 0 {
             -2.0
@@ -263,15 +298,123 @@ impl StreamingZipformerState {
         } else {
             0.05
         };
-        RawHypothesis {
-            text,
-            mean_token_prob: mean_prob,
-            avg_logprob,
-            no_speech_prob,
-            blank_dominance_ratio: blank_ratio,
-            source: DecoderSource::ZipformerCtc,
+        (
+            RawHypothesis {
+                text,
+                mean_token_prob: mean_prob,
+                avg_logprob,
+                no_speech_prob,
+                blank_dominance_ratio: blank_ratio,
+                source: DecoderSource::ZipformerCtc,
+            },
+            word_confs,
+        )
+    }
+}
+
+fn decode_transducer_tokens_with_word_confs(
+    vocab: &TokenVocab,
+    token_ids: &[usize],
+    token_probs: &[f32],
+    total_frames: usize,
+    blank_frames: usize,
+) -> (String, f32, f32, Vec<f32>) {
+    let mut s = String::new();
+    let mut word_confs = Vec::new();
+    let mut cur_prob_sum = 0.0f32;
+    let mut cur_prob_cnt = 0usize;
+
+    for (&id, &prob) in token_ids.iter().zip(token_probs.iter()) {
+        if let Some(tok) = vocab.id_to_token.get(&id)
+            && !is_special_token(tok)
+        {
+            if let Some(rest) = tok.strip_prefix('\u{2581}') {
+                if cur_prob_cnt > 0 && !s.is_empty() {
+                    word_confs.push(cur_prob_sum / cur_prob_cnt as f32);
+                    cur_prob_sum = 0.0;
+                    cur_prob_cnt = 0;
+                }
+                if !s.is_empty() && !s.ends_with(' ') {
+                    s.push(' ');
+                }
+                s.push_str(rest);
+                if !rest.is_empty() {
+                    cur_prob_sum += prob.clamp(0.0, 1.0);
+                    cur_prob_cnt += 1;
+                }
+            } else {
+                s.push_str(tok);
+                cur_prob_sum += prob.clamp(0.0, 1.0);
+                cur_prob_cnt += 1;
+            }
         }
     }
+    if cur_prob_cnt > 0 {
+        word_confs.push(cur_prob_sum / cur_prob_cnt as f32);
+    }
+
+    let mp = if token_probs.is_empty() {
+        0.0
+    } else {
+        token_probs.iter().sum::<f32>() / token_probs.len() as f32
+    };
+    let br = if total_frames == 0 {
+        1.0
+    } else {
+        blank_frames as f32 / total_frames as f32
+    };
+    (s.trim().to_owned(), mp, br, word_confs)
+}
+
+fn completed_word_bonus(
+    vocab: &TokenVocab,
+    token_ids: &[usize],
+    dict: Option<&Dict>,
+    bigrams: &HashMap<(String, String), u64>,
+) -> f32 {
+    let Some(dict) = dict else {
+        return 0.0;
+    };
+    let mut text = String::new();
+    for &id in token_ids {
+        if let Some(tok) = vocab.id_to_token.get(&id)
+            && !is_special_token(tok)
+        {
+            if let Some(rest) = tok.strip_prefix('\u{2581}') {
+                if !text.is_empty() && !text.ends_with(' ') {
+                    text.push(' ');
+                }
+                text.push_str(rest);
+            } else {
+                text.push_str(tok);
+            }
+        }
+    }
+    let words: Vec<&str> = text.split_whitespace().collect();
+    // Score the word that just closed before the newly started word boundary.
+    if words.len() < 2 {
+        return 0.0;
+    }
+    let closed_idx = words.len() - 2;
+    let closed = fold_bengali_key(words[closed_idx]);
+    let mut bonus = 0.0f32;
+    if let Some(freq) = dict.exact_freq(closed.as_ref())
+        && freq >= 200
+    {
+        bonus += 0.25;
+    }
+    if closed_idx > 0 {
+        let prev = fold_bengali_key(words[closed_idx - 1]);
+        if bigrams
+            .get(&(prev.into_owned(), closed.into_owned()))
+            .copied()
+            .unwrap_or(0)
+            > 0
+        {
+            bonus += 0.40;
+        }
+    }
+    bonus
 }
 
 /// ONNX Runtime CTC / Zipformer Transducer decoder (`encoder.onnx` or `ctc.onnx` + optional
@@ -288,6 +431,9 @@ pub struct ZipformerCtcEngine {
     chunk_t: usize,
     decode_chunk_len: usize,
     apply_cmvn: bool,
+    lexicon_dict: Option<Arc<Dict>>,
+    lexicon_bigrams: HashMap<(String, String), u64>,
+    last_word_confs: Vec<f32>,
 }
 
 impl ZipformerCtcEngine {
@@ -380,6 +526,9 @@ impl ZipformerCtcEngine {
             chunk_t,
             decode_chunk_len,
             apply_cmvn,
+            lexicon_dict: None,
+            lexicon_bigrams: HashMap::new(),
+            last_word_confs: Vec::new(),
         })
     }
 
@@ -892,6 +1041,14 @@ impl ZipformerCtcEngine {
             transducer_context: st.transducer_context,
             cached_dec_context: st.cached_dec_context,
             cached_dec_frame: st.cached_dec_frame.clone(),
+            dec_cache: HashMap::new(),
+            beams: vec![BeamHyp {
+                token_ids: st.token_ids.clone(),
+                token_probs: st.token_probs.clone(),
+                context: st.transducer_context,
+                log_score: 0.0,
+                logprob_sum: st.logprob_sum,
+            }],
             token_ids: st.token_ids.clone(),
             token_probs: st.token_probs.clone(),
             ctc_prev_id: st.ctc_prev_id,
@@ -903,11 +1060,13 @@ impl ZipformerCtcEngine {
             last_text: st.last_text.clone(),
         };
         if is_transducer {
-            self.advance_transducer_frames(&mut tmp_st, &owned_slice, enc_frames, enc_dim)?;
+            // Fast greedy multi-emit for speculative tail previews; committed chunks use beam search.
+            self.advance_transducer_frames_inner(&mut tmp_st, &owned_slice, enc_frames, enc_dim, false)?;
         } else {
             self.advance_ctc_frames(&mut tmp_st, &owned_slice, enc_frames, enc_dim);
         }
-        let hyp = tmp_st.build_hypothesis(&self.vocab, is_transducer);
+        let (hyp, word_confs) = tmp_st.build_hypothesis(&self.vocab, is_transducer);
+        self.last_word_confs = word_confs;
         if hyp.text.is_empty() {
             Ok(None)
         } else {
@@ -950,6 +1109,17 @@ impl ZipformerCtcEngine {
         frames: usize,
         enc_dim: usize,
     ) -> Result<(), VoiceError> {
+        self.advance_transducer_frames_inner(st, enc_slice, frames, enc_dim, true)
+    }
+
+    fn advance_transducer_frames_inner(
+        &mut self,
+        st: &mut StreamingZipformerState,
+        enc_slice: &[f32],
+        frames: usize,
+        enc_dim: usize,
+        allow_beam: bool,
+    ) -> Result<(), VoiceError> {
         let Some(decoder) = self.decoder.as_mut() else {
             return Ok(());
         };
@@ -972,6 +1142,105 @@ impl ZipformerCtcEngine {
             .map(|o| o.name.clone())
             .unwrap_or_else(|| "decoder_out".to_owned());
 
+        let run_decoder = |dec: &mut PureSession,
+                           cache: &mut HashMap<[i64; 2], Array2<f32>>,
+                           ctx: [i64; 2]|
+         -> Result<Array2<f32>, VoiceError> {
+            if let Some(hit) = cache.get(&ctx) {
+                return Ok(hit.clone());
+            }
+            let dec_in = Array2::from_shape_vec((1, 2), ctx.to_vec())
+                .map_err(|e| VoiceError::Inference(e.to_string()))?;
+            let dec_out = dec.run(vec![(dec_in_name.clone(), NnTensor::I64(dec_in.into_dyn()))])?;
+            let first_dec = dec_out.first().ok_or_else(|| {
+                VoiceError::Inference("Transducer decoder produced zero outputs".to_owned())
+            })?;
+            let dec_vec = first_dec.1.as_f32()?.iter().copied().collect::<Vec<f32>>();
+            let arr = Array2::from_shape_vec((1, dec_vec.len()), dec_vec)
+                .map_err(|e| VoiceError::Inference(e.to_string()))?;
+            if cache.len() >= MAX_DECODER_CACHE_ENTRIES {
+                cache.clear();
+            }
+            cache.insert(ctx, arr.clone());
+            Ok(arr)
+        };
+
+        if !allow_beam {
+            // Fast greedy with multi-symbol-per-frame emission for speculative tail previews.
+            for t in 0..frames {
+                st.total_frames += 1;
+                let enc_frame = Array2::from_shape_vec(
+                    (1, enc_dim),
+                    enc_slice[t * enc_dim..(t + 1) * enc_dim].to_vec(),
+                )
+                .map_err(|e| VoiceError::Inference(e.to_string()))?;
+                let mut emitted_this_frame = 0usize;
+                loop {
+                    let dec_frame = if st.cached_dec_context == Some(st.transducer_context)
+                        && let Some(cached) = st.cached_dec_frame.as_ref()
+                    {
+                        cached.clone()
+                    } else {
+                        let arr = run_decoder(decoder, &mut st.dec_cache, st.transducer_context)?;
+                        st.cached_dec_context = Some(st.transducer_context);
+                        st.cached_dec_frame = Some(arr.clone());
+                        arr
+                    };
+                    let join_out = joiner.run(vec![
+                        (
+                            join_enc_name.clone(),
+                            NnTensor::F32(enc_frame.clone().into_dyn()),
+                        ),
+                        (join_dec_name.clone(), NnTensor::F32(dec_frame.into_dyn())),
+                    ])?;
+                    let first_join = join_out.first().ok_or_else(|| {
+                        VoiceError::Inference("Transducer joiner produced zero outputs".to_owned())
+                    })?;
+                    let join_arr = first_join.1.as_f32()?;
+                    let Some(logits) = join_arr.as_slice() else {
+                        break;
+                    };
+                    let (best_id, best_prob) = softmax_argmax(logits);
+                    if best_id == self.vocab.blank_id {
+                        if emitted_this_frame == 0 {
+                            st.blank_frames += 1;
+                        }
+                        break;
+                    }
+                    let is_special = self
+                        .vocab
+                        .id_to_token
+                        .get(&best_id)
+                        .is_some_and(|tok| is_special_token(tok));
+                    if !is_special {
+                        st.transducer_context[0] = st.transducer_context[1];
+                        st.transducer_context[1] = best_id as i64;
+                        st.token_ids.push(best_id);
+                        st.token_probs.push(best_prob);
+                        st.logprob_sum += best_prob.max(1e-7).ln();
+                        st.emitted_tokens += 1;
+                    }
+                    emitted_this_frame += 1;
+                    if emitted_this_frame >= MAX_SYM_PER_FRAME {
+                        break;
+                    }
+                }
+            }
+            return Ok(());
+        }
+
+        // Adaptive Modified Beam Search (`beam_size = 4`) with multi-emit & shallow Dict/Bigram fusion.
+        if st.beams.is_empty() {
+            st.beams.push(BeamHyp {
+                token_ids: st.token_ids.clone(),
+                token_probs: st.token_probs.clone(),
+                context: st.transducer_context,
+                log_score: 0.0,
+                logprob_sum: st.logprob_sum,
+            });
+        }
+        let blank_id = self.vocab.blank_id;
+
         for t in 0..frames {
             st.total_frames += 1;
             let enc_frame = Array2::from_shape_vec(
@@ -980,52 +1249,143 @@ impl ZipformerCtcEngine {
             )
             .map_err(|e| VoiceError::Inference(e.to_string()))?;
 
-            if st.cached_dec_context != Some(st.transducer_context) {
-                let dec_in = Array2::from_shape_vec((1, 2), st.transducer_context.to_vec())
-                    .map_err(|e| VoiceError::Inference(e.to_string()))?;
-                let dec_out = decoder.run(vec![(
-                    dec_in_name.clone(),
-                    NnTensor::I64(dec_in.into_dyn()),
-                )])?;
-                let first_dec = dec_out.first().ok_or_else(|| {
-                    VoiceError::Inference("Transducer decoder produced zero outputs".to_owned())
+            let mut next_beams: Vec<BeamHyp> = Vec::with_capacity(TRANSDUCER_BEAM_SIZE * 2);
+            let mut best_was_blank = true;
+            let mut top_beam_score = f32::NEG_INFINITY;
+
+            for beam in &st.beams {
+                let dec_frame = run_decoder(decoder, &mut st.dec_cache, beam.context)?;
+                let join_out = joiner.run(vec![
+                    (
+                        join_enc_name.clone(),
+                        NnTensor::F32(enc_frame.clone().into_dyn()),
+                    ),
+                    (join_dec_name.clone(), NnTensor::F32(dec_frame.into_dyn())),
+                ])?;
+                let first_join = join_out.first().ok_or_else(|| {
+                    VoiceError::Inference("Transducer joiner produced zero outputs".to_owned())
                 })?;
-                let dec_vec = first_dec.1.as_f32()?.iter().copied().collect::<Vec<f32>>();
-                st.cached_dec_frame = Some(
-                    Array2::from_shape_vec((1, dec_vec.len()), dec_vec)
-                        .map_err(|e| VoiceError::Inference(e.to_string()))?,
-                );
-                st.cached_dec_context = Some(st.transducer_context);
+                let join_arr = first_join.1.as_f32()?;
+                let Some(logits) = join_arr.as_slice() else {
+                    next_beams.push(beam.clone());
+                    continue;
+                };
+
+                let top_k = softmax_topk(logits, TRANSDUCER_BEAM_SIZE);
+                if let Some(&(first_id, first_prob)) = top_k.first() {
+                    if beam.log_score >= top_beam_score {
+                        top_beam_score = beam.log_score;
+                        best_was_blank = first_id == blank_id;
+                    }
+                    // Adaptive fast-path: skip beam splitting when top candidate is overwhelmingly clear.
+                    let expand_count = if first_prob >= ADAPTIVE_BEAM_TRIGGER_PROB {
+                        1
+                    } else {
+                        top_k.len()
+                    };
+                    for &(tok_id, tok_prob) in top_k.iter().take(expand_count) {
+                        let lp = tok_prob.max(1e-7).ln();
+                        if tok_id == blank_id {
+                            let mut cand = beam.clone();
+                            cand.log_score += lp;
+                            next_beams.push(cand);
+                        } else {
+                            let is_special = self
+                                .vocab
+                                .id_to_token
+                                .get(&tok_id)
+                                .is_some_and(|tok| is_special_token(tok));
+                            if is_special {
+                                continue;
+                            }
+                            let mut cand = beam.clone();
+                            cand.context[0] = cand.context[1];
+                            cand.context[1] = tok_id as i64;
+                            cand.token_ids.push(tok_id);
+                            cand.token_probs.push(tok_prob);
+                            cand.logprob_sum += lp;
+                            cand.log_score += lp;
+                            if self
+                                .vocab
+                                .id_to_token
+                                .get(&tok_id)
+                                .is_some_and(|tok| tok.starts_with('\u{2581}'))
+                            {
+                                cand.log_score += completed_word_bonus(
+                                    &self.vocab,
+                                    &cand.token_ids,
+                                    self.lexicon_dict.as_deref(),
+                                    &self.lexicon_bigrams,
+                                );
+                            }
+                            // Allow up to MAX_SYM_PER_FRAME-1 immediate follow-up tokens on the
+                            // active expansion when acoustic probability strongly emits another token.
+                            let mut step_emits = 1usize;
+                            while step_emits < MAX_SYM_PER_FRAME {
+                                let d2 = run_decoder(decoder, &mut st.dec_cache, cand.context)?;
+                                let j2 = joiner.run(vec![
+                                    (
+                                        join_enc_name.clone(),
+                                        NnTensor::F32(enc_frame.clone().into_dyn()),
+                                    ),
+                                    (join_dec_name.clone(), NnTensor::F32(d2.into_dyn())),
+                                ])?;
+                                let Some(f2) = j2.first() else {
+                                    break;
+                                };
+                                let a2 = f2.1.as_f32()?;
+                                let Some(l2) = a2.as_slice() else {
+                                    break;
+                                };
+                                let (bid, bprob) = softmax_argmax(l2);
+                                if bid == blank_id {
+                                    break;
+                                }
+                                if self
+                                    .vocab
+                                    .id_to_token
+                                    .get(&bid)
+                                    .is_some_and(|tok| is_special_token(tok))
+                                {
+                                    break;
+                                }
+                                let blp = bprob.max(1e-7).ln();
+                                cand.context[0] = cand.context[1];
+                                cand.context[1] = bid as i64;
+                                cand.token_ids.push(bid);
+                                cand.token_probs.push(bprob);
+                                cand.logprob_sum += blp;
+                                cand.log_score += blp;
+                                step_emits += 1;
+                            }
+                            next_beams.push(cand);
+                        }
+                    }
+                } else {
+                    next_beams.push(beam.clone());
+                }
             }
-            let Some(dec_frame) = st.cached_dec_frame.as_ref() else {
-                continue;
-            };
-            let join_out = joiner.run(vec![
-                (join_enc_name.clone(), NnTensor::F32(enc_frame.into_dyn())),
-                (
-                    join_dec_name.clone(),
-                    NnTensor::F32(dec_frame.clone().into_dyn()),
-                ),
-            ])?;
-            let first_join = join_out.first().ok_or_else(|| {
-                VoiceError::Inference("Transducer joiner produced zero outputs".to_owned())
-            })?;
-            let join_arr = first_join.1.as_f32()?;
-            let Some(logits) = join_arr.as_slice() else {
-                continue;
-            };
-            let (best_id, best_prob) = softmax_argmax(logits);
-            if best_id == self.vocab.blank_id {
+
+            if best_was_blank {
                 st.blank_frames += 1;
-            } else {
-                st.transducer_context[0] = st.transducer_context[1];
-                st.transducer_context[1] = best_id as i64;
-                st.token_ids.push(best_id);
-                st.token_probs.push(best_prob);
-                st.logprob_sum += best_prob.max(1e-7).ln();
-                st.emitted_tokens += 1;
+            }
+            next_beams.sort_by(|a, b| b.log_score.total_cmp(&a.log_score));
+            // Deduplicate identical token sequences keeping highest score.
+            let mut dedup: Vec<BeamHyp> = Vec::with_capacity(TRANSDUCER_BEAM_SIZE);
+            for cand in next_beams {
+                if !dedup.iter().any(|existing| existing.token_ids == cand.token_ids) {
+                    dedup.push(cand);
+                    if dedup.len() >= TRANSDUCER_BEAM_SIZE {
+                        break;
+                    }
+                }
+            }
+            if !dedup.is_empty() {
+                st.beams = dedup;
             }
         }
+
+        st.sync_from_best_beam();
         Ok(())
     }
 }
@@ -1035,13 +1395,26 @@ impl AsrDecoderBackend for ZipformerCtcEngine {
         !self.streaming_states.is_empty()
     }
 
+    fn set_lexicon_context(
+        &mut self,
+        dict: Arc<Dict>,
+        bigrams: HashMap<(String, String), u64>,
+    ) {
+        self.lexicon_dict = Some(dict);
+        self.lexicon_bigrams = bigrams;
+    }
+
+    fn last_word_confidences(&self) -> &[f32] {
+        &self.last_word_confs
+    }
+
     fn begin_stream(&mut self) {
+        self.last_word_confs.clear();
         if self.streaming_states.is_empty() {
             self.stream_state = None;
             return;
         }
-        let mut st = StreamingZipformerState::new(&self.streaming_states);
-        st.transducer_context = [self.vocab.blank_id as i64; 2];
+        let st = StreamingZipformerState::new(&self.streaming_states, self.vocab.blank_id);
         self.stream_state = Some(st);
     }
 
@@ -1084,10 +1457,11 @@ impl AsrDecoderBackend for ZipformerCtcEngine {
             }
             return Ok(None);
         }
-        let hyp = st.build_hypothesis(&self.vocab, is_transducer);
+        let (hyp, word_confs) = st.build_hypothesis(&self.vocab, is_transducer);
         if hyp.text.is_empty() {
             return Ok(None);
         }
+        self.last_word_confs = word_confs;
         st.last_emitted_len = st.token_ids.len();
         st.last_text = hyp.text.clone();
         Ok(Some(hyp))
@@ -1113,18 +1487,22 @@ impl AsrDecoderBackend for ZipformerCtcEngine {
         }
         self.drain_streaming_chunks(true)?;
         let is_transducer = self.decoder.is_some() && self.joiner.is_some();
-        let hyp = self
+        let (hyp, word_confs) = self
             .stream_state
             .take()
             .map(|st| st.build_hypothesis(&self.vocab, is_transducer))
-            .unwrap_or(RawHypothesis {
-                text: String::new(),
-                mean_token_prob: 0.0,
-                avg_logprob: -3.0,
-                no_speech_prob: 0.99,
-                blank_dominance_ratio: 1.0,
-                source: DecoderSource::ZipformerCtc,
-            });
+            .unwrap_or((
+                RawHypothesis {
+                    text: String::new(),
+                    mean_token_prob: 0.0,
+                    avg_logprob: -3.0,
+                    no_speech_prob: 0.99,
+                    blank_dominance_ratio: 1.0,
+                    source: DecoderSource::ZipformerCtc,
+                },
+                Vec::new(),
+            ));
+        self.last_word_confs = word_confs;
         Ok(hyp)
     }
 
@@ -1239,4 +1617,44 @@ pub fn softmax_argmax(logits: &[f32]) -> (usize, f32) {
         0.0
     };
     (max_idx, prob.clamp(0.0, 1.0))
+}
+
+/// Computes the top-`k` softmax candidates sorted descending by probability.
+pub fn softmax_topk(logits: &[f32], k: usize) -> Vec<(usize, f32)> {
+    if logits.is_empty() || k == 0 {
+        return Vec::new();
+    }
+    let max_val = logits
+        .iter()
+        .copied()
+        .filter(|v| v.is_finite())
+        .fold(f32::NEG_INFINITY, f32::max);
+    if !max_val.is_finite() {
+        return Vec::new();
+    }
+    let mut exp_sum = 0.0f64;
+    let mut top: Vec<(usize, f32)> = Vec::with_capacity(k + 1);
+    for (idx, &v) in logits.iter().enumerate() {
+        if !v.is_finite() {
+            continue;
+        }
+        let ex = f64::from((v - max_val).clamp(-60.0, 0.0)).exp();
+        exp_sum += ex;
+        if top.len() < k || v > top.last().map_or(f32::NEG_INFINITY, |e| e.1) {
+            top.push((idx, v));
+            top.sort_by(|a, b| b.1.total_cmp(&a.1));
+            if top.len() > k {
+                top.pop();
+            }
+        }
+    }
+    if exp_sum <= 0.0 {
+        return Vec::new();
+    }
+    top.into_iter()
+        .map(|(idx, v)| {
+            let p = (f64::from((v - max_val).clamp(-60.0, 0.0)).exp() / exp_sum) as f32;
+            (idx, p.clamp(0.0, 1.0))
+        })
+        .collect()
 }

@@ -66,8 +66,28 @@ static COMMAND_PHRASES: &[(&str, PhraseRule)] = &[
     ("কমা", PhraseRule::Punct(",")),
 ];
 
+/// Returns `true` when `word` appears in any entry of `COMMAND_PHRASES` (single source of
+/// truth so prefix-locking never freezes a partial multi-word command before completion).
+pub fn is_potential_command_word(word: &str) -> bool {
+    let bare = fold_bengali_key(
+        word.trim_matches(|c: char| matches!(c, '।' | ',' | '?' | '!' | '.' | ';' | ':')),
+    );
+    if bare.is_empty() {
+        return false;
+    }
+    COMMAND_PHRASES.iter().any(|&(phrase, _)| {
+        phrase
+            .split_whitespace()
+            .any(|pw| fold_bengali_key(pw).as_ref() == bare.as_ref())
+    })
+}
+
 /// Parses spoken Bengali punctuation/newline/control phrases from verified transcript text
 /// and attaches punctuation cleanly without stray spaces (`"যাব দাঁড়ি"` -> `"যাব।"`).
+///
+/// Destructive/control commands (`UndoLastUtterance`, `DeletePrevWord`, `DeleteLine`,
+/// `StopListening`) are only emitted when spoken at the end of an utterance (or standalone)
+/// so normal mid-sentence mentions never wipe text unexpectedly.
 pub fn apply_spoken_commands(input: &str, enabled: bool) -> CommandParseResult {
     let canonical = fold_bengali_key(input.trim()).into_owned();
     if !enabled {
@@ -96,24 +116,34 @@ pub fn apply_spoken_commands(input: &str, enabled: bool) -> CommandParseResult {
                     .zip(p_words.iter())
                     .all(|(a, b)| fold_bengali_key(a).as_ref() == fold_bengali_key(b).as_ref());
                 if slice_match {
+                    let is_tail_command = idx + count == words.len();
                     match rule {
                         PhraseRule::Punct(p) => {
                             trim_trailing_space(&mut out);
                             out.push_str(p);
                             explicit_punct = true;
+                            idx += count;
+                            matched = true;
+                            break;
                         }
                         PhraseRule::Literal(lit) => {
                             trim_trailing_space(&mut out);
                             out.push_str(lit);
                             explicit_punct = true;
+                            idx += count;
+                            matched = true;
+                            break;
                         }
-                        PhraseRule::Cmd(cmd) => {
+                        PhraseRule::Cmd(cmd) if is_tail_command => {
                             commands.push(cmd.clone());
+                            idx += count;
+                            matched = true;
+                            break;
+                        }
+                        PhraseRule::Cmd(_) => {
+                            // Mid-sentence mention: treat literally instead of wiping text.
                         }
                     }
-                    idx += count;
-                    matched = true;
-                    break;
                 }
             }
         }

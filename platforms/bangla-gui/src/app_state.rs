@@ -1817,17 +1817,17 @@ impl AppState {
                     }
                     VoiceCommand::DeletePrevWord => {
                         if let Some(ipc) = self.voice_ipc.as_mut() {
-                            ipc.publish(VoiceIpcOp::UndoLast, 0, "", 10_000);
+                            ipc.publish(VoiceIpcOp::DeletePrevWord, 0, "", 10_000);
                         }
                         self.status_message =
-                            Some("Spoken command: আগের শব্দ মুছুন (last chunk undone).".to_owned());
+                            Some("Spoken command: আগের শব্দ মুছুন।".to_owned());
                     }
                     VoiceCommand::DeleteLine => {
                         if let Some(ipc) = self.voice_ipc.as_mut() {
-                            ipc.publish(VoiceIpcOp::UndoLast, 0, "", 10_000);
+                            ipc.publish(VoiceIpcOp::DeleteLine, 0, "", 10_000);
                         }
                         self.status_message =
-                            Some("Spoken command: লাইন মুছুন (last utterance undone).".to_owned());
+                            Some("Spoken command: বর্তমান লাইন মুছুন।".to_owned());
                     }
                     VoiceCommand::StopListening => {
                         stop_after = true;

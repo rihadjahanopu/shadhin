@@ -35,6 +35,8 @@ pub enum VoiceIpcOp {
     Commit = 1,
     ClearPreedit = 2,
     UndoLast = 3,
+    DeletePrevWord = 4,
+    DeleteLine = 5,
 }
 
 impl VoiceIpcOp {
@@ -44,6 +46,8 @@ impl VoiceIpcOp {
             Self::Commit => "commit",
             Self::ClearPreedit => "clear",
             Self::UndoLast => "undo_last",
+            Self::DeletePrevWord => "delete_prev_word",
+            Self::DeleteLine => "delete_line",
         }
     }
 
@@ -53,6 +57,8 @@ impl VoiceIpcOp {
             "commit" => Some(Self::Commit),
             "clear" => Some(Self::ClearPreedit),
             "undo_last" => Some(Self::UndoLast),
+            "delete_prev_word" => Some(Self::DeletePrevWord),
+            "delete_line" => Some(Self::DeleteLine),
             _ => None,
         }
     }
@@ -213,7 +219,9 @@ impl VoiceIpcPublisher {
             .last()
             .map_or(0, |f| f.seq);
         let trigger_seq = read_trigger_seq(&dir.join("voice_trigger.seq")).unwrap_or(0);
-        let gui_cmd_seq = read_gui_cmd_seq(&dir.join("gui_cmd.seq")).map_or(0, |(s, _)| s);
+        let gui_cmd_seq = read_gui_cmd_entries(&dir.join("gui_cmd.seq"))
+            .last()
+            .map_or(0, |(s, _)| *s);
 
         #[cfg(unix)]
         let listener = {
@@ -297,7 +305,7 @@ impl VoiceIpcPublisher {
             self.last_trigger_seq = cur_trig;
             cmds.push(VoiceInboundCommand::ToggleListening);
         }
-        if let Some((seq, cmd)) = read_gui_cmd_seq(&self.dir.join("gui_cmd.seq")) {
+        for (seq, cmd) in read_gui_cmd_entries(&self.dir.join("gui_cmd.seq")) {
             if seq > self.last_gui_cmd_seq {
                 self.last_gui_cmd_seq = seq;
                 cmds.push(cmd);
@@ -524,8 +532,17 @@ impl VoiceIpcSubscriber {
             write_bytes_atomic(&trig_path, format!("{next}\n").as_bytes()).is_ok()
         } else {
             let cmd_path = self.dir.join("gui_cmd.seq");
-            let next = read_gui_cmd_seq(&cmd_path).map_or(1, |(s, _)| s.saturating_add(1));
-            let payload = format!("{next}\t{}\n", cmd.as_wire());
+            let mut entries = read_gui_cmd_entries(&cmd_path);
+            let next = entries.last().map_or(1, |(s, _)| s.saturating_add(1));
+            entries.push((next, cmd));
+            if entries.len() > 16 {
+                let drop_n = entries.len() - 16;
+                entries.drain(0..drop_n);
+            }
+            let mut payload = String::new();
+            for (s, c) in entries {
+                payload.push_str(&format!("{s}\t{}\n", c.as_wire()));
+            }
             write_bytes_atomic(&cmd_path, payload.as_bytes()).is_ok()
         }
     }
@@ -723,12 +740,23 @@ fn read_trigger_seq(path: &Path) -> Option<u64> {
         .ok()
 }
 
-fn read_gui_cmd_seq(path: &Path) -> Option<(u64, VoiceInboundCommand)> {
-    let raw = crate::fs_util::read_bounded_regular_string(path, 512).ok()?;
-    let mut parts = raw.lines().next()?.split('\t');
-    let seq = parts.next()?.trim().parse::<u64>().ok()?;
-    let cmd = VoiceInboundCommand::from_wire(parts.next()?)?;
-    Some((seq, cmd))
+fn read_gui_cmd_entries(path: &Path) -> Vec<(u64, VoiceInboundCommand)> {
+    let Ok(raw) = crate::fs_util::read_bounded_regular_string(path, 2048) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for line in raw.lines() {
+        let mut parts = line.split('\t');
+        if let (Some(seq_s), Some(cmd_s)) = (parts.next(), parts.next()) {
+            if let (Ok(seq), Some(cmd)) = (
+                seq_s.trim().parse::<u64>(),
+                VoiceInboundCommand::from_wire(cmd_s),
+            ) {
+                out.push((seq, cmd));
+            }
+        }
+    }
+    out
 }
 
 fn escape_wire_text(s: &str) -> String {

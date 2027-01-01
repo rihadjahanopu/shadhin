@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use bangla_core::{Dict, rescore_asr_sentence};
+use bangla_core::{Dict, rescore_asr_sentence_with_confidences};
 
 use crate::commands::{VoiceCommand, apply_spoken_commands, normalize_spoken_bengali_numerals};
 
@@ -31,12 +31,23 @@ pub fn finalize_bengali_utterance(
     raw_text: &str,
     ctx: &PostprocessContext<'_>,
 ) -> PostprocessedUtterance {
-    finalize_bengali_utterance_with_options(raw_text, ctx, false)
+    finalize_bengali_utterance_with_confidences(raw_text, &[], ctx, false)
 }
 
 /// Extended utterance finalizer supporting opt-in Bengali numeral normalization.
 pub fn finalize_bengali_utterance_with_options(
     raw_text: &str,
+    ctx: &PostprocessContext<'_>,
+    numeral_normalize: bool,
+) -> PostprocessedUtterance {
+    finalize_bengali_utterance_with_confidences(raw_text, &[], ctx, numeral_normalize)
+}
+
+/// Extended utterance finalizer accepting per-word acoustic confidence scores so rare valid
+/// dictionary confusions (`করুম` -> `করুন`) can be repaired safely using FST & bigram evidence.
+pub fn finalize_bengali_utterance_with_confidences(
+    raw_text: &str,
+    word_confidences: &[f32],
     ctx: &PostprocessContext<'_>,
     numeral_normalize: bool,
 ) -> PostprocessedUtterance {
@@ -51,8 +62,9 @@ pub fn finalize_bengali_utterance_with_options(
         };
     }
 
-    let rescored = rescore_asr_sentence(
+    let rescored = rescore_asr_sentence_with_confidences(
         &cmd_res.text,
+        word_confidences,
         ctx.dict,
         ctx.user_words,
         ctx.autocorrect,

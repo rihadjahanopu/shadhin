@@ -66,6 +66,7 @@ pub struct WaylandImeState {
     /// Evdev keys whose Press was consumed by the IME, so matching Release is swallowed.
     consumed_keys: HashSet<u32>,
     last_voice_bytes: u32,
+    last_voice_text: String,
     voice_sub: VoiceIpcSubscriber,
 }
 
@@ -101,6 +102,7 @@ impl WaylandImeState {
             candidates_visible: false,
             consumed_keys: HashSet::new(),
             last_voice_bytes: 0,
+            last_voice_text: String::new(),
             voice_sub: VoiceIpcSubscriber::new(),
         }
     }
@@ -383,6 +385,7 @@ impl WaylandImeState {
                 }
                 if !frame.text.is_empty() {
                     self.last_voice_bytes = frame.text.len() as u32;
+                    self.last_voice_text = frame.text.clone();
                     cmds.push(WaylandCommand::CommitString(frame.text.clone()));
                 }
             }
@@ -398,7 +401,52 @@ impl WaylandImeState {
                 if self.surrounding_supported && self.last_voice_bytes > 0 {
                     let n = self.last_voice_bytes;
                     self.last_voice_bytes = 0;
+                    self.last_voice_text.clear();
                     cmds.push(WaylandCommand::DeleteSurroundingBytes(n));
+                }
+            }
+            VoiceIpcOp::DeletePrevWord => {
+                if self.preedit_visible {
+                    self.preedit_visible = false;
+                    cmds.push(WaylandCommand::SetPreedit {
+                        text: String::new(),
+                        cursor_begin: 0,
+                        cursor_end: 0,
+                    });
+                }
+                if self.surrounding_supported && !self.last_voice_text.is_empty() {
+                    let trimmed = self.last_voice_text.trim_end_matches(' ');
+                    let cut_idx = trimmed
+                        .rfind(|c: char| matches!(c, ' ' | '\t' | '\n' | '\r'))
+                        .map_or(0, |i| i + 1);
+                    let del_bytes = (self.last_voice_text.len() - cut_idx) as u32;
+                    self.last_voice_text.truncate(cut_idx);
+                    self.last_voice_bytes = self.last_voice_text.len() as u32;
+                    if del_bytes > 0 {
+                        cmds.push(WaylandCommand::DeleteSurroundingBytes(del_bytes));
+                    }
+                }
+            }
+            VoiceIpcOp::DeleteLine => {
+                if self.preedit_visible {
+                    self.preedit_visible = false;
+                    cmds.push(WaylandCommand::SetPreedit {
+                        text: String::new(),
+                        cursor_begin: 0,
+                        cursor_end: 0,
+                    });
+                }
+                if self.surrounding_supported && !self.last_voice_text.is_empty() {
+                    let cut_idx = self
+                        .last_voice_text
+                        .rfind(|c: char| matches!(c, '\n' | '\r'))
+                        .map_or(0, |i| i + 1);
+                    let del_bytes = (self.last_voice_text.len() - cut_idx) as u32;
+                    self.last_voice_text.truncate(cut_idx);
+                    self.last_voice_bytes = self.last_voice_text.len() as u32;
+                    if del_bytes > 0 {
+                        cmds.push(WaylandCommand::DeleteSurroundingBytes(del_bytes));
+                    }
                 }
             }
         }

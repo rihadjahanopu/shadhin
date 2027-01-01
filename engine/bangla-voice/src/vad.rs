@@ -346,7 +346,8 @@ impl VoiceActivityDetector {
             VadPhase::TrailingSilence => {
                 self.active_buf.extend_from_slice(frame);
                 out.push(VadEvent::StreamChunk(frame.to_vec()));
-                if prob >= self.onset_prob {
+                let resume_prob = (self.onset_prob + self.hangover_prob) * 0.5;
+                if prob >= resume_prob {
                     self.trailing_silence_samples = 0;
                     self.phase = VadPhase::ActiveSpeech;
                 } else {
@@ -363,7 +364,7 @@ impl VoiceActivityDetector {
     }
 
     fn finish_utterance(&mut self) -> SpeechSegment {
-        let keep_tail = (self.sample_rate * 120) / 1_000;
+        let keep_tail = (self.sample_rate * 180) / 1_000;
         if self.trailing_silence_samples > keep_tail && self.active_buf.len() > keep_tail {
             let trim = self.trailing_silence_samples - keep_tail;
             let new_len = self

@@ -325,10 +325,92 @@ fn score_candidate(
     base_freq.saturating_add(bigram_bonus)
 }
 
+static CONTEXT_SUB_CONFUSIONS: &[(&str, &str)] = &[
+    ("ম", "ন"),
+    ("ন", "ম"),
+    ("ল", "ন"),
+    ("ন", "ল"),
+    ("ড", "\u{09DC}"),
+    ("\u{09DC}", "ড"),
+    ("র", "\u{09DC}"),
+    ("\u{09DC}", "র"),
+    ("শ", "ষ"),
+    ("শ", "স"),
+    ("ষ", "শ"),
+    ("ষ", "স"),
+    ("স", "শ"),
+    ("স", "ষ"),
+    ("ন", "ণ"),
+    ("ণ", "ন"),
+    ("ব", "ভ"),
+    ("ভ", "ব"),
+    ("জ", "য"),
+    ("য", "জ"),
+];
+
+fn generate_contextual_confusion_variants(word: &str) -> Vec<String> {
+    let mut variants = Vec::new();
+    let mut seen = HashSet::new();
+    seen.insert(word.to_owned());
+    for (byte_idx, _) in word.char_indices() {
+        let rest = &word[byte_idx..];
+        for &(src, dst) in CONTEXT_SUB_CONFUSIONS {
+            if let Some(after) = rest.strip_prefix(src) {
+                let mut mutated = String::with_capacity(word.len() + 4);
+                mutated.push_str(&word[..byte_idx]);
+                mutated.push_str(dst);
+                mutated.push_str(after);
+                push_variant(&mut variants, &mut seen, mutated);
+            }
+        }
+    }
+    variants
+}
+
+fn bigram_hits(
+    word: &str,
+    prev_word: Option<&str>,
+    bigrams: Option<&HashMap<(String, String), u64>>,
+) -> u64 {
+    match (prev_word, bigrams) {
+        (Some(prev), Some(map)) => map
+            .get(&(prev.to_owned(), word.to_owned()))
+            .copied()
+            .unwrap_or(0),
+        _ => 0,
+    }
+}
+
 /// Rescores a single ASR token against `Dict`, user words, autocorrect rules, and Bengali
-/// confusion rules. Never alters tokens that are already validated in the dictionary.
+/// confusion rules. Never alters high-confidence valid words or user-added words.
 pub fn rescore_asr_word(
     raw_token: &str,
+    dict: &Dict,
+    user_words: &[(String, u64)],
+    autocorrect: &[(String, String)],
+    prev_word: Option<&str>,
+    bigrams: Option<&HashMap<(String, String), u64>>,
+) -> AsrWordCorrection {
+    rescore_asr_word_with_confidence(
+        raw_token,
+        None,
+        dict,
+        user_words,
+        autocorrect,
+        prev_word,
+        bigrams,
+    )
+}
+
+/// Confidence-aware variant of [`rescore_asr_word`].
+///
+/// When `token_confidence` indicates an uncertain acoustic word (`< 0.88`) or a known bigram
+/// strongly favors a single-substitution phonetic neighbor over a rare dictionary entry, repairs
+/// valid-dict substitutions (e.g., `করুম` -> `করুন`) while preserving user words and rare
+/// high-confidence proper nouns.
+pub fn rescore_asr_word_with_confidence(
+    raw_token: &str,
+    token_confidence: Option<f32>,
     dict: &Dict,
     user_words: &[(String, u64)],
     autocorrect: &[(String, String)],
@@ -359,8 +441,50 @@ pub fn rescore_asr_word(
         }
     }
 
-    // Preserve already-valid exact dictionary / user words.
-    if let Some(freq) = exact_or_user_freq(&core, dict, user_words) {
+    // Never rewrite explicit user dictionary words.
+    if let Some((_, ufreq)) = user_words.iter().find(|(w, _)| w == &core) {
+        return AsrWordCorrection {
+            word: format!("{prefix}{core}{suffix}"),
+            changed: core != core_raw,
+            dict_freq: (*ufreq).saturating_add(500_000),
+            verified: true,
+        };
+    }
+
+    // Check exact dictionary words — preserve unless low acoustic confidence or strong bigram
+    // evidence favors a much stronger phonetic neighbor.
+    if let Some(freq) = dict.exact_freq(&core) {
+        let low_conf = token_confidence.is_some_and(|c| c < 0.88);
+        let core_bg = bigram_hits(&core, prev_word, bigrams);
+        if (low_conf || core_bg == 0) && !core.is_ascii() && core.chars().count() >= 3 {
+            let mut best_neighbor: Option<(String, u64, u64)> = None;
+            for cand in generate_contextual_confusion_variants(&core) {
+                if let Some(cfreq) = dict.exact_freq(&cand) {
+                    let cbg = bigram_hits(&cand, prev_word, bigrams);
+                    let bigram_override = cbg > 0 && core_bg == 0;
+                    let freq_override = low_conf
+                        && cfreq >= freq.saturating_mul(12)
+                        && cfreq >= 10_000;
+                    if bigram_override || freq_override {
+                        let total = score_candidate(&cand, cfreq, prev_word, bigrams);
+                        if best_neighbor
+                            .as_ref()
+                            .is_none_or(|(_, _, bs)| total > *bs)
+                        {
+                            best_neighbor = Some((cand, cfreq, total));
+                        }
+                    }
+                }
+            }
+            if let Some((chosen, cfreq, _)) = best_neighbor {
+                return AsrWordCorrection {
+                    word: format!("{prefix}{chosen}{suffix}"),
+                    changed: true,
+                    dict_freq: cfreq,
+                    verified: true,
+                };
+            }
+        }
         return AsrWordCorrection {
             word: format!("{prefix}{core}{suffix}"),
             changed: core != core_raw,
@@ -454,6 +578,19 @@ pub fn rescore_asr_sentence(
     autocorrect: &[(String, String)],
     bigrams: Option<&HashMap<(String, String), u64>>,
 ) -> AsrSentenceRescore {
+    rescore_asr_sentence_with_confidences(raw_sentence, &[], dict, user_words, autocorrect, bigrams)
+}
+
+/// Confidence-aware variant of [`rescore_asr_sentence`] accepting per-word acoustic confidence
+/// aligned by whitespace token index (missing entries default to `None`).
+pub fn rescore_asr_sentence_with_confidences(
+    raw_sentence: &str,
+    word_confidences: &[f32],
+    dict: &Dict,
+    user_words: &[(String, u64)],
+    autocorrect: &[(String, String)],
+    bigrams: Option<&HashMap<(String, String), u64>>,
+) -> AsrSentenceRescore {
     let cleaned = normalize_voice_orthography(raw_sentence);
     if cleaned.is_empty() {
         return AsrSentenceRescore {
@@ -471,9 +608,11 @@ pub fn rescore_asr_sentence(
     let mut total_words = 0usize;
     let mut prev_core: Option<String> = None;
 
-    for raw_tok in cleaned.split_whitespace() {
-        let res = rescore_asr_word(
+    for (idx, raw_tok) in cleaned.split_whitespace().enumerate() {
+        let token_conf = word_confidences.get(idx).copied();
+        let res = rescore_asr_word_with_confidence(
             raw_tok,
+            token_conf,
             dict,
             user_words,
             autocorrect,
@@ -528,5 +667,30 @@ mod tests {
         assert!(sent.text.contains("শব্দ"), "got {}", sent.text);
         assert!(sent.text.contains("মানুষ"), "got {}", sent.text);
         assert!(sent.verified_ratio > 0.75);
+
+        // Low-confidence valid-dict nasal confusion repairs when strong bigram/freq evidence exists.
+        let mut bg = HashMap::new();
+        bg.insert(("জিজ্ঞেস".to_owned(), "করুন".to_owned()), 3);
+        let fixed = rescore_asr_sentence_with_confidences(
+            "জিজ্ঞেস করুম",
+            &[0.95, 0.72],
+            &dict,
+            &[],
+            &[],
+            Some(&bg),
+        );
+        assert_eq!(fixed.text, "জিজ্ঞেস করুন");
+
+        // User-added word is never overridden even at low confidence.
+        let user_words = vec![("করুম".to_owned(), 5)];
+        let kept = rescore_asr_sentence_with_confidences(
+            "জিজ্ঞেস করুম",
+            &[0.95, 0.72],
+            &dict,
+            &user_words,
+            &[],
+            Some(&bg),
+        );
+        assert_eq!(kept.text, "জিজ্ঞেস করুম");
     }
 }

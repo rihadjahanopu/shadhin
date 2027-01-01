@@ -453,8 +453,8 @@ impl HotkeyBinding {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum VoiceStrictness {
     FastStreaming,
-    Balanced,
     #[default]
+    Balanced,
     Strict99,
 }
 
@@ -478,12 +478,12 @@ impl VoiceStrictness {
     pub fn from_config_str(val: &str) -> Self {
         match val.trim() {
             "fast_streaming" => Self::FastStreaming,
-            "balanced" => Self::Balanced,
-            _ => Self::Strict99,
+            "strict_99" => Self::Strict99,
+            _ => Self::Balanced,
         }
     }
 
-    pub const ALL: &'static [Self] = &[Self::Strict99, Self::Balanced, Self::FastStreaming];
+    pub const ALL: &'static [Self] = &[Self::Balanced, Self::Strict99, Self::FastStreaming];
 }
 
 /// Configuration for the offline Bengali Voice Typing engine (`engine/bangla-voice`).
@@ -507,8 +507,8 @@ impl Default for VoiceOptions {
     fn default() -> Self {
         Self {
             enabled: true,
-            strictness: VoiceStrictness::Strict99,
-            abstain_threshold_pct: 85,
+            strictness: VoiceStrictness::Balanced,
+            abstain_threshold_pct: 72,
             auto_punctuate: true,
             spoken_commands: true,
             second_pass_verifier: true,

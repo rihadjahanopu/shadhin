@@ -8,8 +8,8 @@ mod typo;
 
 pub use codemix::{classify_codemix, CodeMixKind};
 pub use confusion::{
-    normalize_voice_orthography, rescore_asr_sentence, rescore_asr_word, AsrSentenceRescore,
-    AsrWordCorrection,
+    normalize_voice_orthography, rescore_asr_sentence, rescore_asr_sentence_with_confidences,
+    rescore_asr_word, rescore_asr_word_with_confidence, AsrSentenceRescore, AsrWordCorrection,
 };
 pub use guide::{
     CaseContrastEntry, ConsonantGroup, ConsonantKeyEntry, ContextRuleCard, MistakeTrickEntry,
