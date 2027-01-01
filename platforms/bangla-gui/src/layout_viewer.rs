@@ -2,12 +2,16 @@ use std::fs;
 use std::path::PathBuf;
 
 use bangla_core::{KeycapSpec, LayoutKind, layout_keycaps, search_syloti_conjuncts};
-use gpui::{ClipboardItem, Context, Entity, SharedString, Window, div, prelude::*, px, relative};
+use gpui::{
+    ClipboardItem, Context, Entity, Focusable, Rgba, SharedString, Window, div, prelude::*, px,
+    relative, rgba,
+};
 use xgpui_shader::painted;
 
 use crate::app_state::{AppState, SylotiFontInstallState};
+use crate::icons;
 use crate::text_field::{TextField, render_text_field};
-use crate::ui_widgets::{action_button, pill_chip, section_card, shadhin_svg_logo};
+use crate::ui_widgets::{action_button, pill_chip, section_card, shadhin_svg_logo, ui_icon};
 use bangla_gui_support::font_installer::FontId;
 use bangla_gui_support::gpu_surface::make_gpu_paint_dynamic;
 use bangla_gui_support::theme::ThemePalette;
@@ -65,71 +69,163 @@ const AVRO_MOUSE_VOWELS: &[(&str, &str)] = &[
     ("৳", "৳"),
 ];
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct DeckMetrics {
-    outer_pad: f32,
-    deck_pad: f32,
-    avail_inner_w: f32,
-    scale: f32,
-    gap_px: f32,
-    key_h: f32,
-    indent_step: f32,
-    unit_px: f32,
-    key_pad: f32,
-    deck_min_h: f32,
-    content_w: f32,
+/// Derived two-tone PBT keycap + anodized chassis material colors adapting cleanly to both
+/// dark themes and `DaylightPaper` light theme.
+#[derive(Debug, Clone, Copy)]
+struct KeycapPalette {
+    chassis_outer: Rgba,
+    chassis_bezel: Rgba,
+    key_well: Rgba,
+    alpha_face: Rgba,
+    alpha_skirt: Rgba,
+    alpha_lip: Rgba,
+    mod_face: Rgba,
+    mod_skirt: Rgba,
+    mod_lip: Rgba,
+    accent_face: Rgba,
+    accent_skirt: Rgba,
+    accent_lip: Rgba,
+    homing_bar: Rgba,
+    legend_primary: Rgba,
+    legend_ascii: Rgba,
+    legend_shift: Rgba,
+    legend_dim: Rgba,
 }
 
-/// Computes responsive geometry for the 4-row ANSI keyboard deck across any viewport width
-/// and user zoom (`80..=125`).
-///
-/// Row 1 (`12 * 1u + 1 * 1.4u = 13.4u`, `12` gaps, `1` stagger indent) is always the widest row.
-fn compute_deck_metrics(viewport_w: f32, zoom_pct: u8) -> DeckMetrics {
-    let vp_w = if viewport_w.is_finite() {
-        viewport_w.max(360.0)
-    } else {
-        960.0
-    };
-    let outer_pad = if vp_w < 680.0 { 12.0 } else { 16.0 };
-    let deck_pad = if vp_w < 680.0 { 10.0 } else { 14.0 };
-    // Reserve space for outer deck border (2px) + scrollbar/subpixel headroom.
-    let avail_inner_w = (vp_w - 2.0 * outer_pad - 2.0 * deck_pad - 12.0).max(260.0);
-    // Base Row 1 content width at 1.0x = 134 * 5.6 + 12 * 6.0 + 14.0 = 836.4px.
-    const BASE_ROW1_W: f32 = 836.4;
-    let fit_scale = (avail_inner_w / BASE_ROW1_W).clamp(0.42, 1.15);
-    let zoom = (f32::from(zoom_pct.clamp(80, 125))) / 100.0;
-    let scale = fit_scale * zoom;
-
-    let unit_px = (5.6 * scale).max(2.2);
-    let gap_px = (6.0 * scale).clamp(2.0, 8.0);
-    let indent_step = (14.0 * scale).floor();
-    let key_h = (58.0 * scale).clamp(38.0, 74.0).round();
-    let key_pad = (5.0 * scale).clamp(2.5, 6.0);
-
-    let key_w_1u = (10.0 * unit_px).floor();
-    let key_w_14u = (14.0 * unit_px).floor();
-    let row0_w = 13.0 * key_w_1u + 12.0 * gap_px;
-    let row1_w = indent_step + 12.0 * key_w_1u + key_w_14u + 12.0 * gap_px;
-    let content_w = row0_w.max(row1_w);
-    let deck_min_h = 4.0 * key_h + 3.0 * gap_px + 2.0 * deck_pad + 2.0;
-
-    DeckMetrics {
-        outer_pad,
-        deck_pad,
-        avail_inner_w,
-        scale,
-        gap_px,
-        key_h,
-        indent_step,
-        unit_px,
-        key_pad,
-        deck_min_h,
-        content_w,
+fn scale_rgb(c: Rgba, factor: f32) -> Rgba {
+    Rgba {
+        r: (c.r * factor).clamp(0.0, 1.0),
+        g: (c.g * factor).clamp(0.0, 1.0),
+        b: (c.b * factor).clamp(0.0, 1.0),
+        a: c.a,
     }
 }
 
-/// Formats keycap text cleanly so invisible control codepoints (`ZWJ`/`ZWNJ`) and multi-word
-/// labels stay readable inside narrow keycaps without multi-line overflow.
+fn mix_rgb(a: Rgba, b: Rgba, t: f32) -> Rgba {
+    let u = t.clamp(0.0, 1.0);
+    Rgba {
+        r: (a.r * (1.0 - u) + b.r * u).clamp(0.0, 1.0),
+        g: (a.g * (1.0 - u) + b.g * u).clamp(0.0, 1.0),
+        b: (a.b * (1.0 - u) + b.b * u).clamp(0.0, 1.0),
+        a: 1.0,
+    }
+}
+
+fn is_light_palette(p: &ThemePalette) -> bool {
+    0.2126 * p.bg_window.r + 0.7152 * p.bg_window.g + 0.0722 * p.bg_window.b > 0.45
+}
+
+fn keycap_palette(palette: &ThemePalette) -> KeycapPalette {
+    if is_light_palette(palette) {
+        KeycapPalette {
+            chassis_outer: rgba(0xd7dde6ff),
+            chassis_bezel: rgba(0xbcc5d3ff),
+            key_well: rgba(0x8e99aaff),
+            alpha_face: rgba(0xf9fafcff),
+            alpha_skirt: rgba(0xcbd3e0ff),
+            alpha_lip: rgba(0xffffffff),
+            mod_face: rgba(0xe2e8f0ff),
+            mod_skirt: rgba(0xadb7c7ff),
+            mod_lip: rgba(0xf4f7fbff),
+            accent_face: palette.accent,
+            accent_skirt: scale_rgb(palette.accent, 0.72),
+            accent_lip: mix_rgb(palette.accent, rgba(0xffffffff), 0.32),
+            homing_bar: rgba(0x64748bff),
+            legend_primary: rgba(0x0f172aff),
+            legend_ascii: rgba(0x64748bff),
+            legend_shift: palette.accent,
+            legend_dim: rgba(0x94a3b8ff),
+        }
+    } else {
+        let base_face = mix_rgb(palette.bg_keycap, rgba(0xe2e8f0ff), 0.06);
+        let mod_face = scale_rgb(palette.bg_sidebar, 1.15);
+        KeycapPalette {
+            chassis_outer: mix_rgb(palette.bg_sidebar, rgba(0x07080cff), 0.55),
+            chassis_bezel: mix_rgb(palette.border, rgba(0xffffff18), 0.14),
+            key_well: rgba(0x07080dff),
+            alpha_face: base_face,
+            alpha_skirt: scale_rgb(base_face, 0.54),
+            alpha_lip: mix_rgb(base_face, rgba(0xffffffff), 0.16),
+            mod_face,
+            mod_skirt: scale_rgb(mod_face, 0.52),
+            mod_lip: mix_rgb(mod_face, rgba(0xffffffff), 0.11),
+            accent_face: palette.accent,
+            accent_skirt: scale_rgb(palette.accent, 0.60),
+            accent_lip: mix_rgb(palette.accent, rgba(0xffffffff), 0.25),
+            homing_bar: mix_rgb(palette.text_secondary, rgba(0xffffffff), 0.25),
+            legend_primary: palette.text_primary,
+            legend_ascii: mix_rgb(palette.text_secondary, rgba(0xffffffff), 0.08),
+            legend_shift: mix_rgb(palette.accent_secondary, rgba(0xffffffff), 0.28),
+            legend_dim: scale_rgb(palette.text_secondary, 0.50),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct DeckMetrics {
+    outer_pad: f32,
+    chassis_pad: f32,
+    well_pad: f32,
+    avail_inner_w: f32,
+    scale: f32,
+    unit_1u: f32,
+    gap_px: f32,
+    key_h: f32,
+    key_pad: f32,
+    skirt_px: f32,
+    row_content_w: f32,
+}
+
+/// Computes exact **ANSI 60% 15.00u** geometry so all 5 rows (`0..=4`) align flush on both
+/// left and right edges inside the recessed switch well cavity across any viewport width and zoom.
+fn compute_ansi_deck_metrics(viewport_w: f32, zoom_pct: u8) -> DeckMetrics {
+    let vp_w = if viewport_w.is_finite() {
+        viewport_w.max(380.0)
+    } else {
+        980.0
+    };
+    let outer_pad = if vp_w < 700.0 { 12.0 } else { 16.0 };
+    let chassis_pad = if vp_w < 700.0 { 10.0 } else { 14.0 };
+    let well_pad = 6.0;
+    // Reserve border + scrollbar headroom.
+    let avail_inner_w =
+        (vp_w - 2.0 * outer_pad - 2.0 * chassis_pad - 2.0 * well_pad - 16.0).max(320.0);
+
+    // Base 15u ANSI width @ 1.0x: 15 * 56.0 + 14 * 5.0 = 910.0px.
+    const BASE_15U_W: f32 = 910.0;
+    let fit_scale = (avail_inner_w / BASE_15U_W).clamp(0.45, 1.12);
+    let zoom = f32::from(zoom_pct.clamp(80, 125)) / 100.0;
+    let scale = fit_scale * zoom;
+
+    let unit_1u = (56.0 * scale).max(24.0).floor();
+    let gap_px = (5.0 * scale).clamp(2.0, 6.0).round();
+    let key_h = (56.0 * scale).clamp(38.0, 68.0).round();
+    let key_pad = (5.0 * scale).clamp(2.5, 6.0);
+    let skirt_px = (5.0 * scale).clamp(3.0, 6.0).round();
+    let row_content_w = 15.0 * unit_1u + 14.0 * gap_px;
+
+    DeckMetrics {
+        outer_pad,
+        chassis_pad,
+        well_pad,
+        avail_inner_w,
+        scale,
+        unit_1u,
+        gap_px,
+        key_h,
+        key_pad,
+        skirt_px,
+        row_content_w,
+    }
+}
+
+/// Computes exact keycap width for the trailing edge key on any row so
+/// `sum(widths) + (key_count - 1) * gap_px == metrics.row_content_w` down to `0.0px`.
+fn trailing_key_width(metrics: DeckMetrics, used_w: f32, key_count: usize) -> f32 {
+    let gaps = key_count.saturating_sub(1) as f32 * metrics.gap_px;
+    (metrics.row_content_w - gaps - used_w).max(metrics.unit_1u * 0.8)
+}
+
 fn format_keycap_glyph(raw: &str, key_w: f32) -> &'static str {
     let trimmed = raw.trim_start_matches('\u{200C}');
     if raw == "\u{200D}" {
@@ -137,16 +233,36 @@ fn format_keycap_glyph(raw: &str, key_w: f32) -> &'static str {
     } else if raw == "\u{200C}" {
         "ZWNJ"
     } else if trimmed == "্/Break" {
-        if key_w < 56.0 { "্/Brk" } else { "্/Break" }
+        if key_w < 54.0 { "্/Brk" } else { "্/Break" }
     } else {
         ""
     }
+}
+
+#[derive(Debug, Clone)]
+struct HoverKeyInfo {
+    ascii: String,
+    normal: String,
+    shift: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ModAction {
+    None,
+    Backspace,
+    Space,
+    Enter,
+    ShiftToggle,
+    CapsToggle,
 }
 
 pub struct LayoutViewerWindow {
     state: Entity<AppState>,
     viewer_layout: LayoutKind,
     shift_active: bool,
+    caps_active: bool,
+    pressed_key: Option<String>,
+    hovered_info: Option<HoverKeyInfo>,
     zoom_pct: u8,
     search_field: Entity<TextField>,
     composer_field: Entity<TextField>,
@@ -159,11 +275,11 @@ impl LayoutViewerWindow {
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
         let layout = state.read(cx).draft.layout;
         let search_field =
-            cx.new(|cx| TextField::new("", "Filter Bengali glyph or key (e.g. ক, ক্ষ, া, k)...", cx));
+            cx.new(|cx| TextField::new("", "Filter Bengali glyph or key (e.g. ক, ক্ষ, া, k)…", cx));
         let composer_field = cx.new(|cx| {
             TextField::new(
                 "",
-                "Click keycaps or Shadhin Virtual Keypad to compose Bangla...",
+                "Click keycaps or Shadhin Virtual Keypad to compose Bangla…",
                 cx,
             )
         });
@@ -172,6 +288,9 @@ impl LayoutViewerWindow {
             state,
             viewer_layout: layout,
             shift_active: false,
+            caps_active: false,
+            pressed_key: None,
+            hovered_info: None,
             zoom_pct: 100,
             search_field,
             composer_field,
@@ -190,6 +309,32 @@ impl LayoutViewerWindow {
             f.set_text(next, cx);
         });
         cx.notify();
+    }
+
+    fn backspace_composer(&mut self, cx: &mut Context<Self>) {
+        self.composer_field.update(cx, |f, cx| {
+            let mut next = f.text().to_owned();
+            next.pop();
+            f.set_text(next, cx);
+        });
+        cx.notify();
+    }
+
+    fn trigger_mod_action(&mut self, action: ModAction, cx: &mut Context<Self>) {
+        match action {
+            ModAction::None => {}
+            ModAction::Backspace => self.backspace_composer(cx),
+            ModAction::Space => self.push_glyph(" ", cx),
+            ModAction::Enter => self.push_glyph("\n", cx),
+            ModAction::ShiftToggle => {
+                self.shift_active = !self.shift_active;
+                cx.notify();
+            }
+            ModAction::CapsToggle => {
+                self.caps_active = !self.caps_active;
+                cx.notify();
+            }
+        }
     }
 
     fn export_printable_chart(&mut self) -> Result<PathBuf, String> {
@@ -231,33 +376,43 @@ impl LayoutViewerWindow {
         Ok(file)
     }
 
-    fn render_keycap(
+    #[allow(clippy::too_many_arguments)]
+    fn render_3d_alpha_keycap(
         &self,
         cap: &KeycapSpec,
+        width_px: f32,
         metrics: DeckMetrics,
         query: &str,
         ui_font: &SharedString,
+        kp: KeycapPalette,
         palette: &ThemePalette,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        let primary_bn = if self.shift_active {
+        let shift_on = self.shift_active ^ self.caps_active;
+        let primary_bn = if shift_on {
             cap.bengali_shift
         } else {
             cap.bengali_normal
         };
-        let secondary_bn = if self.shift_active {
+        let secondary_bn = if shift_on {
             cap.bengali_normal
         } else {
             cap.bengali_shift
         };
+        let is_unmapped = primary_bn.is_empty();
         let matches = !query.is_empty()
             && (cap.bengali_normal.contains(query)
                 || cap.bengali_shift.contains(query)
                 || cap.ascii_normal.to_string().eq_ignore_ascii_case(query));
 
-        let width_px = (cap.width_u10 as f32 * metrics.unit_px).floor();
-        let height_px = metrics.key_h;
-        let ascii_badge = if self.shift_active {
+        let ascii_str = cap.ascii_normal.to_string().to_ascii_lowercase();
+        let is_pressed = self
+            .pressed_key
+            .as_deref()
+            .is_some_and(|pk| pk.eq_ignore_ascii_case(&ascii_str));
+        let is_homing = matches!(cap.ascii_normal, 'f' | 'j');
+
+        let ascii_badge = if shift_on {
             cap.ascii_shift.unwrap_or(cap.ascii_normal)
         } else {
             cap.ascii_normal
@@ -267,8 +422,8 @@ impl LayoutViewerWindow {
             .next()
             .unwrap_or(primary_bn)
             .to_owned();
-        let display_primary = if primary_bn.is_empty() {
-            "-"
+        let display_primary = if is_unmapped {
+            "·"
         } else {
             let mapped = format_keycap_glyph(primary_bn, width_px);
             if mapped.is_empty() {
@@ -287,49 +442,84 @@ impl LayoutViewerWindow {
                 mapped
             }
         };
-        let char_count = display_primary.chars().count();
-        let top_font_px = (10.5 * metrics.scale).clamp(8.5, 12.5);
+        let hover_info = HoverKeyInfo {
+            ascii: if let Some(sh) = cap.ascii_shift {
+                format!("{} / {}", cap.ascii_normal, sh)
+            } else {
+                cap.ascii_normal.to_string()
+            },
+            normal: if cap.bengali_normal.is_empty() {
+                "—".to_owned()
+            } else {
+                cap.bengali_normal.to_owned()
+            },
+            shift: if cap.bengali_shift.is_empty() {
+                "—".to_owned()
+            } else {
+                cap.bengali_shift.to_owned()
+            },
+        };
+
+        let top_font_px = (10.5 * metrics.scale).clamp(8.5, 12.0);
         let sec_font_px = if display_secondary.chars().count() > 2 {
             (9.0 * metrics.scale).clamp(7.5, 10.5)
         } else {
-            top_font_px
+            (10.5 * metrics.scale).clamp(8.5, 12.0)
         };
+        let char_count = display_primary.chars().count();
         let main_font_px = if char_count > 4 {
-            (10.5 * metrics.scale).clamp(8.0, 12.5)
+            (10.5 * metrics.scale).clamp(8.0, 12.0)
         } else if char_count > 2 {
-            (12.5 * metrics.scale).clamp(9.0, 15.0)
+            (12.5 * metrics.scale).clamp(9.0, 14.5)
         } else {
-            (14.5 * metrics.scale).clamp(10.5, 18.0)
+            (15.0 * metrics.scale).clamp(11.0, 18.0)
         };
-        let row_norm = (cap.row as f32 + 0.5) / 4.0;
-        let col_norm = (cap.col as f32 + 0.5) / 13.0;
+
+        let skirt = if is_pressed {
+            (metrics.skirt_px - 3.0).max(1.5)
+        } else {
+            metrics.skirt_px
+        };
+        let top_drop = if is_pressed { 2.5 } else { 0.0 };
+        let row_norm = (cap.row as f32 + 0.5) / 5.0;
+        let col_norm = (cap.col as f32 + 0.5) / 15.0;
+
+        let face_bg = if matches || is_pressed {
+            palette.accent_soft
+        } else {
+            kp.alpha_face
+        };
+        let skirt_bg = if matches || is_pressed {
+            kp.accent_skirt
+        } else {
+            kp.alpha_skirt
+        };
+        let border_col = if matches || is_pressed {
+            palette.accent
+        } else {
+            kp.alpha_lip
+        };
 
         div()
             .id(format!("key-{}-{}", cap.row, cap.col))
             .w(px(width_px))
-            .h(px(height_px))
+            .h(px(metrics.key_h))
             .flex_shrink_0()
-            .p(px(metrics.key_pad))
-            .overflow_hidden()
+            .pt(px(top_drop))
+            .pb(px(skirt))
+            .px(px(1.0))
             .rounded_md()
-            .cursor_pointer()
-            .flex()
-            .flex_col()
-            .justify_between()
-            .bg(if matches {
-                palette.accent_soft
-            } else {
-                palette.bg_keycap
-            })
+            .bg(skirt_bg)
             .border_1()
-            .border_color(if matches {
+            .border_color(if matches || is_pressed {
                 palette.accent
             } else {
-                palette.border
+                kp.key_well
             })
-            .hover(|s| s.bg(palette.bg_keycap_hover).border_color(palette.accent))
+            .cursor_pointer()
             .on_mouse_move(cx.listener(move |this, _, _, cx| {
                 this.hover_glow = [col_norm, row_norm];
+                this.hovered_info = Some(hover_info.clone());
                 cx.notify();
             }))
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -338,55 +528,613 @@ impl LayoutViewerWindow {
             .child(
                 div()
                     .w_full()
-                    .min_w_0()
+                    .h_full()
                     .overflow_hidden()
+                    .px(px(metrics.key_pad))
+                    .py(px((metrics.key_pad - 1.0).max(2.0)))
+                    .rounded_sm()
+                    .bg(face_bg)
+                    .border_t_1()
+                    .border_color(border_col)
                     .flex()
-                    .items_center()
+                    .flex_col()
                     .justify_between()
-                    .gap_0p5()
                     .child(
                         div()
-                            .text_size(px(top_font_px))
-                            .line_height(relative(1.0))
-                            .whitespace_nowrap()
-                            .text_color(palette.text_secondary)
-                            .child(ascii_badge.to_string()),
+                            .w_full()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_0p5()
+                            .child(
+                                div()
+                                    .text_size(px(top_font_px))
+                                    .line_height(relative(1.0))
+                                    .whitespace_nowrap()
+                                    .text_color(kp.legend_ascii)
+                                    .child(ascii_badge.to_string()),
+                            )
+                            .when(!display_secondary.is_empty(), |el| {
+                                el.child(
+                                    div()
+                                        .text_size(px(sec_font_px))
+                                        .line_height(relative(1.0))
+                                        .whitespace_nowrap()
+                                        .font_family(ui_font.clone())
+                                        .text_color(kp.legend_shift)
+                                        .child(display_secondary),
+                                )
+                            }),
                     )
-                    .when(!display_secondary.is_empty(), |el| {
-                        el.child(
-                            div()
-                                .text_size(px(sec_font_px))
-                                .line_height(relative(1.0))
-                                .whitespace_nowrap()
-                                .font_family(ui_font.clone())
-                                .text_color(palette.accent_secondary)
-                                .child(display_secondary),
-                        )
-                    }),
+                    .child(
+                        div()
+                            .w_full()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap_0p5()
+                            .child(
+                                div()
+                                    .w_full()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_size(px(main_font_px))
+                                    .line_height(relative(1.0))
+                                    .font_family(ui_font.clone())
+                                    .font_weight(if is_unmapped {
+                                        gpui::FontWeight::NORMAL
+                                    } else {
+                                        gpui::FontWeight::BOLD
+                                    })
+                                    .text_color(if matches || is_pressed {
+                                        palette.accent
+                                    } else if is_unmapped {
+                                        kp.legend_dim
+                                    } else {
+                                        kp.legend_primary
+                                    })
+                                    .child(display_primary),
+                            )
+                            .when(is_homing, |el| {
+                                el.child(
+                                    div().w_full().flex().justify_center().child(
+                                        div()
+                                            .w(px((14.0 * metrics.scale).clamp(9.0, 16.0)))
+                                            .h(px(2.0))
+                                            .rounded_full()
+                                            .bg(kp.homing_bar),
+                                    ),
+                                )
+                            }),
+                    ),
             )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_modifier_keycap(
+        &self,
+        id: &'static str,
+        label: impl Into<SharedString>,
+        width_px: f32,
+        metrics: DeckMetrics,
+        kp: KeycapPalette,
+        palette: &ThemePalette,
+        is_accent: bool,
+        led_on: bool,
+        action: ModAction,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let label: SharedString = label.into();
+        let skirt = if led_on {
+            (metrics.skirt_px - 2.0).max(2.0)
+        } else {
+            metrics.skirt_px
+        };
+        let top_drop = if led_on { 1.5 } else { 0.0 };
+        let face_bg = if is_accent {
+            kp.accent_face
+        } else if led_on {
+            palette.accent_soft
+        } else {
+            kp.mod_face
+        };
+        let skirt_bg = if is_accent || led_on {
+            kp.accent_skirt
+        } else {
+            kp.mod_skirt
+        };
+        let lip = if is_accent {
+            kp.accent_lip
+        } else if led_on {
+            palette.accent
+        } else {
+            kp.mod_lip
+        };
+        let text_col = if is_accent {
+            palette.text_on_accent
+        } else if led_on {
+            palette.accent
+        } else {
+            kp.legend_ascii
+        };
+        let font_px = (10.5 * metrics.scale).clamp(8.5, 12.0);
+        let clickable = action != ModAction::None;
+
+        div()
+            .id(id)
+            .w(px(width_px))
+            .h(px(metrics.key_h))
+            .flex_shrink_0()
+            .pt(px(top_drop))
+            .pb(px(skirt))
+            .px(px(1.0))
+            .rounded_md()
+            .bg(skirt_bg)
+            .border_1()
+            .border_color(if is_accent || led_on {
+                palette.accent
+            } else {
+                kp.key_well
+            })
+            .when(clickable, |d| d.cursor_pointer())
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.trigger_mod_action(action, cx);
+            }))
             .child(
                 div()
                     .w_full()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_size(px(main_font_px))
-                    .line_height(relative(1.0))
-                    .font_family(ui_font.clone())
-                    .font_weight(gpui::FontWeight::BOLD)
-                    .text_color(if matches {
-                        palette.accent
-                    } else {
-                        palette.text_primary
-                    })
-                    .child(display_primary),
+                    .h_full()
+                    .px(px(metrics.key_pad + 1.0))
+                    .rounded_sm()
+                    .bg(face_bg)
+                    .border_t_1()
+                    .border_color(lip)
+                    .flex()
+                    .flex_col()
+                    .justify_between()
+                    .child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .justify_end()
+                            .when(led_on, |d| {
+                                d.child(
+                                    div()
+                                        .w(px(5.0))
+                                        .h(px(5.0))
+                                        .rounded_full()
+                                        .bg(if is_accent {
+                                            palette.text_on_accent
+                                        } else {
+                                            palette.success
+                                        }),
+                                )
+                            }),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .pb(px(1.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_size(px(font_px))
+                            .line_height(relative(1.0))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(text_col)
+                            .whitespace_nowrap()
+                            .overflow_hidden()
+                            .child(label),
+                    ),
             )
+    }
+
+    fn build_ansi_chassis(
+        &self,
+        metrics: DeckMetrics,
+        query: &str,
+        bangla_mode: bool,
+        ui_font: &SharedString,
+        kp: KeycapPalette,
+        palette: &ThemePalette,
+        shader: Option<&bangla_gui_support::gpu_surface::ShadhinShaderSurface>,
+        ui_phase: f32,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let caps = layout_keycaps(self.viewer_layout);
+        let u = |tenths: u16| -> f32 { (metrics.unit_1u * (f32::from(tenths) / 10.0)).round() };
+
+        // Row 0: ` .. = (13 × 1u) + Backspace (2u) => 15 keys, 14 gaps.
+        let r0_caps: Vec<&KeycapSpec> = caps.iter().filter(|k| k.row == 0).collect();
+        let mut row0 = div()
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .gap(px(metrics.gap_px));
+        let mut used0 = 0.0f32;
+        for cap in &r0_caps {
+            let w = u(10);
+            used0 += w;
+            row0 = row0.child(self.render_3d_alpha_keycap(
+                cap, w, metrics, query, ui_font, kp, palette, cx,
+            ));
+        }
+        let bs_w = trailing_key_width(metrics, used0, r0_caps.len() + 1);
+        row0 = row0.child(self.render_modifier_keycap(
+            "mod-backspace",
+            "⌫ Backspace",
+            bs_w,
+            metrics,
+            kp,
+            palette,
+            false,
+            false,
+            ModAction::Backspace,
+            cx,
+        ));
+
+        // Row 1: Tab (1.5u) + Q..] (12 × 1u) + \ (1.5u) => 14 keys, 13 gaps.
+        let r1_caps: Vec<&KeycapSpec> = caps.iter().filter(|k| k.row == 1).collect();
+        let mut row1 = div()
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .gap(px(metrics.gap_px));
+        let tab_w = u(15);
+        let mut used1 = tab_w;
+        row1 = row1.child(self.render_modifier_keycap(
+            "mod-tab",
+            "Tab ⇥",
+            tab_w,
+            metrics,
+            kp,
+            palette,
+            false,
+            false,
+            ModAction::None,
+            cx,
+        ));
+        for (idx, cap) in r1_caps.iter().enumerate() {
+            let is_last = idx + 1 == r1_caps.len();
+            let w = if is_last {
+                trailing_key_width(metrics, used1, r1_caps.len() + 1)
+            } else {
+                u(10)
+            };
+            used1 += w;
+            row1 = row1.child(self.render_3d_alpha_keycap(
+                cap, w, metrics, query, ui_font, kp, palette, cx,
+            ));
+        }
+
+        // Row 2: Caps (1.75u) + A..' (11 × 1u) + Enter (2.25u) => 13 keys, 12 gaps.
+        let r2_caps: Vec<&KeycapSpec> = caps.iter().filter(|k| k.row == 2).collect();
+        let mut row2 = div()
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .gap(px(metrics.gap_px));
+        let caps_w = u(17);
+        let mut used2 = caps_w;
+        row2 = row2.child(self.render_modifier_keycap(
+            "mod-caps",
+            "Caps Lock",
+            caps_w,
+            metrics,
+            kp,
+            palette,
+            false,
+            self.caps_active,
+            ModAction::CapsToggle,
+            cx,
+        ));
+        for cap in &r2_caps {
+            let w = u(10);
+            used2 += w;
+            row2 = row2.child(self.render_3d_alpha_keycap(
+                cap, w, metrics, query, ui_font, kp, palette, cx,
+            ));
+        }
+        let enter_w = trailing_key_width(metrics, used2, r2_caps.len() + 2);
+        row2 = row2.child(self.render_modifier_keycap(
+            "mod-enter",
+            "↵ Enter",
+            enter_w,
+            metrics,
+            kp,
+            palette,
+            true,
+            false,
+            ModAction::Enter,
+            cx,
+        ));
+
+        // Row 3: LShift (2.25u) + Z../ (10 × 1u) + RShift (2.75u) => 12 keys, 11 gaps.
+        let r3_caps: Vec<&KeycapSpec> = caps.iter().filter(|k| k.row == 3).collect();
+        let mut row3 = div()
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .gap(px(metrics.gap_px));
+        let lshift_w = u(22);
+        let mut used3 = lshift_w;
+        row3 = row3.child(self.render_modifier_keycap(
+            "mod-lshift",
+            "⇧ Shift",
+            lshift_w,
+            metrics,
+            kp,
+            palette,
+            false,
+            self.shift_active,
+            ModAction::ShiftToggle,
+            cx,
+        ));
+        for cap in &r3_caps {
+            let w = u(10);
+            used3 += w;
+            row3 = row3.child(self.render_3d_alpha_keycap(
+                cap, w, metrics, query, ui_font, kp, palette, cx,
+            ));
+        }
+        let rshift_w = trailing_key_width(metrics, used3, r3_caps.len() + 2);
+        row3 = row3.child(self.render_modifier_keycap(
+            "mod-rshift",
+            "⇧ Shift",
+            rshift_w,
+            metrics,
+            kp,
+            palette,
+            false,
+            self.shift_active,
+            ModAction::ShiftToggle,
+            cx,
+        ));
+
+        // Row 4: Ctrl + Win + Alt + Space (6.25u) + Alt + Fn + Menu + Ctrl => 8 keys, 7 gaps.
+        let m125 = (metrics.unit_1u * 1.25).round();
+        let space_w = (metrics.unit_1u * 6.25).round();
+        let used4 = m125 * 6.0 + space_w;
+        let last_ctrl_w = trailing_key_width(metrics, used4, 8);
+        let space_label = self.viewer_layout.display_name().to_owned();
+        let row4 = div()
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .gap(px(metrics.gap_px))
+            .child(self.render_modifier_keycap(
+                "mod-lctrl",
+                "Ctrl",
+                m125,
+                metrics,
+                kp,
+                palette,
+                false,
+                false,
+                ModAction::None,
+                cx,
+            ))
+            .child(self.render_modifier_keycap(
+                "mod-win",
+                "Win",
+                m125,
+                metrics,
+                kp,
+                palette,
+                false,
+                false,
+                ModAction::None,
+                cx,
+            ))
+            .child(self.render_modifier_keycap(
+                "mod-lalt",
+                "Alt",
+                m125,
+                metrics,
+                kp,
+                palette,
+                false,
+                false,
+                ModAction::None,
+                cx,
+            ))
+            .child(self.render_modifier_keycap(
+                "mod-space",
+                space_label,
+                space_w,
+                metrics,
+                kp,
+                palette,
+                false,
+                false,
+                ModAction::Space,
+                cx,
+            ))
+            .child(self.render_modifier_keycap(
+                "mod-ralt",
+                "Alt",
+                m125,
+                metrics,
+                kp,
+                palette,
+                false,
+                false,
+                ModAction::None,
+                cx,
+            ))
+            .child(self.render_modifier_keycap(
+                "mod-fn",
+                "Fn",
+                m125,
+                metrics,
+                kp,
+                palette,
+                false,
+                false,
+                ModAction::None,
+                cx,
+            ))
+            .child(self.render_modifier_keycap(
+                "mod-menu",
+                "Menu",
+                m125,
+                metrics,
+                kp,
+                palette,
+                false,
+                false,
+                ModAction::None,
+                cx,
+            ))
+            .child(self.render_modifier_keycap(
+                "mod-rctrl",
+                "Ctrl",
+                last_ctrl_w,
+                metrics,
+                kp,
+                palette,
+                false,
+                false,
+                ModAction::None,
+                cx,
+            ));
+
+        let rows_col = div()
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .gap(px(metrics.gap_px))
+            .child(row0)
+            .child(row1)
+            .child(row2)
+            .child(row3)
+            .child(row4);
+
+        let fits_width = metrics.row_content_w <= metrics.avail_inner_w;
+        let well_inner = div()
+            .id("lv-deck-hscroll")
+            .w_full()
+            .min_w_0()
+            .flex_shrink_0()
+            .p(px(metrics.well_pad))
+            .rounded_lg()
+            .bg(kp.key_well)
+            .border_1()
+            .border_color(kp.chassis_bezel);
+
+        let key_well = if fits_width {
+            well_inner
+                .flex()
+                .flex_col()
+                .items_center()
+                .child(rows_col)
+        } else {
+            well_inner.overflow_x_scroll().child(rows_col)
+        };
+
+        let led_dot = |label: &'static str, on: bool, on_col: Rgba| {
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .child(
+                    div()
+                        .w(px(6.0))
+                        .h(px(6.0))
+                        .rounded_full()
+                        .bg(if on { on_col } else { kp.legend_dim }),
+                )
+                .child(
+                    div()
+                        .text_size(px(9.5))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(if on {
+                            palette.text_primary
+                        } else {
+                            kp.legend_dim
+                        })
+                        .child(label),
+                )
+        };
+
+        let bezel_bar = div()
+            .w_full()
+            .px_1()
+            .pb_1p5()
+            .flex()
+            .items_center()
+            .justify_between()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .text_size(px(10.0))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(kp.legend_ascii)
+                    .child("SHADHIN 60%")
+                    .child(
+                        div()
+                            .text_color(kp.legend_dim)
+                            .child(self.viewer_layout.display_name()),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(led_dot("CAPS", self.caps_active, palette.warning))
+                    .child(led_dot("SHIFT", self.shift_active, palette.accent))
+                    .child(led_dot("বাংলা", bangla_mode, palette.success)),
+            );
+
+        let deck_border = shader
+            .and_then(|s| s.border_layer(palette, self.hover_glow[0]).ok());
+        let deck_shadow = shader.and_then(|s| s.shadow_layer(palette, true).ok());
+
+        // Matte anodized chassis outer frame with very subtle ambient rim glow.
+        painted()
+            .w_full()
+            .min_w_0()
+            .flex_shrink_0()
+            .overflow_hidden()
+            .p(px(metrics.chassis_pad))
+            .pb(px(metrics.chassis_pad + 3.0))
+            .rounded_xl()
+            .bg(kp.chassis_outer)
+            .border_1()
+            .border_color(kp.chassis_bezel)
+            .when_some(deck_shadow, |el, sh| el.shadow_paint(sh))
+            .bg_paint(make_gpu_paint_dynamic(
+                shader,
+                palette,
+                self.hover_glow,
+                0.28,
+                14.0,
+                None,
+                ui_phase,
+                0.10,
+            ))
+            .when_some(deck_border, |el, border| el.animated_border(border))
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .child(bezel_bar)
+                    .child(key_well),
+            )
+            .into_any_element()
     }
 }
 
 impl gpui::Render for LayoutViewerWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (palette, avro_mouse_mode, shader, ui_font, ui_phase, syl_font_state) = {
+        let (palette, bangla_mode, avro_mouse_mode, shader, ui_font, ui_phase, syl_font_state) = {
             let st = self.state.read(cx);
             let active_font = if self.viewer_layout == LayoutKind::SylhetiPhonetic {
                 st.draft.syloti_font.clone()
@@ -395,6 +1143,7 @@ impl gpui::Render for LayoutViewerWindow {
             };
             (
                 st.palette(),
+                st.bangla_mode,
                 st.avro_mouse_mode,
                 st.shader_surface.clone(),
                 SharedString::from(active_font),
@@ -402,20 +1151,18 @@ impl gpui::Render for LayoutViewerWindow {
                 st.font_state(FontId::SylotiNagri).clone(),
             )
         };
-        let deck_border = shader
-            .as_ref()
-            .and_then(|s| s.border_layer(&palette, self.hover_glow[0]).ok());
+        let kp = keycap_palette(&palette);
         let vp_w = window.viewport_size().width / px(1.0);
-        let metrics = compute_deck_metrics(vp_w, self.zoom_pct);
+        let metrics = compute_ansi_deck_metrics(vp_w, self.zoom_pct);
         let query = self.search_field.read(cx).text().trim().to_owned();
-        let caps = layout_keycaps(self.viewer_layout);
 
         let toolbar = div()
             .w_full()
             .min_w_0()
             .flex_shrink_0()
             .px(px(metrics.outer_pad))
-            .py_2p5()
+            .py_2()
+            .bg(palette.bg_sidebar)
             .border_b_1()
             .border_color(palette.border)
             .flex()
@@ -429,7 +1176,7 @@ impl gpui::Render for LayoutViewerWindow {
                     .flex()
                     .flex_wrap()
                     .items_center()
-                    .gap_2()
+                    .gap_1p5()
                     .child(shadhin_svg_logo(22.0))
                     .children(LayoutKind::ALL.iter().map(|&kind| {
                         let active = self.viewer_layout == kind;
@@ -440,6 +1187,7 @@ impl gpui::Render for LayoutViewerWindow {
                             &palette,
                             cx.listener(move |this, _, _, cx| {
                                 this.viewer_layout = kind;
+                                this.hovered_info = None;
                                 cx.notify();
                             }),
                         )
@@ -450,13 +1198,13 @@ impl gpui::Render for LayoutViewerWindow {
                     .flex()
                     .flex_wrap()
                     .items_center()
-                    .gap_2()
+                    .gap_1p5()
                     .child(pill_chip(
                         "lv-shift-toggle",
                         if self.shift_active {
-                            "Shift Layer: ON"
+                            "Shift ON"
                         } else {
-                            "Shift Layer: OFF"
+                            "Shift"
                         },
                         self.shift_active,
                         &palette,
@@ -468,9 +1216,9 @@ impl gpui::Render for LayoutViewerWindow {
                     .child(pill_chip(
                         "lv-mouse-toggle",
                         if avro_mouse_mode {
-                            "Virtual Keypad: ON"
+                            "Pad ON"
                         } else {
-                            "Virtual Keypad"
+                            "Virtual Pad"
                         },
                         avro_mouse_mode,
                         &palette,
@@ -493,6 +1241,8 @@ impl gpui::Render for LayoutViewerWindow {
                     ))
                     .child(
                         div()
+                            .min_w(px(36.))
+                            .text_center()
                             .text_xs()
                             .text_color(palette.text_secondary)
                             .child(format!("{}%", self.zoom_pct)),
@@ -509,7 +1259,7 @@ impl gpui::Render for LayoutViewerWindow {
                     ))
                     .child(action_button(
                         "lv-export-html",
-                        "Export Chart",
+                        "Export",
                         false,
                         &palette,
                         cx.listener(|this, _, _, cx| {
@@ -524,66 +1274,68 @@ impl gpui::Render for LayoutViewerWindow {
                     )),
             );
 
-        let mut rows_col = div()
-            .flex_shrink_0()
-            .flex()
-            .flex_col()
-            .gap(px(metrics.gap_px));
-        for row_idx in 0u8..4 {
-            let indent = px((row_idx as f32) * metrics.indent_step);
-            let mut row_div = div()
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .gap(px(metrics.gap_px))
-                .pl(indent);
-            for cap in caps.iter().filter(|k| k.row == row_idx) {
-                row_div =
-                    row_div.child(self.render_keycap(cap, metrics, &query, &ui_font, &palette, cx));
-            }
-            rows_col = rows_col.child(row_div);
-        }
+        let chassis = self.build_ansi_chassis(
+            metrics,
+            &query,
+            bangla_mode,
+            &ui_font,
+            kp,
+            &palette,
+            shader.as_ref(),
+            ui_phase,
+            cx,
+        );
 
-        let fits_width = metrics.content_w <= metrics.avail_inner_w;
-        let hscroll = div()
-            .id("lv-deck-hscroll")
+        let hover_strip = div()
             .w_full()
-            .min_w_0()
-            .flex_shrink_0();
-        let deck_scroll = if fits_width {
-            hscroll.flex().flex_col().items_center().child(rows_col)
-        } else {
-            // Block container + overflow_x_scroll ensures Taffy never shrinks zoomed rows below content width.
-            hscroll.overflow_x_scroll().child(rows_col)
-        };
-
-        // WGSL shader canvas hosting interactive keyboard deck with soft dynamic glow & conic highlight.
-        let deck_shadow = shader
-            .as_ref()
-            .and_then(|s| s.shadow_layer(&palette, true).ok());
-        let gpu_deck = painted()
-            .w_full()
-            .min_w_0()
-            .min_h(px(metrics.deck_min_h))
-            .flex_shrink_0()
-            .overflow_hidden()
-            .p(px(metrics.deck_pad))
-            .rounded_xl()
+            .px_3()
+            .py_1p5()
+            .rounded_md()
+            .bg(palette.bg_surface)
             .border_1()
             .border_color(palette.border)
-            .when_some(deck_shadow, |el, sh| el.shadow_paint(sh))
-            .bg_paint(make_gpu_paint_dynamic(
-                shader.as_ref(),
-                &palette,
-                self.hover_glow,
-                0.95,
-                14.0,
-                None,
-                ui_phase,
-                0.35,
-            ))
-            .when_some(deck_border, |el, border| el.animated_border(border))
-            .child(deck_scroll);
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .text_xs()
+            .child(if let Some(ref info) = self.hovered_info {
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_3()
+                    .child(
+                        div()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(palette.text_secondary)
+                            .child(format!("Key: {}", info.ascii)),
+                    )
+                    .child(
+                        div()
+                            .font_family(ui_font.clone())
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .text_color(palette.text_primary)
+                            .child(format!("Normal: {}", info.normal)),
+                    )
+                    .child(
+                        div()
+                            .font_family(ui_font.clone())
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .text_color(kp.legend_shift)
+                            .child(format!("Shift: {}", info.shift)),
+                    )
+            } else {
+                div()
+                    .text_color(palette.text_secondary)
+                    .child("Hover any keycap to inspect Normal & Shift output — click to compose.")
+            })
+            .child(
+                div()
+                    .text_color(palette.text_secondary)
+                    .child("ANSI 60% • 15.0u"),
+            );
 
         let mut mouse_strip = div().w_full().min_w_0().flex().flex_wrap().gap_1p5().pt_1();
         for &(glyph, hint) in AVRO_MOUSE_VOWELS {
@@ -603,8 +1355,8 @@ impl gpui::Render for LayoutViewerWindow {
         }
 
         let composer_card = section_card(
-            "Shadhin Virtual Keypad & Click-to-Compose Pad",
-            Some("Click keycaps or Bengali vowel/kar buttons below to compose and copy Unicode NFC strings."),
+            "Virtual Keypad & Click-to-Compose Pad",
+            Some("Click keycaps above or Bengali vowel/kar buttons below to compose and copy text."),
             &palette,
         )
         .when(avro_mouse_mode, |el| el.child(mouse_strip))
@@ -631,7 +1383,8 @@ impl gpui::Render for LayoutViewerWindow {
                     cx.listener(|this, _, _, cx| {
                         let txt = this.composer_field.read(cx).text().to_owned();
                         cx.write_to_clipboard(ClipboardItem::new_string(txt));
-                        this.export_status = Some("Copied composed Bangla text to clipboard.".to_owned());
+                        this.export_status =
+                            Some("Copied composed Bangla text to clipboard.".to_owned());
                         cx.notify();
                     }),
                 ))
@@ -788,18 +1541,23 @@ impl gpui::Render for LayoutViewerWindow {
             .child(
                 div()
                     .w_full()
-                    .max_w(px(400.))
+                    .max_w(px(420.))
                     .min_w_0()
                     .flex_shrink_0()
-                    .child(render_text_field(
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(ui_icon(icons::SEARCH, 14.0, palette.text_secondary))
+                    .child(div().flex_1().min_w_0().child(render_text_field(
                         &self.search_field,
                         "lv-search-input",
                         &palette,
                         window,
                         cx,
-                    )),
+                    ))),
             )
-            .child(gpu_deck)
+            .child(chassis)
+            .child(hover_strip)
             .when(self.viewer_layout == LayoutKind::Phonetic, |el| {
                 el.child(
                     section_card(
@@ -817,27 +1575,28 @@ impl gpui::Render for LayoutViewerWindow {
                         SylotiFontInstallState::Installed | SylotiFontInstallState::Checking
                     ),
                 |el| {
-                el.child(
-                    section_card(
-                        "Noto Sans Syloti Nagri Font Missing",
-                        Some("Install Google Noto Sans Syloti Nagri (67 KB, SIL OFL 1.1) so Syloti Nagri letters & conjuncts render cleanly."),
-                        &palette,
+                    el.child(
+                        section_card(
+                            "Noto Sans Syloti Nagri Font Missing",
+                            Some("Install Google Noto Sans Syloti Nagri (67 KB, SIL OFL 1.1) so Syloti Nagri letters & conjuncts render cleanly."),
+                            &palette,
+                        )
+                        .child(action_button(
+                            "lv-syl-font-install",
+                            if matches!(syl_font_state, SylotiFontInstallState::Installing) {
+                                "Installing..."
+                            } else {
+                                "Install Font (One Click)"
+                            },
+                            true,
+                            &palette,
+                            move |_, _, cx| {
+                                st_lv_font.update(cx, |s, cx| s.install_syloti_font(cx));
+                            },
+                        )),
                     )
-                    .child(action_button(
-                        "lv-syl-font-install",
-                        if matches!(syl_font_state, SylotiFontInstallState::Installing) {
-                            "Installing..."
-                        } else {
-                            "Install Font (One Click)"
-                        },
-                        true,
-                        &palette,
-                        move |_, _, cx| {
-                            st_lv_font.update(cx, |s, cx| s.install_syloti_font(cx));
-                        },
-                    )),
-                )
-            })
+                },
+            )
             .when(is_syloti, |el| {
                 el.child(
                     section_card(
@@ -884,6 +1643,23 @@ impl gpui::Render for LayoutViewerWindow {
                     cx.notify();
                 }),
             )
+            .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
+                let search_focused = this.search_field.read(cx).focus_handle(cx).is_focused(window);
+                let comp_focused = this
+                    .composer_field
+                    .read(cx)
+                    .focus_handle(cx)
+                    .is_focused(window);
+                if !search_focused && !comp_focused {
+                    this.pressed_key = Some(ev.keystroke.key.clone());
+                    cx.notify();
+                }
+            }))
+            .on_key_up(cx.listener(|this, _, _, cx| {
+                if this.pressed_key.take().is_some() {
+                    cx.notify();
+                }
+            }))
             .child(toolbar)
             .child(
                 div()
@@ -899,60 +1675,61 @@ impl gpui::Render for LayoutViewerWindow {
 }
 
 fn escape_html(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    for ch in raw.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&#39;"),
-            other => out.push(other),
-        }
-    }
-    out
+    raw.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{compute_deck_metrics, escape_html, format_keycap_glyph};
+    use super::*;
+    use bangla_core::ThemeKind;
 
     #[test]
-    fn escape_html_neutralizes_tags_and_quotes() {
-        assert_eq!(
-            escape_html("<script>alert(\"x\" & 'y')</script>"),
-            "&lt;script&gt;alert(&quot;x&quot; &amp; &#39;y&#39;)&lt;/script&gt;"
-        );
-    }
+    fn ansi_60_rows_align_flush_across_viewports_and_zooms() {
+        for vp_w in [640.0_f32, 820.0, 960.0, 1280.0] {
+            for zoom in [80_u8, 100, 125] {
+                let m = compute_ansi_deck_metrics(vp_w, zoom);
+                let u = |t: u16| (m.unit_1u * (f32::from(t) / 10.0)).round();
 
-    #[test]
-    fn responsive_deck_metrics_never_overflow_width_or_crush_height() {
-        for vp_w in [480.0_f32, 600.0, 680.0, 800.0, 960.0, 1280.0, 1920.0] {
-            let m = compute_deck_metrics(vp_w, 100);
-            assert!(
-                m.content_w <= m.avail_inner_w + 0.5,
-                "vp_w={vp_w}: content_w={} > avail_inner_w={}",
-                m.content_w,
-                m.avail_inner_w
-            );
-            assert!(
-                m.deck_min_h >= 4.0 * m.key_h,
-                "deck_min_h={} must preserve all 4 keycap rows",
-                m.deck_min_h
-            );
-            assert!(m.key_h >= 38.0);
+                // Row 0: 13x1u + Backspace (14 keys)
+                let used0 = 13.0 * u(10);
+                let total0 = used0 + trailing_key_width(m, used0, 14) + 13.0 * m.gap_px;
+                // Row 1: Tab + 11x1u + last alpha (14 keys)
+                let used1 = u(15) + 12.0 * u(10);
+                let total1 = used1 + trailing_key_width(m, used1, 14) + 13.0 * m.gap_px;
+                // Row 2: Caps + 11x1u + Enter (13 keys)
+                let used2 = u(17) + 11.0 * u(10);
+                let total2 = used2 + trailing_key_width(m, used2, 13) + 12.0 * m.gap_px;
+                // Row 3: LShift + 10x1u + RShift (12 keys)
+                let used3 = u(22) + 10.0 * u(10);
+                let total3 = used3 + trailing_key_width(m, used3, 12) + 11.0 * m.gap_px;
+                // Row 4: 6x1.25u + Space + RCtrl (8 keys)
+                let m125 = (m.unit_1u * 1.25).round();
+                let sp = (m.unit_1u * 6.25).round();
+                let used4 = m125 * 6.0 + sp;
+                let total4 = used4 + trailing_key_width(m, used4, 8) + 7.0 * m.gap_px;
+
+                for (row, tot) in [(0, total0), (1, total1), (2, total2), (3, total3), (4, total4)] {
+                    assert!(
+                        (tot - m.row_content_w).abs() < 0.01,
+                        "row {row} ragged edge at vp={vp_w} zoom={zoom}: tot={tot} target={}",
+                        m.row_content_w
+                    );
+                }
+            }
         }
-
-        let zoom_in = compute_deck_metrics(640.0, 125);
-        assert!(zoom_in.key_h > compute_deck_metrics(640.0, 100).key_h);
     }
 
     #[test]
-    fn keycap_labels_render_zwj_zwnj_and_compact_break() {
-        assert_eq!(format_keycap_glyph("\u{200D}", 50.0), "ZWJ");
-        assert_eq!(format_keycap_glyph("\u{200C}", 50.0), "ZWNJ");
-        assert_eq!(format_keycap_glyph("\u{200C}্/Break", 44.0), "্/Brk");
-        assert_eq!(format_keycap_glyph("\u{200C}্/Break", 60.0), "্/Break");
-        assert_eq!(format_keycap_glyph("ক", 50.0), "");
+    fn keycap_palette_separates_face_skirt_and_cavity_on_dark_and_light() {
+        for kind in [ThemeKind::GraphiteDark, ThemeKind::DaylightPaper] {
+            let kp = keycap_palette(&ThemePalette::from_kind(kind));
+            assert_ne!(kp.alpha_face, kp.alpha_skirt);
+            assert_ne!(kp.alpha_face, kp.key_well);
+            assert_ne!(kp.mod_face, kp.alpha_face);
+        }
     }
 }

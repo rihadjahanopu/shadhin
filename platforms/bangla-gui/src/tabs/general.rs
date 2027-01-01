@@ -1,10 +1,12 @@
 use bangla_core::LayoutKind;
-use gpui::{AnyElement, Entity, div, prelude::*};
+use gpui::{AnyElement, Entity, div, prelude::*, px};
 
-use crate::app_state::{AppState, SettingsTab, SylotiFontInstallState, open_emoji_picker};
+use crate::app_state::{
+    AppState, SettingsTab, SylotiFontInstallState, active_starter_preset, open_emoji_picker,
+};
 use crate::self_update::UpdateState;
 use crate::ui_widgets::{
-    action_button, info_banner, pill_chip, radio_row, section_card, toggle_row,
+    action_button, pill_chip, radio_row, section_card, segmented_toggle, toggle_row,
 };
 use bangla_gui_support::font_installer::FontId;
 use bangla_gui_support::theme::ThemePalette;
@@ -67,7 +69,7 @@ pub fn render_general_tab(
     .child(toggle_row(
         "gen-auto-apply",
         "Instant Auto-Apply (live across all apps)",
-        "Saves & broadcasts setting changes within ~180 ms without restarting Shadhin; Cancel reverts session changes.",
+        "Changes apply immediately across open apps without restarting.",
         draft.auto_apply_settings,
         palette,
         {
@@ -83,7 +85,7 @@ pub fn render_general_tab(
     .child(toggle_row(
         "gen-run-startup",
         "Run Shadhin at OS startup",
-        "Registers per-user zero-delay startup (Task Scheduler w/ Run fallback / XDG Delay=0 / macOS Interactive LaunchAgent).",
+        "Starts automatically when you sign in (zero delay, works offline).",
         draft.run_at_startup,
         palette,
         {
@@ -430,72 +432,201 @@ pub fn render_general_tab(
     );
 
     let st = state.clone();
+    let active_preset = active_starter_preset(draft);
+    let preset_card = |id: &'static str,
+                       key: &'static str,
+                       title: &'static str,
+                       desc: &'static str,
+                       badge: Option<&'static str>| {
+        let selected = active_preset == Some(key);
+        let st_p = st.clone();
+        div()
+            .id(id)
+            .flex_1()
+            .min_w(px(160.))
+            .p_2p5()
+            .rounded_md()
+            .cursor_pointer()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .bg(if selected {
+                palette.accent_soft
+            } else {
+                palette.bg_elevated
+            })
+            .border_1()
+            .border_color(if selected {
+                palette.accent
+            } else {
+                palette.border
+            })
+            .hover(|s| s.border_color(palette.accent))
+            .on_click(move |_, _, cx| st_p.update(cx, |s, cx| s.apply_starter_preset(key, cx)))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(if selected {
+                                palette.accent
+                            } else {
+                                palette.text_primary
+                            })
+                            .child(title),
+                    )
+                    .when_some(badge, |d, b| {
+                        d.child(
+                            div()
+                                .px_1p5()
+                                .py_0p5()
+                                .rounded_full()
+                                .bg(palette.bg_input)
+                                .text_xs()
+                                .text_color(palette.text_secondary)
+                                .child(b),
+                        )
+                    }),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(palette.text_secondary)
+                    .child(desc),
+            )
+    };
+
     let presets_card = section_card(
-        "Starter Presets & Interface Language (EN / বাংলা)",
-        Some("One-click profiles for new or experienced Bengali typists, plus bilingual Settings UI."),
+        "Starter Presets & Quick Preferences",
+        Some("One-click typing profiles, Settings language, and default numerals."),
         palette,
     )
     .child(
         div()
+            .w_full()
             .flex()
             .flex_wrap()
             .gap_2()
-            .child(action_button("preset-smart", "Smart Assistant (Recommended)", true, palette, {
-                let st = st.clone();
-                move |_, _, cx| st.update(cx, |s, cx| s.apply_starter_preset("smart", cx))
-            }))
-            .child(action_button("preset-avro", "Avro Classic", false, palette, {
-                let st = st.clone();
-                move |_, _, cx| st.update(cx, |s, cx| s.apply_starter_preset("avro", cx))
-            }))
-            .child(action_button("preset-writer", "Writer / Focus", false, palette, {
-                let st = st.clone();
-                move |_, _, cx| st.update(cx, |s, cx| s.apply_starter_preset("writer", cx))
-            })),
+            .child(preset_card(
+                "preset-smart",
+                "smart",
+                "Smart Assistant",
+                "Emoji hints, English pass-through, smart ranking & learning.",
+                Some("Best"),
+            ))
+            .child(preset_card(
+                "preset-avro",
+                "avro",
+                "Avro Classic",
+                "Pure classic Avro transliteration without emoji or predictions.",
+                None,
+            ))
+            .child(preset_card(
+                "preset-writer",
+                "writer",
+                "Writer / Focus",
+                "Calm writing with smart suggestions, no emoji & auto-fade bar.",
+                None,
+            )),
     )
     .child(
         div()
+            .w_full()
             .flex()
             .flex_wrap()
             .items_center()
-            .gap_2()
+            .justify_between()
+            .gap_3()
             .pt_1()
-            .child(div().text_xs().text_color(palette.text_secondary).child("Settings UI Language:"))
-            .child(pill_chip(
-                "lang-en",
-                "English",
-                draft.ui_language == bangla_core::UiLanguage::English,
-                palette,
-                {
-                    let st = st.clone();
-                    move |_, _, cx| st.update(cx, |s, cx| { s.draft.ui_language = bangla_core::UiLanguage::English; cx.notify(); })
-                },
-            ))
-            .child(pill_chip(
-                "lang-bn",
-                "বাংলা",
-                draft.ui_language == bangla_core::UiLanguage::Bengali,
-                palette,
-                {
-                    let st = st.clone();
-                    move |_, _, cx| st.update(cx, |s, cx| { s.draft.ui_language = bangla_core::UiLanguage::Bengali; cx.notify(); })
-                },
-            ))
-            .child(div().text_xs().text_color(palette.text_secondary).child("Numerals:"))
-            .child(action_button(
-                "gen-num-toggle",
-                if draft.numeral_mode == bangla_core::NumeralMode::Ascii {
-                    "0-9 (English)"
-                } else {
-                    "০-৯ (বাংলা)"
-                },
-                draft.numeral_mode == bangla_core::NumeralMode::Ascii,
-                palette,
-                {
-                    let st = st.clone();
-                    move |_, _, cx| st.update(cx, |s, cx| s.toggle_numeral_mode(cx))
-                },
-            )),
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(palette.text_secondary)
+                            .child("Language"),
+                    )
+                    .child(segmented_toggle(
+                        "gen-lang-seg",
+                        "English",
+                        "বাংলা",
+                        draft.ui_language == bangla_core::UiLanguage::English,
+                        palette,
+                        {
+                            let st = st.clone();
+                            move |_, _, cx| {
+                                st.update(cx, |s, cx| {
+                                    s.draft.ui_language = bangla_core::UiLanguage::English;
+                                    cx.notify();
+                                })
+                            }
+                        },
+                        {
+                            let st = st.clone();
+                            move |_, _, cx| {
+                                st.update(cx, |s, cx| {
+                                    s.draft.ui_language = bangla_core::UiLanguage::Bengali;
+                                    cx.notify();
+                                })
+                            }
+                        },
+                    )),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(palette.text_secondary)
+                            .child("Numerals"),
+                    )
+                    .child(segmented_toggle(
+                        "gen-num-seg",
+                        "০-৯",
+                        "0-9",
+                        draft.numeral_mode != bangla_core::NumeralMode::Ascii,
+                        palette,
+                        {
+                            let st = st.clone();
+                            move |_, _, cx| {
+                                st.update(cx, |s, cx| {
+                                    if s.draft.numeral_mode == bangla_core::NumeralMode::Ascii {
+                                        s.toggle_numeral_mode(cx);
+                                    }
+                                })
+                            }
+                        },
+                        {
+                            let st = st.clone();
+                            move |_, _, cx| {
+                                st.update(cx, |s, cx| {
+                                    if s.draft.numeral_mode != bangla_core::NumeralMode::Ascii {
+                                        s.toggle_numeral_mode(cx);
+                                    }
+                                })
+                            }
+                        },
+                    )),
+            )
+            .when(active_preset.is_none(), |d| {
+                d.child(
+                    div()
+                        .text_xs()
+                        .text_color(palette.text_secondary)
+                        .child("Profile: Custom"),
+                )
+            }),
     );
 
     div()
@@ -503,12 +634,7 @@ pub fn render_general_tab(
         .min_w_0()
         .flex()
         .flex_col()
-        .gap_4()
-        .child(info_banner(
-            "Settings written cleanly to local config directory and reloaded automatically without background keyboard hooks.",
-            false,
-            palette,
-        ))
+        .gap_3()
         .child(presets_card)
         .child(startup_card)
         .child(emoji_quick_card)

@@ -384,8 +384,8 @@ fn build_guard_policy_card(
     let st_rt = state.clone();
 
     section_card(
-        "99% Anti-Hallucination & Pipeline Policy",
-        Some("4-stage gate: RNNoise + Silero VAD -> Dual ASR Check -> Hallucination Guard -> 99.5k Bangla FST."),
+        "Accuracy & Safety Guard",
+        Some("4-stage offline pipeline: denoising + speech detection, ASR consensus, loop filter & Bengali dictionary repair."),
         palette,
     )
     .child(strict_rows)
@@ -695,9 +695,9 @@ fn build_eval_playground_card(
     let st_eval = state.clone();
 
     let mut card = section_card(
-        "99% Hallucination Guard Sandbox & Built-in Benchmark",
+        "Accuracy Guard Sandbox & Built-in Benchmark",
         Some(
-            "Verify FST post-processing, spoken punctuation commands, and Safe Abstain rejections.",
+            "Verify Bengali post-processing, spoken punctuation commands, and safe silence rejection.",
         ),
         palette,
     )
@@ -748,7 +748,7 @@ fn build_eval_playground_card(
             ))
             .child(action_button(
                 "voice-run-eval",
-                "Run 99% Self-Eval Suite",
+                "Run Self-Eval Suite",
                 false,
                 palette,
                 move |_, _, cx| st_eval.update(cx, |s, cx| s.run_voice_self_eval(cx)),

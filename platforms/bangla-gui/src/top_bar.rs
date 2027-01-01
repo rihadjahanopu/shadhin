@@ -513,7 +513,7 @@ impl gpui::Render for TopBarWindow {
         } else if voice_listening {
             "Voice Listening... Click to Stop".into()
         } else {
-            "Voice Dictation (99%)".into()
+            "Voice Dictation".into()
         };
 
         let emoji_shortcut = st.draft.emoji_picker_hotkey.as_str();

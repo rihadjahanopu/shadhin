@@ -31,6 +31,107 @@ pub fn shadhin_svg_logo(size_px: f32) -> AnyElement {
     }
 }
 
+/// Renders a crisp inline stroke SVG icon tinted with `color`.
+pub fn ui_icon(svg_data: &'static str, size_px: f32, color: gpui::Rgba) -> AnyElement {
+    svg()
+        .data(svg_data.as_bytes())
+        .w(px(size_px))
+        .h(px(size_px))
+        .text_color(color)
+        .flex_shrink_0()
+        .into_any_element()
+}
+
+/// Renders a compact status indicator pill (`● Label`).
+pub fn status_dot_pill(
+    label: impl Into<gpui::SharedString>,
+    dot_color: gpui::Rgba,
+    palette: &ThemePalette,
+) -> gpui::Div {
+    div()
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .gap_1p5()
+        .px_2()
+        .py_0p5()
+        .rounded_full()
+        .bg(palette.bg_elevated)
+        .border_1()
+        .border_color(palette.border)
+        .child(div().w(px(6.)).h(px(6.)).rounded_full().bg(dot_color))
+        .child(
+            div()
+                .text_xs()
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(palette.text_secondary)
+                .child(label.into()),
+        )
+}
+
+/// Two-option sleek segmented control (`[ English | বাংলা ]`, `[ ০-৯ | 0-9 ]`).
+#[allow(clippy::too_many_arguments)]
+pub fn segmented_toggle(
+    id_prefix: &'static str,
+    left_label: impl Into<gpui::SharedString>,
+    right_label: impl Into<gpui::SharedString>,
+    left_active: bool,
+    palette: &ThemePalette,
+    on_left: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
+    on_right: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
+) -> gpui::Div {
+    type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static>;
+    let seg = |suffix: &'static str, label: gpui::SharedString, active: bool, cb: ClickHandler| {
+        div()
+            .id(ElementId::Name(format!("{id_prefix}-{suffix}").into()))
+            .px_2p5()
+            .py_1()
+            .rounded_sm()
+            .cursor_pointer()
+            .text_xs()
+            .font_weight(if active {
+                gpui::FontWeight::SEMIBOLD
+            } else {
+                gpui::FontWeight::NORMAL
+            })
+            .bg(if active {
+                palette.accent_soft
+            } else {
+                gpui::rgba(0x00000000)
+            })
+            .text_color(if active {
+                palette.accent
+            } else {
+                palette.text_secondary
+            })
+            .border_1()
+            .border_color(if active {
+                palette.accent
+            } else {
+                gpui::rgba(0x00000000)
+            })
+            .hover(|s| s.text_color(palette.text_primary))
+            .on_click(move |ev, win, cx| cb(ev, win, cx))
+            .child(label)
+    };
+    div()
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .p(px(2.))
+        .rounded_md()
+        .bg(palette.bg_input)
+        .border_1()
+        .border_color(palette.border)
+        .child(seg("left", left_label.into(), left_active, Box::new(on_left)))
+        .child(seg(
+            "right",
+            right_label.into(),
+            !left_active,
+            Box::new(on_right),
+        ))
+}
+
 /// Styled rounded section container with crisp header and subtitle.
 pub fn section_card(
     title: &'static str,
@@ -72,8 +173,8 @@ pub fn section_card(
         .flex_shrink_0()
         .flex()
         .flex_col()
-        .gap_2p5()
-        .p_4()
+        .gap_2()
+        .p_3p5()
         .rounded_lg()
         .bg(palette.bg_surface)
         .border_1()
@@ -112,7 +213,7 @@ pub fn toggle_row(
         .justify_between()
         .gap_3()
         .px_2p5()
-        .py_2()
+        .py_1p5()
         .rounded_md()
         .cursor_pointer()
         .hover(|s| s.bg(palette.bg_elevated))

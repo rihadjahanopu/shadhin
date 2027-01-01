@@ -1,18 +1,42 @@
-use gpui::{AnyElement, Context, Entity, SharedString, Window, div, prelude::*, px};
+use gpui::{AnyElement, Context, Entity, Focusable, SharedString, Window, div, prelude::*, px};
 use xgpui_shader::painted;
 
 use crate::app_state::{
     AppState, SettingsTab, open_about_dialog, open_layout_viewer, toggle_top_bar_window,
 };
+use crate::i18n::{SettingsGroup, group_label, quick_test_label, search_placeholder, tab_label};
+use crate::icons;
 use crate::self_update::{UpdateState, open_url_in_browser};
+use crate::settings_search::search_settings;
 use crate::tabs;
-use crate::text_field::{TextChanged, TextField};
-use crate::ui_widgets::{action_button, info_banner, shadhin_svg_logo};
+use crate::text_field::{TextChanged, TextField, render_text_field};
+use crate::ui_widgets::{
+    action_button, info_banner, shadhin_svg_logo, status_dot_pill, ui_icon,
+};
 use bangla_gui_support::gpu_surface::make_gpu_paint_dynamic;
+
+/// Footer action layout determined by `auto_apply_settings`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FooterMode {
+    AutoApplyLive,
+    ManualConfirm,
+}
+
+pub fn footer_layout_mode(auto_apply_on: bool) -> FooterMode {
+    if auto_apply_on {
+        FooterMode::AutoApplyLive
+    } else {
+        FooterMode::ManualConfirm
+    }
+}
 
 /// Main GPUI Settings Window for Shadhin (cross-platform Bengali IME & Voice).
 pub struct SettingsWindow {
     state: Entity<AppState>,
+    settings_search: Entity<TextField>,
+    quick_test_input: Entity<TextField>,
+    quick_test_open: bool,
+    confirm_reset_defaults: bool,
     ui_font_field: Entity<TextField>,
     phonetic_test_input: Entity<TextField>,
     guide_search: Entity<TextField>,
@@ -39,7 +63,15 @@ pub struct SettingsWindow {
 impl SettingsWindow {
     pub fn new(state: Entity<AppState>, _window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
-        let initial_font = state.read(cx).draft.ui_font.clone();
+        let (initial_font, initial_lang) = {
+            let st = state.read(cx);
+            (st.draft.ui_font.clone(), st.draft.ui_language)
+        };
+        let settings_search =
+            cx.new(|cx| TextField::new("", search_placeholder(initial_lang), cx));
+        let quick_test_input = cx.new(|cx| {
+            TextField::new("amar sOnar bangla", "Try typing Roman Bangla here…", cx)
+        });
         let ui_font_field =
             cx.new(|cx| TextField::new(initial_font, "Font family (e.g. Noto Sans Bengali)", cx));
         let phonetic_test_input =
@@ -82,7 +114,7 @@ impl SettingsWindow {
         let voice_test_input = cx.new(|cx| {
             TextField::new(
                 "আমার সোনার বাংলা দাঁড়ি",
-                "Enter Bengali text to test 99% Guard & FST...",
+                "Enter Bengali text to test Accuracy Guard…",
                 cx,
             )
         });
@@ -99,6 +131,8 @@ impl SettingsWindow {
         .detach();
 
         for watched in [
+            &settings_search,
+            &quick_test_input,
             &phonetic_test_input,
             &guide_search,
             &guide_playground,
@@ -119,6 +153,10 @@ impl SettingsWindow {
         let show_splash = state.read(cx).saved.show_splash;
         Self {
             state,
+            settings_search,
+            quick_test_input,
+            quick_test_open: false,
+            confirm_reset_defaults: false,
             ui_font_field,
             phonetic_test_input,
             guide_search,
@@ -273,23 +311,34 @@ impl gpui::Render for SettingsWindow {
             palette,
             active_tab,
             is_dirty,
+            has_session_changes,
             bangla_mode,
+            mode_hotkey,
             layout,
             top_bar_visible,
             status_msg,
+            synced_recently,
+            verifier_missing,
             shader,
             ui_font,
             gpu_summary,
         ) = {
             let st = self.state.read(cx);
+            let synced_recently = st
+                .last_synced_at
+                .is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(3));
             (
                 st.palette(),
                 st.active_tab,
                 st.is_dirty(),
+                st.has_session_changes(),
                 st.bangla_mode,
+                st.draft.mode_hotkey.as_str(),
                 st.draft.layout,
                 st.top_bar_visible,
                 st.status_message.clone(),
+                synced_recently,
+                st.is_voice_verifier_missing(),
                 st.shader_surface.clone(),
                 SharedString::from(st.draft.ui_font.clone()),
                 format!("{} ({})", st.gpu_info.name, st.gpu_info.backend),
@@ -301,6 +350,10 @@ impl gpui::Render for SettingsWindow {
         let (update_state, update_dismissed) = {
             let st = self.state.read(cx);
             (st.update_state.clone(), st.update_banner_dismissed)
+        };
+        let update_available_ver = match &update_state {
+            UpdateState::Available(u) => Some(u.version.clone()),
+            _ => None,
         };
         let update_banner: Option<AnyElement> = match update_state {
             UpdateState::Available(u) if !update_dismissed => {
@@ -491,90 +544,261 @@ impl gpui::Render for SettingsWindow {
             _ => None,
         };
         let vp_w = window.viewport_size().width / px(1.0);
-        let sidebar_w = if vp_w < 840.0 { 196.0 } else { 232.0 };
+        let sidebar_w = if vp_w < 840.0 { 210.0 } else { 246.0 };
         let header_border = shader.as_ref().and_then(|s| {
-            s.border_layer(&palette, if bangla_mode { 0.85 } else { 0.25 })
+            s.border_layer(&palette, if bangla_mode { 0.45 } else { 0.12 })
                 .ok()
         });
+        let search_query = self.settings_search.read(cx).text().trim().to_owned();
+        let search_hits = search_settings(&search_query, 8);
 
         let mut nav_items = div()
             .id("nav-items-scroll")
             .flex()
             .flex_col()
-            .gap_1()
+            .gap_0p5()
             .flex_1()
             .min_h_0()
             .overflow_y_scroll();
-        for &tab in SettingsTab::ALL {
-            let selected = active_tab == tab;
-            let st = self.state.clone();
-            nav_items = nav_items.child(
-                div()
-                    .id(format!("nav-tab-{}", tab.short_badge()))
-                    .flex()
-                    .items_center()
-                    .gap_2p5()
-                    .px_3()
-                    .py_2()
-                    .rounded_md()
-                    .cursor_pointer()
-                    .bg(if selected {
-                        palette.accent_soft
+
+        if !search_query.is_empty() {
+            if search_hits.is_empty() {
+                nav_items = nav_items.child(
+                    div()
+                        .px_2p5()
+                        .py_3()
+                        .text_xs()
+                        .text_color(palette.text_secondary)
+                        .child("No matching settings found."),
+                );
+            } else {
+                for entry in search_hits {
+                    let st = self.state.clone();
+                    let tab = entry.tab;
+                    let title = if ui_lang == bangla_core::UiLanguage::Bengali {
+                        entry.label_bn
                     } else {
-                        gpui::rgba(0x00000000)
-                    })
-                    .border_1()
-                    .border_color(if selected {
+                        entry.label_en
+                    };
+                    let search_ent = self.settings_search.clone();
+                    nav_items = nav_items.child(
+                        div()
+                            .id(format!("srch-hit-{}", entry.label_en))
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .px_2p5()
+                            .py_1p5()
+                            .rounded_md()
+                            .cursor_pointer()
+                            .hover(|s| s.bg(palette.bg_elevated))
+                            .on_click(move |_, _, cx| {
+                                search_ent.update(cx, |f, cx| f.clear(cx));
+                                st.update(cx, |s, cx| {
+                                    s.active_tab = tab;
+                                    if tab == SettingsTab::Voice {
+                                        s.on_voice_tab_opened();
+                                    }
+                                    s.status_message = Some(format!("Opened {title}."));
+                                    cx.notify();
+                                });
+                            })
+                            .child(ui_icon(icons::tab_icon(tab), 14.0, palette.accent))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .text_color(palette.text_primary)
+                                            .child(title),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(palette.text_secondary)
+                                            .child(tab_label(tab, ui_lang)),
+                                    ),
+                            ),
+                    );
+                }
+            }
+        } else {
+            for &group in SettingsGroup::ALL {
+                nav_items = nav_items.child(
+                    div()
+                        .px_2p5()
+                        .pt_2()
+                        .pb_0p5()
+                        .text_xs()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(palette.text_secondary)
+                        .child(group_label(group, ui_lang)),
+                );
+                for &tab in group.tabs() {
+                    let selected = active_tab == tab;
+                    let st = self.state.clone();
+                    let icon_color = if selected {
                         palette.accent
                     } else {
-                        gpui::rgba(0x00000000)
-                    })
-                    .hover(|s| s.bg(palette.bg_elevated))
+                        palette.text_secondary
+                    };
+                    nav_items = nav_items.child(
+                        div()
+                            .id(format!("nav-tab-{}", tab.short_badge()))
+                            .relative()
+                            .flex()
+                            .items_center()
+                            .gap_2p5()
+                            .px_2p5()
+                            .py_1p5()
+                            .rounded_md()
+                            .cursor_pointer()
+                            .bg(if selected {
+                                palette.accent_soft
+                            } else {
+                                gpui::rgba(0x00000000)
+                            })
+                            .hover(|s| {
+                                if selected {
+                                    s
+                                } else {
+                                    s.bg(palette.bg_elevated)
+                                }
+                            })
+                            .on_click(move |_, _, cx| {
+                                st.update(cx, |s, cx| {
+                                    s.active_tab = tab;
+                                    if tab == SettingsTab::Voice {
+                                        s.on_voice_tab_opened();
+                                    }
+                                    cx.notify();
+                                });
+                            })
+                            .when(selected, |d| {
+                                d.child(
+                                    div()
+                                        .w(px(3.))
+                                        .h(px(16.))
+                                        .rounded_full()
+                                        .bg(palette.accent)
+                                        .flex_shrink_0(),
+                                )
+                            })
+                            .child(ui_icon(icons::tab_icon(tab), 15.0, icon_color))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_sm()
+                                    .whitespace_nowrap()
+                                    .overflow_hidden()
+                                    .font_weight(if selected {
+                                        gpui::FontWeight::SEMIBOLD
+                                    } else {
+                                        gpui::FontWeight::NORMAL
+                                    })
+                                    .text_color(if selected {
+                                        palette.text_primary
+                                    } else {
+                                        palette.text_secondary
+                                    })
+                                    .child(tab_label(tab, ui_lang)),
+                            )
+                            .when(tab == SettingsTab::Voice, |d| {
+                                d.child(
+                                    div()
+                                        .px_1p5()
+                                        .py_0p5()
+                                        .rounded_full()
+                                        .bg(palette.bg_elevated)
+                                        .text_xs()
+                                        .text_color(palette.text_secondary)
+                                        .child("Offline"),
+                                )
+                            }),
+                    );
+                }
+            }
+        }
+
+        let health_pill: AnyElement = {
+            let st_health = self.state.clone();
+            if let Some(ver) = update_available_ver {
+                div()
+                    .id("sb-health-update")
+                    .cursor_pointer()
+                    .px_2p5()
+                    .py_1()
+                    .rounded_md()
+                    .bg(palette.accent_soft)
+                    .border_1()
+                    .border_color(palette.accent)
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .text_xs()
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(palette.text_primary)
                     .on_click(move |_, _, cx| {
-                        st.update(cx, |s, cx| {
-                            s.active_tab = tab;
-                            if tab == SettingsTab::Voice {
-                                s.on_voice_tab_opened();
-                            }
+                        st_health.update(cx, |s, cx| {
+                            s.active_tab = SettingsTab::General;
                             cx.notify();
                         });
                     })
-                    .child(
-                        div()
-                            .px_1p5()
-                            .py_0p5()
-                            .rounded_sm()
-                            .bg(if selected {
-                                palette.accent
-                            } else {
-                                palette.bg_elevated
-                            })
-                            .text_xs()
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .text_color(if selected {
-                                palette.text_on_accent
-                            } else {
-                                palette.text_secondary
-                            })
-                            .child(tab.short_badge()),
-                    )
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(if selected {
-                                gpui::FontWeight::SEMIBOLD
-                            } else {
-                                gpui::FontWeight::NORMAL
-                            })
-                            .text_color(if selected {
-                                palette.text_primary
-                            } else {
-                                palette.text_secondary
-                            })
-                            .child(crate::i18n::tab_label(tab, ui_lang)),
-                    ),
-            );
-        }
+                    .child(div().w(px(6.)).h(px(6.)).rounded_full().bg(palette.accent))
+                    .child(format!("Update v{ver} ready"))
+                    .into_any_element()
+            } else if verifier_missing {
+                div()
+                    .id("sb-health-verifier")
+                    .cursor_pointer()
+                    .px_2p5()
+                    .py_1()
+                    .rounded_md()
+                    .bg(gpui::rgba(0xf59e0b1a))
+                    .border_1()
+                    .border_color(palette.warning)
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .text_xs()
+                    .text_color(palette.warning)
+                    .on_click(move |_, _, cx| {
+                        st_health.update(cx, |s, cx| {
+                            s.active_tab = SettingsTab::Voice;
+                            s.on_voice_tab_opened();
+                            cx.notify();
+                        });
+                    })
+                    .child(ui_icon(icons::ALERT_TRIANGLE, 13.0, palette.warning))
+                    .child("Voice verifier missing")
+                    .into_any_element()
+            } else {
+                div()
+                    .id("sb-health-ok")
+                    .px_2p5()
+                    .py_1()
+                    .rounded_md()
+                    .bg(palette.bg_elevated)
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .text_xs()
+                    .text_color(palette.text_secondary)
+                    .child(ui_icon(icons::CHECK_CIRCLE, 13.0, palette.success))
+                    .child(if ui_lang == bangla_core::UiLanguage::Bengali {
+                        "সবকিছু ঠিক আছে"
+                    } else {
+                        "All good • Ready"
+                    })
+                    .into_any_element()
+            }
+        };
 
         let st_top = self.state.clone();
         let st_view = self.state.clone();
@@ -583,46 +807,58 @@ impl gpui::Render for SettingsWindow {
             .w(px(sidebar_w))
             .flex_shrink_0()
             .h_full()
-            .p_3()
+            .p_2p5()
             .bg(palette.bg_sidebar)
             .border_r_1()
             .border_color(palette.border)
             .flex()
             .flex_col()
-            .gap_3()
+            .gap_2()
             .child(
                 painted()
-                    .p_3()
+                    .p_2p5()
                     .rounded_lg()
                     .border_1()
                     .border_color(palette.border)
                     .bg_paint(make_gpu_paint_dynamic(
                         shader.as_ref(),
                         &palette,
-                        [0.3, 0.25],
-                        0.9,
+                        [0.25, 0.2],
+                        0.55,
                         10.0,
                         None,
                         ui_phase,
-                        if bangla_mode { 0.65 } else { 0.20 },
+                        if bangla_mode { 0.32 } else { 0.14 },
                     ))
                     .flex()
                     .items_center()
                     .gap_2p5()
-                    .child(shadhin_svg_logo(28.0))
+                    .child(shadhin_svg_logo(26.0))
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
                             .flex()
                             .flex_col()
-                            .gap_0p5()
                             .child(
                                 div()
-                                    .text_base()
-                                    .font_weight(gpui::FontWeight::BOLD)
-                                    .text_color(palette.text_primary)
-                                    .child("Shadhin"),
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .text_base()
+                                            .font_weight(gpui::FontWeight::BOLD)
+                                            .text_color(palette.text_primary)
+                                            .child("Shadhin"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(palette.text_secondary)
+                                            .child(format!("v{}", env!("CARGO_PKG_VERSION"))),
+                                    ),
                             )
                             .child(
                                 div()
@@ -631,6 +867,22 @@ impl gpui::Render for SettingsWindow {
                                     .child("Bengali IME & Voice"),
                             ),
                     ),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .child(ui_icon(icons::SEARCH, 13.0, palette.text_secondary))
+                    .child(div().flex_1().min_w_0().child(render_text_field(
+                        &self.settings_search,
+                        "sb-settings-search",
+                        &palette,
+                        window,
+                        cx,
+                    ))),
             )
             .child(nav_items)
             .child(
@@ -642,31 +894,74 @@ impl gpui::Render for SettingsWindow {
                     .border_t_1()
                     .border_color(palette.border)
                     .flex_shrink_0()
-                    .child(action_button(
-                        "sb-toggle-topbar",
-                        if top_bar_visible {
-                            "Hide Floating Top Bar"
-                        } else {
-                            "Show Floating Top Bar"
-                        },
-                        false,
-                        &palette,
-                        move |_, _, cx| toggle_top_bar_window(&st_top, false, cx),
-                    ))
-                    .child(action_button(
-                        "sb-open-viewer",
-                        "Open Layout Viewer (wgpu)",
-                        false,
-                        &palette,
-                        move |_, _, cx| open_layout_viewer(&st_view, false, cx),
-                    ))
-                    .child(action_button(
-                        "sb-open-about",
-                        "About Shadhin",
-                        false,
-                        &palette,
-                        move |_, _, cx| open_about_dialog(&st_about, cx),
-                    )),
+                    .child(health_pill)
+                    .child(
+                        div()
+                            .id("sb-toggle-topbar")
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .px_2p5()
+                            .py_1p5()
+                            .rounded_md()
+                            .cursor_pointer()
+                            .bg(palette.bg_elevated)
+                            .border_1()
+                            .border_color(palette.border)
+                            .text_xs()
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(palette.text_primary)
+                            .hover(|s| s.bg(palette.bg_keycap_hover))
+                            .on_click(move |_, _, cx| toggle_top_bar_window(&st_top, false, cx))
+                            .child(ui_icon(icons::PANEL_TOP, 13.0, palette.text_secondary))
+                            .child(if top_bar_visible {
+                                "Hide Top Bar"
+                            } else {
+                                "Show Top Bar"
+                            }),
+                    )
+                    .child(
+                        div()
+                            .id("sb-open-viewer")
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .px_2p5()
+                            .py_1p5()
+                            .rounded_md()
+                            .cursor_pointer()
+                            .bg(palette.bg_elevated)
+                            .border_1()
+                            .border_color(palette.border)
+                            .text_xs()
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(palette.text_primary)
+                            .hover(|s| s.bg(palette.bg_keycap_hover))
+                            .on_click(move |_, _, cx| open_layout_viewer(&st_view, false, cx))
+                            .child(ui_icon(icons::KEYBOARD, 13.0, palette.text_secondary))
+                            .child("Layout Viewer"),
+                    )
+                    .child(
+                        div()
+                            .id("sb-open-about")
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .px_2p5()
+                            .py_1p5()
+                            .rounded_md()
+                            .cursor_pointer()
+                            .bg(palette.bg_elevated)
+                            .border_1()
+                            .border_color(palette.border)
+                            .text_xs()
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(palette.text_primary)
+                            .hover(|s| s.bg(palette.bg_keycap_hover))
+                            .on_click(move |_, _, cx| open_about_dialog(&st_about, cx))
+                            .child(ui_icon(icons::INFO, 13.0, palette.text_secondary))
+                            .child("About Shadhin"),
+                    ),
             );
 
         let st_mode_btn = self.state.clone();
@@ -674,7 +969,7 @@ impl gpui::Render for SettingsWindow {
             .w_full()
             .min_w_0()
             .px_4()
-            .py_3()
+            .py_2p5()
             .border_b_1()
             .border_color(palette.border)
             .bg_paint(make_gpu_paint_dynamic(
@@ -683,13 +978,13 @@ impl gpui::Render for SettingsWindow {
                 if bangla_mode {
                     [0.85, 0.35]
                 } else {
-                    [0.2, 0.6]
+                    [0.18, 0.5]
                 },
-                0.75,
+                0.35,
                 0.0,
                 None,
                 ui_phase,
-                if bangla_mode { 0.7 } else { 0.25 },
+                if bangla_mode { 0.28 } else { 0.12 },
             ))
             .when_some(header_border, |el, border| el.animated_border(border))
             .flex()
@@ -706,38 +1001,190 @@ impl gpui::Render for SettingsWindow {
                     .gap_0p5()
                     .child(
                         div()
-                            .text_lg()
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .text_color(palette.text_primary)
-                            .child(crate::i18n::tab_label(active_tab, ui_lang)),
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_lg()
+                                    .font_weight(gpui::FontWeight::BOLD)
+                                    .text_color(palette.text_primary)
+                                    .child(tab_label(active_tab, ui_lang)),
+                            )
+                            .child(status_dot_pill(
+                                if is_dirty { "Unsaved" } else { "Saved" },
+                                if is_dirty {
+                                    palette.warning
+                                } else {
+                                    palette.success
+                                },
+                                &palette,
+                            )),
                     )
                     .child(
                         div()
                             .text_xs()
                             .text_color(palette.text_secondary)
-                            .child(format!(
-                                "Active Layout: {} | Pending changes: {}",
-                                layout.display_name(),
-                                if is_dirty { "Yes" } else { "Saved" }
-                            )),
+                            .child(format!("Active Layout: {}", layout.display_name())),
                     ),
             )
             .child(
                 div()
+                    .id("hdr-mode-btn")
                     .flex_shrink_0()
-                    .font_family(ui_font)
-                    .child(action_button(
-                        "hdr-mode-btn",
-                        if bangla_mode {
-                            "Mode: বাংলা"
-                        } else {
-                            "Mode: English"
-                        },
-                        bangla_mode,
-                        &palette,
-                        move |_, _, cx| st_mode_btn.update(cx, |s, cx| s.toggle_mode(cx)),
-                    )),
+                    .cursor_pointer()
+                    .font_family(ui_font.clone())
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_3()
+                    .py_1p5()
+                    .rounded_full()
+                    .bg(if bangla_mode {
+                        palette.accent_soft
+                    } else {
+                        palette.bg_elevated
+                    })
+                    .border_1()
+                    .border_color(if bangla_mode {
+                        palette.accent
+                    } else {
+                        palette.border_strong
+                    })
+                    .hover(|s| s.border_color(palette.accent))
+                    .on_click(move |_, _, cx| st_mode_btn.update(cx, |s, cx| s.toggle_mode(cx)))
+                    .child(
+                        div()
+                            .w(px(8.))
+                            .h(px(8.))
+                            .rounded_full()
+                            .bg(if bangla_mode {
+                                palette.success
+                            } else {
+                                palette.text_secondary
+                            }),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(palette.text_primary)
+                            .child(if bangla_mode { "বাংলা" } else { "EN" }),
+                    )
+                    .child(
+                        div()
+                            .px_1p5()
+                            .py_0p5()
+                            .rounded_sm()
+                            .bg(palette.bg_input)
+                            .text_xs()
+                            .text_color(palette.text_secondary)
+                            .child(mode_hotkey),
+                    ),
             );
+
+        let quick_test_preview = if self.quick_test_open {
+            let txt = self.quick_test_input.read(cx).text().to_owned();
+            let draft_cfg = self.state.read(cx).draft.clone();
+            let mut eng = bangla_core::Engine::new();
+            eng.apply_config(&draft_cfg);
+            let mut out = String::new();
+            let chars: Vec<char> = txt.chars().collect();
+            for (idx, &ch) in chars.iter().enumerate() {
+                let code = match ch {
+                    ' ' => bangla_core::KeyCode::Space,
+                    '\n' => bangla_core::KeyCode::Enter,
+                    _ if ch.is_ascii() => bangla_core::KeyCode::Char,
+                    _ => continue,
+                };
+                let act = eng.process_key(bangla_core::KeyEvent {
+                    code,
+                    ascii: ch as u8,
+                    modifiers: bangla_core::Modifiers::empty(),
+                    is_press: true,
+                });
+                out.push_str(&act.commit);
+                if idx + 1 == chars.len() && !act.preedit.is_empty() {
+                    out.push_str(&act.preedit);
+                }
+            }
+            let tail = eng.commit_preedit().commit;
+            if !tail.is_empty() && !out.ends_with(&tail) {
+                out.push_str(&tail);
+            }
+            out
+        } else {
+            String::new()
+        };
+
+        let quick_test_drawer = div()
+            .w_full()
+            .flex_shrink_0()
+            .border_t_1()
+            .border_color(palette.border)
+            .bg(palette.bg_surface)
+            .child(
+                div()
+                    .id("quick-test-toggle")
+                    .w_full()
+                    .px_4()
+                    .py_1p5()
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .hover(|s| s.bg(palette.bg_elevated))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.quick_test_open = !this.quick_test_open;
+                        cx.notify();
+                    }))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .text_xs()
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(palette.text_secondary)
+                            .child(ui_icon(
+                                if self.quick_test_open {
+                                    icons::CHEVRON_DOWN
+                                } else {
+                                    icons::CHEVRON_RIGHT
+                                },
+                                13.0,
+                                palette.text_secondary,
+                            ))
+                            .child(quick_test_label(ui_lang)),
+                    )
+                    .when(self.quick_test_open, |d| {
+                        d.child(
+                            div()
+                                .text_xs()
+                                .font_family(ui_font.clone())
+                                .text_color(palette.accent)
+                                .child(quick_test_preview.clone()),
+                        )
+                    }),
+            )
+            .when(self.quick_test_open, |d| {
+                d.child(
+                    div()
+                        .w_full()
+                        .px_4()
+                        .pb_2p5()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(div().flex_1().min_w(px(180.)).child(render_text_field(
+                            &self.quick_test_input,
+                            "quick-test-input",
+                            &palette,
+                            window,
+                            cx,
+                        ))),
+                )
+            });
 
         let tab_body = div()
             .id("settings-scroll-body")
@@ -787,14 +1234,157 @@ impl gpui::Render for SettingsWindow {
         let st_apply = self.state.clone();
         let st_ok = self.state.clone();
         let auto_apply_on = self.state.read(cx).saved.auto_apply_settings;
+        let footer_mode = footer_layout_mode(auto_apply_on);
         let syncing_now =
             self.state.read(cx).auto_apply_due.is_some() || (auto_apply_on && is_dirty);
+
+        let footer_status_text = if syncing_now {
+            "Syncing live…".to_owned()
+        } else if is_dirty {
+            "Unsaved changes".to_owned()
+        } else if let Some(msg) = status_msg.filter(|_| synced_recently) {
+            msg
+        } else if auto_apply_on {
+            "Live synced".to_owned()
+        } else {
+            "Saved".to_owned()
+        };
+        let footer_status_dot = if syncing_now || is_dirty {
+            palette.warning
+        } else {
+            palette.success
+        };
+
+        let left_controls = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .when(!self.confirm_reset_defaults, |d| {
+                d.child(action_button(
+                    "btn-defaults",
+                    "Reset Defaults",
+                    false,
+                    &palette,
+                    cx.listener(|this, _, _, cx| {
+                        this.confirm_reset_defaults = true;
+                        cx.notify();
+                    }),
+                ))
+            })
+            .when(self.confirm_reset_defaults, |d| {
+                d.child(action_button(
+                    "btn-defaults-confirm",
+                    "Confirm Reset?",
+                    true,
+                    &palette,
+                    cx.listener(move |this, _, _, cx| {
+                        this.confirm_reset_defaults = false;
+                        st_def.update(cx, |s, cx| s.restore_defaults(cx));
+                        cx.notify();
+                    }),
+                ))
+                .child(action_button(
+                    "btn-defaults-keep",
+                    "Keep",
+                    false,
+                    &palette,
+                    cx.listener(|this, _, _, cx| {
+                        this.confirm_reset_defaults = false;
+                        cx.notify();
+                    }),
+                ))
+            })
+            .child(status_dot_pill(footer_status_text, footer_status_dot, &palette))
+            .child(
+                div()
+                    .id("btn-reload-icon")
+                    .p_1p5()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .hover(|s| s.bg(palette.bg_elevated))
+                    .on_click(move |_, _, cx| {
+                        st_reload.update(cx, |s, cx| {
+                            let _ = s.reload_config_from_disk(true, cx);
+                        });
+                    })
+                    .child(ui_icon(icons::ROTATE_CCW, 13.0, palette.text_secondary)),
+            );
+
+        let right_controls = match footer_mode {
+            FooterMode::AutoApplyLive => div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .flex_shrink_0()
+                .when(has_session_changes, |d| {
+                    d.child(action_button(
+                        "btn-revert",
+                        "Revert",
+                        false,
+                        &palette,
+                        move |_, _, cx| {
+                            st_cancel.update(cx, |s, cx| s.revert_draft(cx));
+                        },
+                    ))
+                })
+                .child(action_button(
+                    "btn-ok",
+                    "Done",
+                    true,
+                    &palette,
+                    move |_, window, cx| {
+                        st_ok.update(cx, |s, cx| {
+                            s.session_backup = None;
+                            s.apply_changes(cx);
+                        });
+                        window.remove_window();
+                    },
+                )),
+            FooterMode::ManualConfirm => div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .flex_shrink_0()
+                .child(action_button(
+                    "btn-cancel",
+                    "Cancel",
+                    false,
+                    &palette,
+                    move |_, window, cx| {
+                        st_cancel.update(cx, |s, cx| s.revert_draft(cx));
+                        window.remove_window();
+                    },
+                ))
+                .child(action_button(
+                    "btn-apply",
+                    "Apply",
+                    is_dirty,
+                    &palette,
+                    move |_, _, cx| st_apply.update(cx, |s, cx| s.apply_changes(cx)),
+                ))
+                .child(action_button(
+                    "btn-ok",
+                    "OK",
+                    !is_dirty,
+                    &palette,
+                    move |_, window, cx| {
+                        st_ok.update(cx, |s, cx| {
+                            s.session_backup = None;
+                            s.apply_changes(cx);
+                        });
+                        window.remove_window();
+                    },
+                )),
+        };
 
         let footer = div()
             .w_full()
             .min_w_0()
             .px_4()
-            .py_3()
+            .py_2p5()
             .bg(palette.bg_sidebar)
             .border_t_1()
             .border_color(palette.border)
@@ -802,97 +1392,25 @@ impl gpui::Render for SettingsWindow {
             .flex_wrap()
             .items_center()
             .justify_between()
-            .gap_2p5()
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(180.))
-                    .text_xs()
-                    .text_color(if syncing_now || is_dirty {
-                        palette.warning
-                    } else if auto_apply_on {
-                        palette.success
-                    } else {
-                        palette.text_secondary
-                    })
-                    .child(if syncing_now {
-                        "Syncing live across Shadhin...".to_owned()
-                    } else {
-                        status_msg.unwrap_or_else(|| {
-                            if is_dirty {
-                                "Unsaved changes — click Apply or OK to save across OS IME adapters."
-                                    .to_owned()
-                            } else if auto_apply_on {
-                                "Synced live across all apps.".to_owned()
-                            } else {
-                                "All settings synced cleanly.".to_owned()
-                            }
-                        })
-                    }),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_2()
-                    .flex_shrink_0()
-                    .child(action_button(
-                        "btn-reload",
-                        "Reload",
-                        false,
-                        &palette,
-                        move |_, _, cx| {
-                            st_reload.update(cx, |s, cx| {
-                                let _ = s.reload_config_from_disk(true, cx);
-                            });
-                        },
-                    ))
-                    .child(action_button(
-                        "btn-defaults",
-                        "Defaults",
-                        false,
-                        &palette,
-                        move |_, _, cx| st_def.update(cx, |s, cx| s.restore_defaults(cx)),
-                    ))
-                    .child(action_button(
-                        "btn-cancel",
-                        "Cancel",
-                        false,
-                        &palette,
-                        move |_, window, cx| {
-                            st_cancel.update(cx, |s, cx| s.revert_draft(cx));
-                            window.remove_window();
-                        },
-                    ))
-                    .child(action_button(
-                        "btn-apply",
-                        "Apply",
-                        is_dirty,
-                        &palette,
-                        move |_, _, cx| st_apply.update(cx, |s, cx| s.apply_changes(cx)),
-                    ))
-                    .child(action_button(
-                        "btn-ok",
-                        "OK",
-                        true,
-                        &palette,
-                        move |_, window, cx| {
-                            st_ok.update(cx, |s, cx| {
-                                s.session_backup = None;
-                                s.apply_changes(cx);
-                            });
-                            window.remove_window();
-                        },
-                    )),
-            );
+            .gap_2()
+            .child(left_controls)
+            .child(right_controls);
 
         div()
+            .id("settings-window-root")
             .size_full()
             .bg(palette.bg_window)
             .text_color(palette.text_primary)
             .flex()
             .overflow_hidden()
+            .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
+                let cmd = ev.keystroke.modifiers.control || ev.keystroke.modifiers.platform;
+                if cmd && (ev.keystroke.key == "k" || ev.keystroke.key == "f") {
+                    let fh = this.settings_search.read(cx).focus_handle(cx);
+                    window.focus(&fh, cx);
+                    cx.notify();
+                }
+            }))
             .child(sidebar)
             .child(
                 div()
@@ -905,7 +1423,45 @@ impl gpui::Render for SettingsWindow {
                     .child(header_hero)
                     .when_some(update_banner, |el, banner| el.child(banner))
                     .child(tab_body)
+                    .child(quick_test_drawer)
                     .child(footer),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{FooterMode, footer_layout_mode};
+    use crate::app_state::active_starter_preset;
+    use bangla_core::AppConfig;
+
+    #[test]
+    fn footer_mode_switches_cleanly_with_auto_apply() {
+        assert_eq!(footer_layout_mode(true), FooterMode::AutoApplyLive);
+        assert_eq!(footer_layout_mode(false), FooterMode::ManualConfirm);
+    }
+
+    #[test]
+    fn active_starter_preset_detects_profiles_and_custom_tweaks() {
+        let mut cfg = AppConfig::default();
+        cfg.phonetic.smart_emoji_enabled = true;
+        cfg.phonetic.smart_english_passthrough = true;
+        cfg.phonetic.context_agreement_ranking = true;
+        cfg.phonetic.next_word_prediction = true;
+        cfg.phonetic.learn_roman_picks = true;
+        cfg.phonetic.learn_corrections = true;
+        assert_eq!(active_starter_preset(&cfg), Some("smart"));
+
+        cfg.phonetic.smart_emoji_enabled = false;
+        cfg.fade_when_inactive = true;
+        assert_eq!(active_starter_preset(&cfg), Some("writer"));
+
+        cfg.phonetic.smart_english_passthrough = false;
+        cfg.phonetic.context_agreement_ranking = false;
+        cfg.phonetic.next_word_prediction = false;
+        assert_eq!(active_starter_preset(&cfg), Some("avro"));
+
+        cfg.phonetic.next_word_prediction = true;
+        assert_eq!(active_starter_preset(&cfg), None);
     }
 }

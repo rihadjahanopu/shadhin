@@ -64,6 +64,7 @@ pub enum SettingsTab {
 }
 
 impl SettingsTab {
+    #[cfg(test)]
     pub const ALL: &'static [Self] = &[
         Self::General,
         Self::Interface,
@@ -80,18 +81,47 @@ impl SettingsTab {
 
     pub fn short_badge(self) -> &'static str {
         match self {
-            Self::General => "GEN",
-            Self::Interface => "UI",
-            Self::Hotkeys => "KEY",
-            Self::Phonetic => "PHN",
-            Self::AvroGuide => "LRN",
-            Self::Emoji => "EMJ",
-            Self::FixedLayouts => "FIX",
-            Self::AutoCorrect => "ACR",
-            Self::Tools => "TLS",
-            Self::Voice => "MIC",
-            Self::GlobalOutput => "OUT",
+            Self::General => "general",
+            Self::Interface => "interface",
+            Self::Hotkeys => "hotkeys",
+            Self::Phonetic => "phonetic",
+            Self::AvroGuide => "avro-guide",
+            Self::Emoji => "emoji",
+            Self::FixedLayouts => "fixed",
+            Self::AutoCorrect => "autocorrect",
+            Self::Tools => "tools",
+            Self::Voice => "voice",
+            Self::GlobalOutput => "output",
         }
+    }
+}
+
+/// Identifies which starter preset matches `cfg`, or `None` if customized manually.
+pub fn active_starter_preset(cfg: &AppConfig) -> Option<&'static str> {
+    let p = &cfg.phonetic;
+    if !p.smart_emoji_enabled
+        && !p.smart_english_passthrough
+        && !p.context_agreement_ranking
+        && !p.next_word_prediction
+    {
+        Some("avro")
+    } else if !p.smart_emoji_enabled
+        && p.smart_english_passthrough
+        && p.context_agreement_ranking
+        && p.next_word_prediction
+        && cfg.fade_when_inactive
+    {
+        Some("writer")
+    } else if p.smart_emoji_enabled
+        && p.smart_english_passthrough
+        && p.context_agreement_ranking
+        && p.next_word_prediction
+        && p.learn_roman_picks
+        && p.learn_corrections
+    {
+        Some("smart")
+    } else {
+        None
     }
 }
 
@@ -526,6 +556,24 @@ impl AppState {
                 }
             }
         }
+    }
+
+    /// Returns `true` only once voice model statuses are loaded and the enabled second-pass
+    /// verifier (`whisper-turbo-bn-q5`) is missing on disk.
+    pub fn is_voice_verifier_missing(&self) -> bool {
+        self.voice_model_statuses_loaded
+            && self.draft.voice.second_pass_verifier
+            && !self
+                .voice_model_statuses
+                .iter()
+                .any(|p| p.id == "whisper-turbo-bn-q5" && p.installed)
+    }
+
+    /// Returns `true` if `draft` differs from `session_backup` taken when Settings opened.
+    pub fn has_session_changes(&self) -> bool {
+        self.session_backup
+            .as_ref()
+            .is_some_and(|bak| *bak != self.draft)
     }
 
     /// Caches local voice pack inspection results so the Voice tab never stats disk per frame.

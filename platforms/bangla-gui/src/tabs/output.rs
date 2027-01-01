@@ -188,8 +188,8 @@ pub fn render_output_tab(
     let out_upd_kind = update_state;
 
     let diag_card = section_card(
-        "Engine Diagnostics, `wgpu` Adapter & About Shadhin",
-        Some("Offline-first Rust IME + GPUI / wgpu Settings & Tray companion."),
+        "System Diagnostics & Health Check",
+        Some("Offline-first Bengali engine health, graphics adapter, and safe recovery tools."),
         palette,
     )
     .child(
