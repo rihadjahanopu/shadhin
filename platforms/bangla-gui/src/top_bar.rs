@@ -751,7 +751,7 @@ impl gpui::Render for TopBarWindow {
         } else {
             None
         };
-        let voice_context_pill: Option<AnyElement> = if !self.hovered && !voice_listening {
+        let voice_context_pill: Option<AnyElement> = if !voice_listening {
             let (badge, dot) = if !bangla {
                 ("EN", palette.text_secondary)
             } else if active_layout == LayoutKind::SylhetiPhonetic {
