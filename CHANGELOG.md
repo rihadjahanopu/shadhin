@@ -2,6 +2,38 @@
 
 All notable changes to Shadhin will be documented in this file.
 
+## [0.5.0] - 2027-01-01
+
+### Added
+
+- **World-Class UI/UX Redesign, `Ctrl+K` Palette & Welcome Wizard (`platforms/bangla-gui`, `core/bangla-core`)**:
+  - Added floating `Ctrl+K` Command Palette (`command_palette.rs`) with `↑`/`↓`/`Enter`/`Esc` navigation and EN/বাংলা fuzzy filtering across layouts, themes, tabs, and actions.
+  - Added skippable 3-step first-run Welcome Wizard (`welcome_wizard.rs`) persisted via `ui.onboarding_done` (auto-defaulting to `true` for legacy INIs without the key).
+  - Redesigned the Settings window with 19 clean-room inline 24×24 stroke SVGs (`icons.rs`), bilingual EN/বাংলা search across 11 tabs (`settings_search.rs`), selectable starter preset cards, segmented toggles (`[English|বাংলা]`, `[০-৯|0-9]`), miniature Theme Preview Cards with conjunct font specimens, and DPI-enlarged Windows TSF candidate rows (`candidate_ui.rs`).
+  - Replaced the keyboard viewer with an exact 5-row ANSI 60% (`15.0u`) deck featuring anodized chassis framing, `CAPS`/`SHIFT`/`বাংলা` LEDs, 3D PBT keycaps, `F`/`J` homing bars, `Auto`/`Obsidian`/`Light PBT` material presets, reactive `wgpu` hover glow, toggleable `Practice` mode with next-key illumination and verified `Jatiya` drills, and a `Fingers` zone strip.
+  - Upgraded the Floating Top Bar with compact idle context badges (`EN`/`বা`/`ꠍꠤ`) and a live 5-bar RMS equalizer, and upgraded **Settings → Voice** with live download progress (`MB/s` + ETA), `Test My Mic (3s)` peak analysis, missing-verifier warnings, and a `100% Local • Zero Audio Stored` badge.
+- **Voice Accuracy, Beam Search & Cross-Platform `DeletePrevWord` / `DeleteLine` (`core/bangla-core`, `core/bangla-ffi`, `engine/bangla-voice`, `platforms/*`)**:
+  - Added `VoiceIpcOp::DeletePrevWord = 4` and `VoiceIpcOp::DeleteLine = 5` across `voice_ipc.rs`, byte-identical `bangla_core.h`, Windows TSF, Linux IBus/Wayland/Fcitx5, and macOS IMK (`lastVoiceText` + UTF-16 `NSRange` deletion).
+  - Added `rescore_asr_word_with_confidence()` / `rescore_asr_sentence_with_confidences()`, `Dict`/bigram shallow beam fusion, adaptive `beam_size=4` (`MAX_SYM_PER_FRAME=3`, fast-path `>= 0.90`), decoder cache, adaptive RNNoise wet/dry blending with soft auto-gain, and `engine/bangla-voice/tests/voice_accuracy_bench.rs`.
+- **Cross-Platform Repo & CI Hygiene (`.gitattributes`, `core/bangla-ffi`, `.githooks`)**:
+  - Added `.gitattributes` enforcing `eol=lf` on text sources (matching `.editorconfig` and `rustfmt.toml`) and `binary` markers for fonts, images, PDFs, models, and archives.
+  - Added `ffi_header_matches_macos_copy_and_voice_ops()` in `core/bangla-ffi` to fail `cargo test` immediately if `bangla_core.h` copies drift or `VoiceIpcOp` discriminants mismatch.
+
+### Changed
+
+- Defaulted `VoiceStrictness` to `Balanced (0.72)` with non-destructive borderline commits, tail-only destructive spoken-command gating derived from `COMMAND_PHRASES`, a bounded 16-entry `gui_cmd.seq` queue, and tuned VAD buffers (`pre_roll_ms: 300`, `min_speech_ms: 140`, `endpoint_silence_ms: 650`, `keep_tail: 180 ms`).
+- Updated `.githooks/pre-commit` and `.githooks/pre-push` to trigger FFI parity checks on `core/bangla-ffi/*` and `voice_ipc.rs`, split overlapping `case` branches cleanly for `shellcheck` (`SC2221`/`SC2222`), and fall back cleanly when `make` is unavailable on Windows.
+
+### Fixed
+
+- Synced `platforms/macos-imk/Sources/BanglaCBridge/include/bangla_core.h` byte-for-byte with `core/bangla-ffi/include/bangla_core.h`.
+- Replaced manual char `matches!` closures with char-array patterns in `platforms/linux-wayland/src/lib.rs` and `platforms/linux-ibus/src/engine.rs` (`clippy::manual_pattern_char_comparison`), and applied `rustfmt` formatting across 18 Rust files.
+- Fixed discarded `SpeechStarted` audio chunks in the voice capture pipeline.
+
+### Security
+
+- Patched `RUSTSEC-2026-0752` (medium severity D-Bus deadlock) in `Cargo.lock` by updating `zbus` `5.19.2 → 5.19.3` and `6.11.1 → 6.12.0` (with `zbus_macros 5.19.3`/`6.12.0` and `zbus_utils 6.3.0`).
+
 ## [0.4.0] - 2026-12-31
 
 ### Added
