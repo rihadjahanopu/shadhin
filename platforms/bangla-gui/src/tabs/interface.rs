@@ -1,5 +1,5 @@
-use bangla_core::{CandidateScale, CloseAction, ThemeKind};
-use gpui::{AnyElement, Entity, Window, div, prelude::*, px};
+use bangla_core::{CandidateScale, CloseAction, ThemeKind, sanitize_hex_color};
+use gpui::{AnyElement, ClipboardItem, Entity, Window, div, prelude::*, px};
 
 use crate::app_state::{AppState, SylotiFontInstallState};
 use crate::text_field::{TextField, render_text_field};
@@ -231,6 +231,38 @@ pub fn render_interface_tab(
                 },
             ));
         }
+        let community_presets = [
+            ("Nord", "#88C0D0", "#2E3440"),
+            ("Dracula", "#BD93F9", "#282A36"),
+            ("Catppuccin", "#CBA6F7", "#1E1E2E"),
+            ("Solarized Dark", "#2AA198", "#002B36"),
+            ("AMOLED Black", "#10B981", "#000000"),
+        ];
+        let mut preset_row = div().flex().flex_wrap().items_center().gap_1p5();
+        for (name, acc, bg) in community_presets {
+            let active = draft.theme == ThemeKind::Custom
+                && draft.custom_accent_hex.eq_ignore_ascii_case(acc)
+                && draft.custom_bg_hex.eq_ignore_ascii_case(bg);
+            let st = state.clone();
+            preset_row = preset_row.child(pill_chip(
+                format!("cust-preset-{name}"),
+                name,
+                active,
+                palette,
+                move |_, _, cx| {
+                    st.update(cx, |s, cx| {
+                        s.draft.theme = ThemeKind::Custom;
+                        s.draft.custom_accent_hex = acc.to_owned();
+                        s.draft.custom_bg_hex = bg.to_owned();
+                        s.status_message = Some(format!("Applied {name} theme preset."));
+                        cx.notify();
+                    });
+                },
+            ));
+        }
+        let st_copy = state.clone();
+        let copy_json = format_theme_json("Custom", &draft.custom_accent_hex, &draft.custom_bg_hex);
+        let st_paste = state.clone();
         div()
             .w_full()
             .p_2p5()
@@ -250,8 +282,55 @@ pub fn render_interface_tab(
                         draft.custom_accent_hex, draft.custom_bg_hex
                     )),
             )
+            .child(preset_row)
             .child(a_row)
             .child(b_row)
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .pt_1()
+                    .child(action_button(
+                        "ui-theme-copy-json",
+                        "Copy Theme JSON",
+                        false,
+                        palette,
+                        move |_, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(copy_json.clone()));
+                            st_copy.update(cx, |s, cx| {
+                                s.status_message = Some("Copied theme JSON to clipboard.".to_owned());
+                                cx.notify();
+                            });
+                        },
+                    ))
+                    .child(action_button(
+                        "ui-theme-paste-json",
+                        "Paste Theme JSON",
+                        false,
+                        palette,
+                        move |_, _, cx| {
+                            let raw = cx.read_from_clipboard().and_then(|c| c.text());
+                            st_paste.update(cx, |s, cx| {
+                                if let Some((acc, bg)) = raw.as_deref().and_then(parse_theme_json_pair)
+                                {
+                                    s.draft.theme = ThemeKind::Custom;
+                                    s.draft.custom_accent_hex = acc;
+                                    s.draft.custom_bg_hex = bg;
+                                    s.status_message =
+                                        Some("Imported custom theme from clipboard JSON.".to_owned());
+                                } else {
+                                    s.status_message = Some(
+                                        "Clipboard does not contain valid {\"accent\":\"#RRGGBB\",\"bg\":\"#RRGGBB\"} JSON."
+                                            .to_owned(),
+                                    );
+                                }
+                                cx.notify();
+                            });
+                        },
+                    )),
+            )
     })
     .child(numeric_stepper(
         "ui-opacity",
@@ -642,4 +721,73 @@ pub fn render_interface_tab(
         .child(typo_card)
         .child(fonts_pack_card)
         .into_any_element()
+}
+
+/// Formats a minimal shareable theme JSON object without external serialization crates.
+pub fn format_theme_json(name: &str, accent_hex: &str, bg_hex: &str) -> String {
+    let clean_name: String = name
+        .chars()
+        .filter(|&c| !c.is_control() && c != '"' && c != '\\')
+        .take(32)
+        .collect();
+    let acc = sanitize_hex_color(accent_hex, "#14B8A6");
+    let bg = sanitize_hex_color(bg_hex, "#181A20");
+    format!(r#"{{"name":"{clean_name}","accent":"{acc}","bg":"{bg}"}}"#)
+}
+
+/// Parses `{"accent":"#RRGGBB","bg":"#RRGGBB"}` safely within a 512-byte bound.
+pub fn parse_theme_json_pair(raw: &str) -> Option<(String, String)> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 512 {
+        return None;
+    }
+    let acc = extract_json_hex_field(trimmed, "accent")?;
+    let bg = extract_json_hex_field(trimmed, "bg")?;
+    Some((acc, bg))
+}
+
+fn extract_json_hex_field(json: &str, field: &str) -> Option<String> {
+    let key = format!(r#""{field}""#);
+    let pos = json.find(&key)?;
+    let after_key = json[pos + key.len()..].trim_start();
+    let after_colon = after_key.strip_prefix(':')?.trim_start();
+    let inner = after_colon.strip_prefix('"')?;
+    let end = inner.find('"')?;
+    let candidate = inner[..end].trim();
+    if candidate.len() != 7
+        || !candidate.starts_with('#')
+        || !candidate.bytes().skip(1).all(|b| b.is_ascii_hexdigit())
+    {
+        return None;
+    }
+    Some(sanitize_hex_color(candidate, "#14B8A6"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{format_theme_json, parse_theme_json_pair};
+
+    #[test]
+    fn parses_valid_theme_json_and_rejects_garbage() {
+        let json = format_theme_json("Nord", "#88C0D0", "#2E3440");
+        assert_eq!(
+            parse_theme_json_pair(&json),
+            Some(("#88C0D0".to_owned(), "#2E3440".to_owned()))
+        );
+        assert_eq!(
+            parse_theme_json_pair(r##"{ "bg": "#1e1e2e", "accent": "#cba6f7" }"##),
+            Some(("#CBA6F7".to_owned(), "#1E1E2E".to_owned()))
+        );
+        assert_eq!(parse_theme_json_pair(""), None);
+        assert_eq!(
+            parse_theme_json_pair(r##"{"accent":"red","bg":"#000000"}"##),
+            None
+        );
+        assert_eq!(
+            parse_theme_json_pair(r##"{"accent":"#12345","bg":"#000000"}"##),
+            None
+        );
+        let huge = "x".repeat(600);
+        assert_eq!(parse_theme_json_pair(&huge), None);
+    }
 }

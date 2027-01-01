@@ -387,6 +387,9 @@ pub struct LayoutViewerWindow {
     practice_word_idx: usize,
     practice_char_idx: usize,
     practice_completed: u32,
+    practice_hits: u32,
+    practice_misses: u32,
+    practice_started_at: Option<std::time::Instant>,
     material: KeycapMaterial,
     pressed_key: Option<String>,
     hovered_info: Option<HoverKeyInfo>,
@@ -421,6 +424,9 @@ impl LayoutViewerWindow {
             practice_word_idx: 0,
             practice_char_idx: 0,
             practice_completed: 0,
+            practice_hits: 0,
+            practice_misses: 0,
+            practice_started_at: None,
             material: KeycapMaterial::AutoTheme,
             pressed_key: None,
             hovered_info: None,
@@ -445,11 +451,23 @@ impl LayoutViewerWindow {
         Some((drill, ch))
     }
 
+    fn reset_practice_stats(&mut self) {
+        self.practice_char_idx = 0;
+        self.practice_completed = 0;
+        self.practice_hits = 0;
+        self.practice_misses = 0;
+        self.practice_started_at = None;
+    }
+
     fn advance_practice_with_key(&mut self, typed_ascii: char) {
         let Some((drill, expected)) = self.current_practice_target() else {
             return;
         };
+        if self.practice_started_at.is_none() {
+            self.practice_started_at = Some(std::time::Instant::now());
+        }
         if typed_ascii == expected || typed_ascii.eq_ignore_ascii_case(&expected) {
+            self.practice_hits = self.practice_hits.saturating_add(1);
             let next_idx = self.practice_char_idx + 1;
             if next_idx >= drill.keys.chars().count() {
                 self.practice_completed = self.practice_completed.saturating_add(1);
@@ -459,6 +477,8 @@ impl LayoutViewerWindow {
             } else {
                 self.practice_char_idx = next_idx;
             }
+        } else if typed_ascii.is_ascii_graphic() {
+            self.practice_misses = self.practice_misses.saturating_add(1);
         }
     }
 
@@ -1353,7 +1373,7 @@ impl gpui::Render for LayoutViewerWindow {
                             cx.listener(move |this, _, _, cx| {
                                 this.viewer_layout = kind;
                                 this.practice_word_idx = 0;
-                                this.practice_char_idx = 0;
+                                this.reset_practice_stats();
                                 this.hovered_info = None;
                                 cx.notify();
                             }),
@@ -1377,7 +1397,7 @@ impl gpui::Render for LayoutViewerWindow {
                         &palette,
                         cx.listener(|this, _, _, cx| {
                             this.practice_mode = !this.practice_mode;
-                            this.practice_char_idx = 0;
+                            this.reset_practice_stats();
                             cx.notify();
                         }),
                     ))
@@ -1741,6 +1761,12 @@ impl gpui::Render for LayoutViewerWindow {
         }
         let st_lv_font = self.state.clone();
 
+        let elapsed_secs = self
+            .practice_started_at
+            .map_or(0.0_f32, |t| t.elapsed().as_secs_f32());
+        let (practice_wpm, practice_acc) =
+            compute_practice_stats(self.practice_hits, self.practice_misses, elapsed_secs);
+
         let practice_strip = self.current_practice_target().map(|(drill, exp)| {
             let needs_shift = exp.is_ascii_uppercase();
             let mut dots = div().flex().items_center().gap_1();
@@ -1792,10 +1818,53 @@ impl gpui::Render for LayoutViewerWindow {
                 )
                 .child(
                     div()
-                        .text_xs()
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(palette.success)
-                        .child(format!("Completed: {}", self.practice_completed)),
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .px_2()
+                                .py_0p5()
+                                .rounded_full()
+                                .bg(palette.bg_surface)
+                                .text_xs()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(palette.text_primary)
+                                .child(format!("WPM: {practice_wpm}")),
+                        )
+                        .child(
+                            div()
+                                .px_2()
+                                .py_0p5()
+                                .rounded_full()
+                                .bg(palette.bg_surface)
+                                .text_xs()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(if practice_acc >= 90 {
+                                    palette.success
+                                } else {
+                                    palette.warning
+                                })
+                                .child(format!("Accuracy: {practice_acc}%")),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(palette.success)
+                                .child(format!("Words: {}", self.practice_completed)),
+                        )
+                        .child(pill_chip(
+                            "lv-practice-reset",
+                            "Reset Stats",
+                            false,
+                            &palette,
+                            cx.listener(|this, _, _, cx| {
+                                this.reset_practice_stats();
+                                cx.notify();
+                            }),
+                        )),
                 )
         });
 
@@ -1962,6 +2031,26 @@ fn escape_html(raw: &str) -> String {
         .replace('\'', "&#39;")
 }
 
+/// Computes bounded `(wpm, accuracy_pct)` cleanly without division-by-zero or `NaN`.
+pub fn compute_practice_stats(hits: u32, misses: u32, elapsed_secs: f32) -> (u32, u32) {
+    let total = hits.saturating_add(misses);
+    let accuracy_pct = if total == 0 {
+        100
+    } else {
+        ((f64::from(hits) * 100.0) / f64::from(total))
+            .round()
+            .clamp(0.0, 100.0) as u32
+    };
+    let wpm = if !elapsed_secs.is_finite() || elapsed_secs < 1.0 || hits == 0 {
+        0
+    } else {
+        ((f64::from(hits) / 5.0) / (f64::from(elapsed_secs) / 60.0))
+            .round()
+            .clamp(0.0, 400.0) as u32
+    };
+    (wpm, accuracy_pct)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2063,5 +2152,15 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn computes_wpm_and_accuracy_safely_on_edge_inputs() {
+        assert_eq!(compute_practice_stats(0, 0, 0.0), (0, 100));
+        assert_eq!(compute_practice_stats(5, 0, 0.5), (0, 100));
+        assert_eq!(compute_practice_stats(5, 0, f32::NAN), (0, 100));
+        assert_eq!(compute_practice_stats(50, 0, 60.0), (10, 100));
+        assert_eq!(compute_practice_stats(9, 1, 12.0), (9, 90));
+        assert_eq!(compute_practice_stats(10_000, 0, 1.0), (400, 100));
     }
 }

@@ -1324,16 +1324,23 @@ impl gpui::Render for SettingsWindow {
             .child(
                 div()
                     .id("btn-reload-icon")
-                    .p_1p5()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .px_2()
+                    .py_1()
                     .rounded_md()
                     .cursor_pointer()
-                    .hover(|s| s.bg(palette.bg_elevated))
+                    .text_xs()
+                    .text_color(palette.text_secondary)
+                    .hover(|s| s.bg(palette.bg_elevated).text_color(palette.text_primary))
                     .on_click(move |_, _, cx| {
                         st_reload.update(cx, |s, cx| {
                             let _ = s.reload_config_from_disk(true, cx);
                         });
                     })
-                    .child(ui_icon(icons::ROTATE_CCW, 13.0, palette.text_secondary)),
+                    .child(ui_icon(icons::ROTATE_CCW, 13.0, palette.text_secondary))
+                    .child("Reload"),
             );
 
         let right_controls = match footer_mode {

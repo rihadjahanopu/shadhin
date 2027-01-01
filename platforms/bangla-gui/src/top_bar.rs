@@ -751,6 +751,7 @@ impl gpui::Render for TopBarWindow {
         } else {
             None
         };
+        let st_pill_mode = self.state.clone();
         let voice_context_pill: Option<AnyElement> = if !voice_listening {
             let (badge, dot) = if !bangla {
                 ("EN", palette.text_secondary)
@@ -761,7 +762,9 @@ impl gpui::Render for TopBarWindow {
             };
             Some(
                 div()
+                    .id("tb-context-pill")
                     .flex_shrink_0()
+                    .cursor_pointer()
                     .flex()
                     .items_center()
                     .gap_1()
@@ -769,6 +772,11 @@ impl gpui::Render for TopBarWindow {
                     .py_0p5()
                     .rounded_full()
                     .bg(palette.bg_elevated)
+                    .border_1()
+                    .border_color(gpui::rgba(0x00000000))
+                    .hover(|s| s.border_color(palette.accent))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(move |_, _, cx| st_pill_mode.update(cx, |s, cx| s.toggle_mode(cx)))
                     .child(div().w(px(5.)).h(px(5.)).rounded_full().bg(dot))
                     .child(
                         div()

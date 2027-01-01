@@ -263,6 +263,46 @@ pub fn render_general_tab(
         ),
     };
     let st_syl_font = state.clone();
+    let (fonts_missing, fonts_checking, fonts_installing) = {
+        let s = state.read(cx);
+        let missing = s.missing_font_ids().len();
+        let checking = s
+            .font_states
+            .iter()
+            .any(|st| matches!(st, SylotiFontInstallState::Checking));
+        let installing = s
+            .font_states
+            .iter()
+            .any(|st| matches!(st, SylotiFontInstallState::Installing));
+        (missing, checking, installing)
+    };
+    let (all_fonts_status, all_fonts_btn, all_fonts_primary) = if fonts_installing {
+        (
+            "Installing Bengali & Syloti fonts...",
+            "Installing...",
+            false,
+        )
+    } else if fonts_checking {
+        (
+            "Checking Bengali & Syloti fonts...",
+            "Repair All Fonts",
+            false,
+        )
+    } else if fonts_missing > 0 {
+        (
+            "Some recommended Bengali/Syloti fonts are missing.",
+            "Install Missing Fonts",
+            true,
+        )
+    } else {
+        (
+            "All 3 font families ready ✓ (Noto Bengali, Kalpurush, Syloti)",
+            "Repair All Fonts",
+            false,
+        )
+    };
+    let st_repair_all = state.clone();
+    let st_open_fonts = state.clone();
 
     let layouts_card = section_card(
         "Active Keyboard Layouts in Switcher",
@@ -372,7 +412,62 @@ pub fn render_general_tab(
                 })
             }
         },
-    ));
+    ))
+    .child(
+        div()
+            .w_full()
+            .pt_2()
+            .mt_1()
+            .border_t_1()
+            .border_color(palette.border)
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(if fonts_missing > 0 {
+                        palette.warning
+                    } else {
+                        palette.text_secondary
+                    })
+                    .child(if fonts_missing > 0 && !fonts_installing {
+                        format!("{fonts_missing} font file(s) missing — {all_fonts_status}")
+                    } else {
+                        all_fonts_status.to_owned()
+                    }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .child(action_button(
+                        "gen-repair-all-fonts",
+                        all_fonts_btn,
+                        all_fonts_primary,
+                        palette,
+                        move |_, _, cx| {
+                            st_repair_all.update(cx, |s, cx| s.install_or_repair_all_fonts(cx));
+                        },
+                    ))
+                    .child(action_button(
+                        "gen-open-font-studio",
+                        "Open Font Studio",
+                        false,
+                        palette,
+                        move |_, _, cx| {
+                            st_open_fonts.update(cx, |s, cx| {
+                                s.active_tab = SettingsTab::Interface;
+                                cx.notify();
+                            });
+                        },
+                    )),
+            ),
+    );
 
     let emoji_quick_card = section_card(
         "Emoji Picker & Smart Suggestions",

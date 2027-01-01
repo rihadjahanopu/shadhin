@@ -1,4 +1,11 @@
-use bangla_core::{LocaleVariant, OutputEncoding};
+use std::fs::OpenOptions;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use bangla_core::{
+    AppConfig, LocaleVariant, OutputEncoding, autocorrect_to_tsv, current_unix_secs,
+    expand_snippet_placeholders, user_words_to_tsv,
+};
 use gpui::{AnyElement, ClipboardItem, Entity, SharedString, Window, div, prelude::*, px};
 
 use crate::app_state::{AppState, open_about_dialog};
@@ -303,6 +310,92 @@ pub fn render_output_tab(
             )),
     );
 
+    let backup_card = {
+        let backup_payload = format_readonly_backup(draft);
+        let date_ymd = expand_snippet_placeholders("{date}", current_unix_secs());
+        let target_dir = default_downloads_dir(&st_read.config_dir);
+        let st_bkp_copy = state.clone();
+        let st_bkp_save = state.clone();
+        let payload_copy = backup_payload.clone();
+        let payload_save = backup_payload;
+        section_card(
+            "Read-Only Backup Export (Settings & Rules)",
+            Some(
+                "Saves a human-readable snapshot of settings.ini, AutoCorrect rules, and custom words without modifying your active config.",
+            ),
+            palette,
+        )
+        .child(
+            div()
+                .w_full()
+                .min_w_0()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(palette.text_secondary)
+                        .child(format!(
+                            "{} AutoCorrect rule(s) · {} custom word(s) · Never overwrites existing files.",
+                            draft.autocorrect_rules.len(),
+                            draft.user_words.len()
+                        )),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_2()
+                        .child(action_button(
+                            "out-backup-copy",
+                            "Copy Settings Backup",
+                            false,
+                            palette,
+                            move |_, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(
+                                    payload_copy.clone(),
+                                ));
+                                st_bkp_copy.update(cx, |s, cx| {
+                                    s.status_message = Some(
+                                        "Copied read-only settings backup to clipboard.".to_owned(),
+                                    );
+                                    cx.notify();
+                                });
+                            },
+                        ))
+                        .child(action_button(
+                            "out-backup-save",
+                            "Save Backup to Downloads",
+                            false,
+                            palette,
+                            move |_, _, cx| {
+                                let res =
+                                    save_unique_backup_file(&target_dir, &date_ymd, &payload_save);
+                                st_bkp_save.update(cx, |s, cx| {
+                                    match res {
+                                        Ok(path) => {
+                                            s.status_message = Some(format!(
+                                                "Saved backup to {}",
+                                                path.display()
+                                            ));
+                                        }
+                                        Err(err) => {
+                                            s.status_message =
+                                                Some(format!("Backup export failed: {err}"));
+                                        }
+                                    }
+                                    cx.notify();
+                                });
+                            },
+                        )),
+                ),
+        )
+    };
+
     div()
         .w_full()
         .min_w_0()
@@ -311,6 +404,108 @@ pub fn render_output_tab(
         .gap_4()
         .child(encoding_card)
         .child(converter_card)
+        .child(backup_card)
         .child(diag_card)
         .into_any_element()
+}
+
+/// Formats a read-only, human-readable snapshot of active settings and user word tables.
+pub fn format_readonly_backup(cfg: &AppConfig) -> String {
+    let date_ymd = expand_snippet_placeholders("{date}", current_unix_secs());
+    let mut out = String::with_capacity(2048);
+    out.push_str("# SHADHIN_BACKUP_EXPORT_V1 (read-only snapshot)\n");
+    out.push_str(&format!("exported_at={date_ymd}\n"));
+    out.push_str(&format!("app_version={}\n\n", env!("CARGO_PKG_VERSION")));
+    out.push_str("[settings.ini]\n");
+    out.push_str(&cfg.to_ini());
+    out.push_str("\n[autocorrect.tsv]\n");
+    out.push_str(&autocorrect_to_tsv(&cfg.autocorrect_rules));
+    out.push_str("\n[user_words.tsv]\n");
+    out.push_str(&user_words_to_tsv(&cfg.user_words));
+    out
+}
+
+fn default_downloads_dir(fallback: &Path) -> PathBuf {
+    #[cfg(target_os = "windows")]
+    let base = std::env::var_os("USERPROFILE").map(PathBuf::from);
+    #[cfg(not(target_os = "windows"))]
+    let base = std::env::var_os("HOME").map(PathBuf::from);
+
+    if let Some(dl) = base.map(|b| b.join("Downloads"))
+        && dl.is_dir()
+    {
+        return dl;
+    }
+    fallback.to_path_buf()
+}
+
+/// Writes `payload` to a unique `shadhin-backup-<date>.txt` file without ever overwriting.
+pub fn save_unique_backup_file(
+    dir: &Path,
+    date_ymd: &str,
+    payload: &str,
+) -> Result<PathBuf, String> {
+    let safe_date: String = date_ymd
+        .chars()
+        .filter(|c| c.is_ascii_digit() || *c == '-')
+        .take(16)
+        .collect();
+    let stem = if safe_date.is_empty() {
+        "export"
+    } else {
+        safe_date.as_str()
+    };
+    for idx in 1..=99u32 {
+        let name = if idx == 1 {
+            format!("shadhin-backup-{stem}.txt")
+        } else {
+            format!("shadhin-backup-{stem}-{idx}.txt")
+        };
+        let path = dir.join(name);
+        match OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(mut file) => {
+                file.write_all(payload.as_bytes())
+                    .map_err(|e| e.to_string())?;
+                return Ok(path);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    Err("Too many backup files exist for today; delete old exports first.".to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{format_readonly_backup, save_unique_backup_file};
+    use bangla_core::AppConfig;
+
+    #[test]
+    fn backup_export_contains_sections_and_never_overwrites() {
+        let mut cfg = AppConfig::default();
+        cfg.autocorrect_rules
+            .push(("brb".to_owned(), "এখনি আসছি".to_owned()));
+        cfg.user_words.push(("স্বাধীন".to_owned(), 500));
+        let txt = format_readonly_backup(&cfg);
+        assert!(txt.contains("SHADHIN_BACKUP_EXPORT_V1"));
+        assert!(txt.contains("[settings.ini]"));
+        assert!(txt.contains("[autocorrect.tsv]"));
+        assert!(txt.contains("এখনি আসছি"));
+        assert!(txt.contains("[user_words.tsv]"));
+        assert!(txt.contains("স্বাধীন"));
+
+        let dir = std::env::temp_dir().join(format!("shadhin_bkp_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::create_dir_all(&dir);
+        let p1 = save_unique_backup_file(&dir, "2027-01-01", &txt).expect("save 1");
+        let p2 = save_unique_backup_file(&dir, "2027-01-01", "second").expect("save 2");
+        assert_ne!(p1, p2);
+        assert!(
+            std::fs::read_to_string(&p1)
+                .expect("read 1")
+                .contains("স্বাধীন")
+        );
+        assert_eq!(std::fs::read_to_string(&p2).expect("read 2"), "second");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

@@ -33,6 +33,7 @@ use crate::self_update::{self, UpdateEvent, UpdateState};
 use crate::settings_window::SettingsWindow;
 use crate::toast::{TOAST_DURATION_MS, ToastPayload, ToastWindow};
 use crate::top_bar::{TopBarTooltipWindow, TopBarWindow};
+use crate::transcript_bubble::{BUBBLE_FLASH_MS, TranscriptBubbleWindow};
 use crate::utility_window::{
     OVERLAY_APP_ID, configure_floating_utility_window, sync_macos_activation_policy,
 };
@@ -370,6 +371,8 @@ pub struct AppState {
     font_probe_rx: Option<mpsc::Receiver<Vec<(FontId, FontStatus)>>>,
     syloti_font_probe_started: bool,
     pub toast_window: Option<WindowHandle<ToastWindow>>,
+    pub transcript_bubble_window: Option<WindowHandle<TranscriptBubbleWindow>>,
+    pub transcript_bubble_flash_until: Option<Instant>,
     pub toast_payload: Option<ToastPayload>,
     pub toast_expires_at: Option<Instant>,
     pub toast_seq: u64,
@@ -476,6 +479,8 @@ impl AppState {
             font_probe_rx: None,
             syloti_font_probe_started: false,
             toast_window: None,
+            transcript_bubble_window: None,
+            transcript_bubble_flash_until: None,
             toast_payload: None,
             toast_expires_at: None,
             toast_seq: 0,
@@ -1211,6 +1216,12 @@ impl AppState {
         self.voice_listening = false;
         self.voice_rms = 0.0;
         self.voice_partial.clear();
+        if !self.voice_last_commit.is_empty() || self.voice_abstain_hint.is_some() {
+            self.transcript_bubble_flash_until =
+                Some(Instant::now() + Duration::from_millis(BUBBLE_FLASH_MS));
+        } else {
+            self.transcript_bubble_flash_until = None;
+        }
         if clear_hint {
             self.voice_abstain_hint = None;
         }
@@ -1669,6 +1680,8 @@ impl AppState {
             || (self.saved.auto_apply_settings && self.is_dirty())
             || self.toast_window.is_some()
             || self.toast_expires_at.is_some()
+            || self.transcript_bubble_window.is_some()
+            || self.transcript_bubble_flash_until.is_some()
             || self.top_bar_pos_dirty
             || self.update_rx.is_some()
             || self.voice_load_rx.is_some()
@@ -1968,6 +1981,8 @@ impl AppState {
                     self.voice_partial.clear();
                     self.voice_abstain_hint = None;
                     self.voice_last_commit = text.clone();
+                    self.transcript_bubble_flash_until =
+                        Some(Instant::now() + Duration::from_millis(BUBBLE_FLASH_MS));
                     if let Some(ipc) = self.voice_ipc.as_mut() {
                         ipc.publish(
                             VoiceIpcOp::Commit,
@@ -1980,6 +1995,8 @@ impl AppState {
                 VoicePipelineEvent::Abstained { message_bn, .. } => {
                     self.voice_partial.clear();
                     self.voice_abstain_hint = Some(message_bn.clone());
+                    self.transcript_bubble_flash_until =
+                        Some(Instant::now() + Duration::from_millis(BUBBLE_FLASH_MS));
                     if let Some(ipc) = self.voice_ipc.as_mut() {
                         ipc.publish(VoiceIpcOp::ClearPreedit, 0, "", 0);
                     }

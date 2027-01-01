@@ -15,6 +15,7 @@ mod tabs;
 mod text_field;
 mod toast;
 mod top_bar;
+mod transcript_bubble;
 mod ui_widgets;
 mod utility_window;
 mod welcome_wizard;
@@ -298,6 +299,7 @@ fn main() {
                             st.pump_voice_tick(cx)
                         });
                         toast::sync_toast_window(&state_poll, app);
+                        transcript_bubble::sync_transcript_bubble(&state_poll, app);
                         for cmd in ui_cmds {
                             match cmd {
                                 VoiceInboundCommand::ToggleTopBar => {
