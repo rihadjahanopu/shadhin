@@ -53,7 +53,7 @@ final class BanglaInputController: IMKInputController {
             BanglaSessionPool.shared.sendHostCommand(hostCmd)
             return true
         }
-        session.lastVoiceUtf16Len = 0
+        session.lastVoiceText = ""
         guard let result = session.bridge.processKey(banglaEvent) else {
             return false
         }
@@ -179,18 +179,60 @@ final class BanglaInputController: IMKInputController {
             )
             if !ev.text.isEmpty {
                 textInput.insertText(ev.text, replacementRange: NSRange(location: NSNotFound, length: 0))
-                session.lastVoiceUtf16Len = ev.text.utf16.count
+                session.lastVoiceText = ev.text
             }
         } else if ev.op == UInt8(BANGLA_VOICE_UNDO_LAST.rawValue) {
-            let n = session.lastVoiceUtf16Len
-            session.lastVoiceUtf16Len = 0
-            if n > 0 {
-                let sel = textInput.selectedRange()
-                if sel.location != NSNotFound && sel.location >= n {
-                    let undoRange = NSRange(location: sel.location - n, length: n)
-                    textInput.insertText("", replacementRange: undoRange)
+            let n = session.lastVoiceText.utf16.count
+            session.lastVoiceText = ""
+            self.deleteVoiceSuffix(utf16Count: n, textInput: textInput)
+        } else if ev.op == UInt8(BANGLA_VOICE_DELETE_PREV_WORD.rawValue) {
+            textInput.setMarkedText(
+                "",
+                selectionRange: NSRange(location: 0, length: 0),
+                replacementRange: NSRange(location: NSNotFound, length: 0)
+            )
+            let text = session.lastVoiceText
+            if !text.isEmpty {
+                var endIdx = text.endIndex
+                while endIdx > text.startIndex {
+                    let prev = text.index(before: endIdx)
+                    if text[prev] == " " {
+                        endIdx = prev
+                    } else {
+                        break
+                    }
                 }
+                let cutIdx = text[..<endIdx]
+                    .lastIndex(where: { $0 == " " || $0 == "\t" || $0.isNewline })
+                    .map { text.index(after: $0) } ?? text.startIndex
+                let delUtf16 = text[cutIdx...].utf16.count
+                session.lastVoiceText = String(text[..<cutIdx])
+                self.deleteVoiceSuffix(utf16Count: delUtf16, textInput: textInput)
             }
+        } else if ev.op == UInt8(BANGLA_VOICE_DELETE_LINE.rawValue) {
+            textInput.setMarkedText(
+                "",
+                selectionRange: NSRange(location: 0, length: 0),
+                replacementRange: NSRange(location: NSNotFound, length: 0)
+            )
+            let text = session.lastVoiceText
+            if !text.isEmpty {
+                let cutIdx = text
+                    .lastIndex(where: { $0.isNewline })
+                    .map { text.index(after: $0) } ?? text.startIndex
+                let delUtf16 = text[cutIdx...].utf16.count
+                session.lastVoiceText = String(text[..<cutIdx])
+                self.deleteVoiceSuffix(utf16Count: delUtf16, textInput: textInput)
+            }
+        }
+    }
+
+    private func deleteVoiceSuffix(utf16Count: Int, textInput: IMKTextInput) {
+        guard utf16Count > 0 else { return }
+        let sel = textInput.selectedRange()
+        if sel.location != NSNotFound && sel.location >= utf16Count {
+            let undoRange = NSRange(location: sel.location - utf16Count, length: utf16Count)
+            textInput.insertText("", replacementRange: undoRange)
         }
     }
 

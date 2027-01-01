@@ -1168,4 +1168,48 @@ mod tests {
 
         unsafe { bangla_engine_free(engine) };
     }
+
+    #[test]
+    fn ffi_header_matches_macos_copy_and_voice_ops() {
+        let core_header = include_bytes!("../include/bangla_core.h");
+        let macos_header = include_bytes!(
+            "../../../platforms/macos-imk/Sources/BanglaCBridge/include/bangla_core.h"
+        );
+        assert_eq!(
+            core_header.as_slice(),
+            macos_header.as_slice(),
+            "bangla_core.h drifted between core/bangla-ffi and platforms/macos-imk; run `make ffi-header-sync`"
+        );
+
+        let text = std::str::from_utf8(core_header).expect("bangla_core.h must be valid UTF-8");
+        for (name, val) in [
+            (
+                "BANGLA_VOICE_PREEDIT",
+                bangla_core::VoiceIpcOp::Preedit as u8,
+            ),
+            ("BANGLA_VOICE_COMMIT", bangla_core::VoiceIpcOp::Commit as u8),
+            (
+                "BANGLA_VOICE_CLEAR_PREEDIT",
+                bangla_core::VoiceIpcOp::ClearPreedit as u8,
+            ),
+            (
+                "BANGLA_VOICE_UNDO_LAST",
+                bangla_core::VoiceIpcOp::UndoLast as u8,
+            ),
+            (
+                "BANGLA_VOICE_DELETE_PREV_WORD",
+                bangla_core::VoiceIpcOp::DeletePrevWord as u8,
+            ),
+            (
+                "BANGLA_VOICE_DELETE_LINE",
+                bangla_core::VoiceIpcOp::DeleteLine as u8,
+            ),
+        ] {
+            let needle = format!("{name} = {val}");
+            assert!(
+                text.contains(&needle),
+                "core/bangla-ffi/include/bangla_core.h missing `{needle}`"
+            );
+        }
+    }
 }

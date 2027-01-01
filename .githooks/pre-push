@@ -9,5 +9,17 @@ fi
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && git rev-parse --show-toplevel 2>/dev/null)" || exit 1
 cd "$REPO_ROOT"
 
-make check
-make test-core
+if command -v make >/dev/null 2>&1; then
+  make check
+  make test-core
+else
+  py="python3"
+  command -v "$py" >/dev/null 2>&1 || py="python"
+  "$py" -c 'import pathlib, sys; a, b = pathlib.Path(sys.argv[1]).read_bytes(), pathlib.Path(sys.argv[2]).read_bytes(); sys.exit(0 if a == b else 1)' \
+    "core/bangla-ffi/include/bangla_core.h" \
+    "platforms/macos-imk/Sources/BanglaCBridge/include/bangla_core.h" || {
+      echo "[pre-push] FFI header mismatch: sync core/bangla-ffi/include/bangla_core.h -> platforms/macos-imk/Sources/BanglaCBridge/include/bangla_core.h" >&2
+      exit 1
+    }
+  cargo test -p bangla-core -p bangla-dict-builder -p bangla-ffi --all-targets
+fi

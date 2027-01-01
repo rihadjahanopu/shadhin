@@ -49,7 +49,7 @@ for file in "${STAGED_FILES[@]}"; do
 
   case "$file" in
     *.rs) HAS_RUST=true ;;
-    core/bangla-ffi/include/bangla_core.h|platforms/macos-imk/Sources/BanglaCBridge/include/bangla_core.h)
+    core/bangla-ffi/*|core/bangla-core/src/voice_ipc.rs|platforms/macos-imk/Sources/BanglaCBridge/include/bangla_core.h)
       HAS_FFI_HEADER=true
       ;;
     Cargo.toml|*/Cargo.toml|Cargo.lock)
@@ -60,6 +60,27 @@ for file in "${STAGED_FILES[@]}"; do
       ;;
   esac
 done
+
+check_ffi_header_parity() {
+  local src="core/bangla-ffi/include/bangla_core.h"
+  local dst="platforms/macos-imk/Sources/BanglaCBridge/include/bangla_core.h"
+  if command -v make >/dev/null 2>&1; then
+    make ffi-header-check
+  elif command -v cmp >/dev/null 2>&1; then
+    if ! cmp -s "$src" "$dst"; then
+      echo "[pre-commit] FFI header mismatch: $src != $dst (copy $src -> $dst)" >&2
+      diff -u "$src" "$dst" || true
+      exit 1
+    fi
+  else
+    local py="python3"
+    command -v "$py" >/dev/null 2>&1 || py="python"
+    "$py" -c 'import pathlib, sys; a, b = pathlib.Path(sys.argv[1]).read_bytes(), pathlib.Path(sys.argv[2]).read_bytes(); sys.exit(0 if a == b else 1)' "$src" "$dst" || {
+      echo "[pre-commit] FFI header mismatch: $src != $dst (copy $src -> $dst)" >&2
+      exit 1
+    }
+  fi
+}
 
 if [[ "${SHADHIN_SKIP_RUST:-0}" != "1" && "$HAS_RUST" == "true" ]] && command -v rustfmt >/dev/null 2>&1; then
   for file in "${STAGED_FILES[@]}"; do
@@ -75,15 +96,23 @@ if [[ "${SHADHIN_SKIP_RUST:-0}" != "1" && "$HAS_RUST" == "true" ]] && command -v
       rustfmt --edition "$ed" --check "$file"
     fi
   done
-  make safety-audit
+  if command -v make >/dev/null 2>&1; then
+    make safety-audit
+  fi
 fi
 
 if [[ "$HAS_FFI_HEADER" == "true" ]]; then
-  make ffi-header-check
+  check_ffi_header_parity
 fi
 
 if [[ "$HAS_CARGO_MANIFEST" == "true" ]]; then
-  make license-audit
+  if command -v make >/dev/null 2>&1; then
+    make license-audit
+  else
+    py="python3"
+    command -v "$py" >/dev/null 2>&1 || py="python"
+    cargo metadata --format-version=1 | "$py" scripts/audit_licenses.py
+  fi
 fi
 
 if [[ "$HAS_SH" == "true" ]] && command -v shellcheck >/dev/null 2>&1; then

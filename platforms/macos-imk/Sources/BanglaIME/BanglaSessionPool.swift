@@ -8,7 +8,7 @@ final class BanglaSession {
     let bridge = EngineBridge()
     var lastClientAddress: UInt = 0
     var activePreedit: String = ""
-    var lastVoiceUtf16Len: Int = 0
+    var lastVoiceText: String = ""
 }
 
 /// Address-keyed `@MainActor` session pool mitigating `IMKServer` controller reuse leaks.
@@ -73,7 +73,7 @@ final class BanglaSessionPool {
             // Client proxy switched unexpectedly without commit/deactivate: discard stale preedit cleanly.
             _ = session.bridge.reset()
             session.activePreedit = ""
-            session.lastVoiceUtf16Len = 0
+            session.lastVoiceText = ""
             CandidatePanel.shared.hide()
         }
         if newClientAddr != 0 {
