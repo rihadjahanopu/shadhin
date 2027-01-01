@@ -44,10 +44,10 @@ pub static SEARCH_INDEX: &[SearchEntry] = &[
         keywords: "auto apply live reload sync save অটো অ্যাপ্লাই",
     },
     SearchEntry {
-        tab: SettingsTab::General,
+        tab: SettingsTab::Updates,
         label_en: "Updates & Version",
         label_bn: "আপডেট ও ভার্সন",
-        keywords: "update version download release আপডেট ভার্সন",
+        keywords: "update version download release progress আপডেট ভার্সন",
     },
     SearchEntry {
         tab: SettingsTab::General,

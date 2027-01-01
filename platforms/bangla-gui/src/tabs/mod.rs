@@ -8,4 +8,5 @@ pub mod interface;
 pub mod output;
 pub mod phonetic;
 pub mod tools;
+pub mod updates;
 pub mod voice;

@@ -62,6 +62,7 @@ pub enum SettingsTab {
     Tools,
     Voice,
     GlobalOutput,
+    Updates,
 }
 
 impl SettingsTab {
@@ -78,6 +79,7 @@ impl SettingsTab {
         Self::Tools,
         Self::Voice,
         Self::GlobalOutput,
+        Self::Updates,
     ];
 
     pub fn short_badge(self) -> &'static str {
@@ -93,6 +95,7 @@ impl SettingsTab {
             Self::Tools => "tools",
             Self::Voice => "voice",
             Self::GlobalOutput => "output",
+            Self::Updates => "updates",
         }
     }
 }
@@ -711,7 +714,23 @@ impl AppState {
         match &self.update_state {
             UpdateState::Checking { .. } => "Checking for Updates...".to_owned(),
             UpdateState::Available(u) => format!("Update v{} Available...", u.version),
-            UpdateState::Downloading { update } => format!("Downloading v{}...", update.version),
+            UpdateState::Downloading {
+                update,
+                progress,
+                verifying,
+            } => {
+                if *verifying {
+                    format!("Verifying v{} (SHA-256)...", update.version)
+                } else if let Some(p) = progress
+                    && let Some(t) = p.total
+                    && t > 0
+                {
+                    let pct = ((p.downloaded.min(t) as f32 / t as f32) * 100.0).round() as u32;
+                    format!("Downloading v{} ({pct}%)...", update.version)
+                } else {
+                    format!("Downloading v{}...", update.version)
+                }
+            }
             UpdateState::ReadyToRestart { update, .. } => {
                 format!("Restart to Update (v{})", update.version)
             }
@@ -751,6 +770,12 @@ impl AppState {
         ));
         self.update_state = UpdateState::Downloading {
             update: update.clone(),
+            progress: Some(self_update::UpdateDownloadProgress {
+                downloaded: 0,
+                total: None,
+                started_at: Instant::now(),
+            }),
+            verifying: false,
         };
         self.sync_tray();
         self_update::spawn_download(update, tx);
@@ -795,73 +820,114 @@ impl AppState {
     }
 
     pub fn pump_update_events(&mut self, cx: &mut Context<Self>) {
-        let event = if let Some(rx) = self.update_rx.as_ref() {
-            match rx.try_recv() {
-                Ok(ev) => Some(Ok(ev)),
-                Err(mpsc::TryRecvError::Disconnected) => Some(Err(())),
-                Err(mpsc::TryRecvError::Empty) => None,
+        let mut drained = Vec::new();
+        let mut disconnected = false;
+        if let Some(rx) = self.update_rx.as_ref() {
+            loop {
+                match rx.try_recv() {
+                    Ok(ev) => drained.push(ev),
+                    Err(mpsc::TryRecvError::Empty) => break,
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        disconnected = true;
+                        break;
+                    }
+                }
             }
         } else {
-            None
-        };
-        let Some(event) = event else {
             return;
-        };
-        self.update_rx = None;
-        match event {
-            Ok(UpdateEvent::CheckFinished(next_state)) => {
-                match &next_state {
-                    UpdateState::Available(u) => {
-                        self.update_banner_dismissed = false;
-                        self.status_message = Some(format!(
-                            "Update available: Shadhin v{} (current v{}).",
-                            u.version,
-                            env!("CARGO_PKG_VERSION")
-                        ));
+        }
+        if drained.is_empty() && !disconnected {
+            return;
+        }
+        let mut finished = false;
+        for event in drained {
+            match event {
+                UpdateEvent::CheckFinished(next_state) => {
+                    finished = true;
+                    match &next_state {
+                        UpdateState::Available(u) => {
+                            self.update_banner_dismissed = false;
+                            self.status_message = Some(format!(
+                                "Update available: Shadhin v{} (current v{}).",
+                                u.version,
+                                env!("CARGO_PKG_VERSION")
+                            ));
+                        }
+                        UpdateState::UpToDate {
+                            checked_version,
+                            manual: true,
+                        } => {
+                            self.status_message =
+                                Some(format!("Shadhin is up to date (v{checked_version})."));
+                        }
+                        UpdateState::Error {
+                            message,
+                            manual: true,
+                        } => {
+                            self.update_banner_dismissed = false;
+                            self.status_message = Some(message.clone());
+                        }
+                        _ => {}
                     }
-                    UpdateState::UpToDate {
-                        checked_version,
-                        manual: true,
-                    } => {
-                        self.status_message =
-                            Some(format!("Shadhin is up to date (v{checked_version})."));
-                    }
-                    UpdateState::Error {
-                        message,
-                        manual: true,
-                    } => {
-                        self.update_banner_dismissed = false;
-                        self.status_message = Some(message.clone());
-                    }
-                    _ => {}
+                    self.update_state = next_state;
                 }
-                self.update_state = next_state;
+                UpdateEvent::DownloadProgress { downloaded, total } => {
+                    if let UpdateState::Downloading {
+                        progress,
+                        verifying,
+                        ..
+                    } = &mut self.update_state
+                    {
+                        let started_at = progress
+                            .as_ref()
+                            .map_or_else(Instant::now, |p| p.started_at);
+                        *progress = Some(self_update::UpdateDownloadProgress {
+                            downloaded,
+                            total,
+                            started_at,
+                        });
+                        *verifying = false;
+                    }
+                }
+                UpdateEvent::DownloadVerifying => {
+                    if let UpdateState::Downloading { verifying, .. } = &mut self.update_state {
+                        *verifying = true;
+                        self.status_message =
+                            Some("Verifying downloaded update (SHA-256)...".to_owned());
+                    }
+                }
+                UpdateEvent::DownloadFinished(Ok((update, artifact_path))) => {
+                    finished = true;
+                    self.update_banner_dismissed = false;
+                    self.status_message = Some(format!(
+                        "Shadhin v{} verified (SHA-256) and ready to install.",
+                        update.version
+                    ));
+                    self.update_state = UpdateState::ReadyToRestart {
+                        update,
+                        artifact_path,
+                    };
+                }
+                UpdateEvent::DownloadFinished(Err(err)) => {
+                    finished = true;
+                    self.update_banner_dismissed = false;
+                    self.status_message = Some(err.clone());
+                    self.update_state = UpdateState::Error {
+                        message: err,
+                        manual: true,
+                    };
+                }
             }
-            Ok(UpdateEvent::DownloadFinished(Ok((update, artifact_path)))) => {
-                self.update_banner_dismissed = false;
-                self.status_message = Some(format!(
-                    "Shadhin v{} verified (SHA-256) and ready to install.",
-                    update.version
-                ));
-                self.update_state = UpdateState::ReadyToRestart {
-                    update,
-                    artifact_path,
-                };
-            }
-            Ok(UpdateEvent::DownloadFinished(Err(err))) => {
-                self.update_banner_dismissed = false;
-                self.status_message = Some(err.clone());
-                self.update_state = UpdateState::Error {
-                    message: err,
-                    manual: true,
-                };
-            }
-            Err(()) => {
-                self.update_state = UpdateState::Error {
-                    message: "Update task stopped unexpectedly.".to_owned(),
-                    manual: true,
-                };
-            }
+        }
+        if !finished && disconnected {
+            finished = true;
+            self.update_state = UpdateState::Error {
+                message: "Update task stopped unexpectedly.".to_owned(),
+                manual: true,
+            };
+        }
+        if finished {
+            self.update_rx = None;
         }
         self.sync_tray();
         cx.notify();
@@ -2621,7 +2687,7 @@ pub fn handle_tray_actions(state: &Entity<AppState>, actions: Vec<TrayAction>, c
                         cx.notify();
                     }
                 });
-                open_or_focus_settings(state, Some(SettingsTab::General), cx);
+                open_or_focus_settings(state, Some(SettingsTab::Updates), cx);
             }
             TrayAction::ExitApp => cx.quit(),
         }

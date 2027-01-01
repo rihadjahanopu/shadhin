@@ -328,6 +328,7 @@ impl SettingsWindow {
                     cx,
                 )
             }
+            SettingsTab::Updates => tabs::updates::render_updates_tab(&self.state, &palette, cx),
         }
     }
 }
@@ -378,9 +379,10 @@ impl gpui::Render for SettingsWindow {
             let st = self.state.read(cx);
             (st.update_state.clone(), st.update_banner_dismissed)
         };
-        let update_available_ver = match &update_state {
-            UpdateState::Available(u) => Some(u.version.clone()),
-            _ => None,
+        let (update_available_ver, update_badge_active) = match &update_state {
+            UpdateState::Available(u) => (Some(u.version.clone()), true),
+            UpdateState::Downloading { .. } | UpdateState::ReadyToRestart { .. } => (None, true),
+            _ => (None, false),
         };
         let update_banner: Option<AnyElement> = match update_state {
             UpdateState::Available(u) if !update_dismissed => {
@@ -446,23 +448,66 @@ impl gpui::Render for SettingsWindow {
                         .into_any_element(),
                 )
             }
-            UpdateState::Downloading { update } => Some(
-                div()
-                    .w_full()
-                    .px_4()
-                    .py_2()
-                    .bg(palette.accent_soft)
-                    .border_b_1()
-                    .border_color(palette.accent)
-                    .text_xs()
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(palette.text_primary)
-                    .child(format!(
-                        "Downloading & verifying {} (SHA-256)...",
-                        update.asset_name
-                    ))
-                    .into_any_element(),
-            ),
+            UpdateState::Downloading {
+                update,
+                progress,
+                verifying,
+            } => {
+                let (dl, tot) = progress
+                    .as_ref()
+                    .map_or((0, None), |p| (p.downloaded, p.total));
+                let pct = tabs::updates::compute_update_progress_pct(dl, tot, verifying, false);
+                let label = if verifying {
+                    format!("Verifying v{} (SHA-256)...", update.version)
+                } else if let Some(p) = progress {
+                    format!(
+                        "Downloading v{} ({:.0}%) — {}",
+                        update.version,
+                        pct,
+                        bangla_voice::pure_fetch::format_download_progress(
+                            p.downloaded,
+                            p.total,
+                            p.started_at.elapsed().as_secs_f32(),
+                        )
+                    )
+                } else {
+                    format!("Downloading {}...", update.asset_name)
+                };
+                Some(
+                    div()
+                        .w_full()
+                        .px_4()
+                        .py_2()
+                        .bg(palette.accent_soft)
+                        .border_b_1()
+                        .border_color(palette.accent)
+                        .flex()
+                        .flex_col()
+                        .gap_1p5()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(palette.text_primary)
+                                .child(label),
+                        )
+                        .child(
+                            div()
+                                .w_full()
+                                .h(px(4.))
+                                .rounded_full()
+                                .bg(palette.bg_elevated)
+                                .overflow_hidden()
+                                .child(
+                                    div()
+                                        .h_full()
+                                        .w(gpui::relative((pct / 100.0).clamp(0.04, 1.0)))
+                                        .bg(palette.accent),
+                                ),
+                        )
+                        .into_any_element(),
+                )
+            }
             UpdateState::ReadyToRestart { update, .. } => {
                 let st_apply = self.state.clone();
                 let btn_label = update.install_kind.action_button_label();
@@ -747,6 +792,16 @@ impl gpui::Render for SettingsWindow {
                                         .text_color(palette.text_secondary)
                                         .child("Offline"),
                                 )
+                            })
+                            .when(tab == SettingsTab::Updates && update_badge_active, |d| {
+                                d.child(
+                                    div()
+                                        .w(px(7.))
+                                        .h(px(7.))
+                                        .rounded_full()
+                                        .bg(palette.accent)
+                                        .flex_shrink_0(),
+                                )
                             }),
                     );
                 }
@@ -773,7 +828,7 @@ impl gpui::Render for SettingsWindow {
                     .text_color(palette.text_primary)
                     .on_click(move |_, _, cx| {
                         st_health.update(cx, |s, cx| {
-                            s.active_tab = SettingsTab::General;
+                            s.active_tab = SettingsTab::Updates;
                             cx.notify();
                         });
                     })

@@ -10,9 +10,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc::Sender;
 use std::thread;
+use std::time::Instant;
 
 use bangla_voice::pure_fetch::{
-    extract_tar_gz, fetch_url_to_file, fetch_url_to_string, resolve_redirect_location,
+    extract_tar_gz, fetch_url_to_file_with_progress, fetch_url_to_string, resolve_redirect_location,
 };
 use bangla_voice::updater::{
     DEFAULT_GITHUB_REPO, MAX_APP_UPDATE_BYTES, is_local_file_up_to_date, is_remote_version_newer,
@@ -60,7 +61,15 @@ pub struct AvailableUpdate {
     pub install_kind: UpdateInstallKind,
 }
 
-/// Live UI lifecycle state rendered by Settings banner, Top Bar dot, and Tray menu.
+/// Live byte-level download progress for an active app self-update transfer.
+#[derive(Debug, Clone)]
+pub struct UpdateDownloadProgress {
+    pub downloaded: u64,
+    pub total: Option<u64>,
+    pub started_at: Instant,
+}
+
+/// Live UI lifecycle state rendered by Updates tab, Settings banner, Top Bar dot, and Tray menu.
 #[derive(Debug, Clone)]
 pub enum UpdateState {
     Idle,
@@ -74,6 +83,8 @@ pub enum UpdateState {
     Available(AvailableUpdate),
     Downloading {
         update: AvailableUpdate,
+        progress: Option<UpdateDownloadProgress>,
+        verifying: bool,
     },
     ReadyToRestart {
         update: AvailableUpdate,
@@ -89,6 +100,8 @@ pub enum UpdateState {
 #[derive(Debug, Clone)]
 pub enum UpdateEvent {
     CheckFinished(UpdateState),
+    DownloadProgress { downloaded: u64, total: Option<u64> },
+    DownloadVerifying,
     DownloadFinished(Result<(AvailableUpdate, PathBuf), String>),
 }
 
@@ -309,21 +322,33 @@ fn run_check(current_version: &str, manual: bool) -> UpdateState {
 /// Spawns a non-blocking HTTPS download + strict SHA-256 & magic verification into temp storage.
 pub fn spawn_download(update: AvailableUpdate, tx: Sender<UpdateEvent>) {
     thread::spawn(move || {
-        let res = run_download(update);
+        let res = run_download(update, &tx);
         let _ = tx.send(UpdateEvent::DownloadFinished(res));
     });
 }
 
-fn run_download(update: AvailableUpdate) -> Result<(AvailableUpdate, PathBuf), String> {
+fn run_download(
+    update: AvailableUpdate,
+    tx: &Sender<UpdateEvent>,
+) -> Result<(AvailableUpdate, PathBuf), String> {
     let dir = update_temp_dir();
     fs::create_dir_all(&dir).map_err(|e| format!("Failed creating update temp folder: {e}"))?;
     let dest = dir.join(&update.asset_name);
     let _ = fs::remove_file(&dest);
 
     let url = latest_download_url(DEFAULT_GITHUB_REPO, &update.asset_name);
-    fetch_url_to_file(&url, &dest, MAX_APP_UPDATE_BYTES)
+    let mut last_sent = 0u64;
+    let mut on_progress = |downloaded: u64, total: Option<u64>| {
+        let complete = total.is_some_and(|t| t > 0 && downloaded >= t);
+        if complete || downloaded.saturating_sub(last_sent) >= 256 * 1024 {
+            last_sent = downloaded;
+            let _ = tx.send(UpdateEvent::DownloadProgress { downloaded, total });
+        }
+    };
+    fetch_url_to_file_with_progress(&url, &dest, MAX_APP_UPDATE_BYTES, &mut on_progress)
         .map_err(|e| format!("Download failed for `{}`: {e}", update.asset_name))?;
 
+    let _ = tx.send(UpdateEvent::DownloadVerifying);
     if let Err(err) = verify_file_sha256_and_magic(
         &dest,
         &update.sha256_manifest,

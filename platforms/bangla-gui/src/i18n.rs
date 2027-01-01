@@ -10,10 +10,17 @@ pub enum SettingsGroup {
     Typing,
     Smart,
     More,
+    Update,
 }
 
 impl SettingsGroup {
-    pub const ALL: &'static [Self] = &[Self::Core, Self::Typing, Self::Smart, Self::More];
+    pub const ALL: &'static [Self] = &[
+        Self::Core,
+        Self::Typing,
+        Self::Smart,
+        Self::More,
+        Self::Update,
+    ];
 
     pub fn tabs(self) -> &'static [SettingsTab] {
         match self {
@@ -31,6 +38,7 @@ impl SettingsGroup {
             ],
             Self::Smart => &[SettingsTab::Tools, SettingsTab::Voice],
             Self::More => &[SettingsTab::GlobalOutput],
+            Self::Update => &[SettingsTab::Updates],
         }
     }
 }
@@ -45,6 +53,8 @@ pub fn group_label(group: SettingsGroup, lang: UiLanguage) -> &'static str {
         (SettingsGroup::Smart, UiLanguage::Bengali) => "স্মার্ট",
         (SettingsGroup::More, UiLanguage::English) => "MORE",
         (SettingsGroup::More, UiLanguage::Bengali) => "আরও",
+        (SettingsGroup::Update, UiLanguage::English) => "UPDATE",
+        (SettingsGroup::Update, UiLanguage::Bengali) => "আপডেট",
     }
 }
 
@@ -72,6 +82,8 @@ pub fn tab_label(tab: SettingsTab, lang: UiLanguage) -> &'static str {
         (SettingsTab::Voice, UiLanguage::Bengali) => "ভয়েস টাইপিং",
         (SettingsTab::GlobalOutput, UiLanguage::English) => "Output & Converter",
         (SettingsTab::GlobalOutput, UiLanguage::Bengali) => "আউটপুট ও কনভার্টার",
+        (SettingsTab::Updates, UiLanguage::English) => "Updates",
+        (SettingsTab::Updates, UiLanguage::Bengali) => "আপডেট",
     }
 }
 

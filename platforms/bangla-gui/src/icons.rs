@@ -40,6 +40,8 @@ pub const CHEVRON_RIGHT: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewB
 
 pub const ROTATE_CCW: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>"#;
 
+pub const DOWNLOAD: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>"#;
+
 pub fn tab_icon(tab: SettingsTab) -> &'static str {
     match tab {
         SettingsTab::General => SLIDERS,
@@ -53,6 +55,7 @@ pub fn tab_icon(tab: SettingsTab) -> &'static str {
         SettingsTab::Tools => WRENCH,
         SettingsTab::Voice => MIC,
         SettingsTab::GlobalOutput => ARROW_LEFT_RIGHT,
+        SettingsTab::Updates => DOWNLOAD,
     }
 }
 
@@ -82,6 +85,7 @@ mod tests {
             CHEVRON_DOWN,
             CHEVRON_RIGHT,
             ROTATE_CCW,
+            DOWNLOAD,
         ];
         for svg in all {
             assert!(svg.starts_with("<svg "), "missing <svg> start");
