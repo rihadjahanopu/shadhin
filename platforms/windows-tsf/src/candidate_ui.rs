@@ -303,12 +303,13 @@ impl CandidateWindow {
         };
 
         let eff_dpi = (dpi * style.scale_pct) / 100;
-        let pad = ((6 * eff_dpi) / 96) as i32;
-        let row_h = ((26 * eff_dpi) / 96) as i32;
+        let pad = ((7 * eff_dpi) / 96) as i32;
+        // Generous row height keeps Bengali vowel signs (ু/ূ/ৃ/্য/ঁ) unclipped across 100–150% DPI.
+        let row_h = ((30 * eff_dpi) / 96) as i32;
         let header_h = if raw_buf.is_empty() {
             0
         } else {
-            ((18 * eff_dpi) / 96) as i32
+            ((20 * eff_dpi) / 96) as i32
         };
         let gap = ((4 * dpi) / 96) as i32;
 

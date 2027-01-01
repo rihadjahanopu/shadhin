@@ -2,9 +2,17 @@ use gpui::{AnyElement, Context, Entity, Focusable, SharedString, Window, div, pr
 use xgpui_shader::painted;
 
 use crate::app_state::{
-    AppState, SettingsTab, open_about_dialog, open_layout_viewer, toggle_top_bar_window,
+    AppState, SettingsTab, open_about_dialog, open_emoji_picker, open_layout_viewer,
+    toggle_top_bar_window,
 };
-use crate::i18n::{SettingsGroup, group_label, quick_test_label, search_placeholder, tab_label};
+use crate::command_palette::{
+    PaletteAction, filter_palette_items, render_command_palette_overlay, wrap_selection_index,
+};
+use crate::i18n::{
+    SettingsGroup, command_placeholder, command_trigger_label, footer_confirm_reset_label,
+    footer_done_label, footer_keep_label, footer_live_synced_label, footer_reset_label,
+    footer_revert_label, group_label, quick_test_label, tab_label,
+};
 use crate::icons;
 use crate::self_update::{UpdateState, open_url_in_browser};
 use crate::settings_search::search_settings;
@@ -13,6 +21,7 @@ use crate::text_field::{TextChanged, TextField, render_text_field};
 use crate::ui_widgets::{
     action_button, info_banner, shadhin_svg_logo, status_dot_pill, ui_icon,
 };
+use crate::welcome_wizard::render_welcome_wizard;
 use bangla_gui_support::gpu_surface::make_gpu_paint_dynamic;
 
 /// Footer action layout determined by `auto_apply_settings`.
@@ -34,6 +43,11 @@ pub fn footer_layout_mode(auto_apply_on: bool) -> FooterMode {
 pub struct SettingsWindow {
     state: Entity<AppState>,
     settings_search: Entity<TextField>,
+    palette_search: Entity<TextField>,
+    palette_open: bool,
+    palette_selected: usize,
+    welcome_open: bool,
+    welcome_step: u8,
     quick_test_input: Entity<TextField>,
     quick_test_open: bool,
     confirm_reset_defaults: bool,
@@ -63,12 +77,19 @@ pub struct SettingsWindow {
 impl SettingsWindow {
     pub fn new(state: Entity<AppState>, _window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
-        let (initial_font, initial_lang) = {
+        let (initial_font, initial_lang, show_welcome) = {
             let st = state.read(cx);
-            (st.draft.ui_font.clone(), st.draft.ui_language)
+            (
+                st.draft.ui_font.clone(),
+                st.draft.ui_language,
+                !st.saved.onboarding_done,
+            )
         };
-        let settings_search =
-            cx.new(|cx| TextField::new("", search_placeholder(initial_lang), cx));
+        let settings_search = cx.new(|cx| {
+            TextField::new("", command_trigger_label(initial_lang), cx)
+        });
+        let palette_search =
+            cx.new(|cx| TextField::new("", command_placeholder(initial_lang), cx));
         let quick_test_input = cx.new(|cx| {
             TextField::new("amar sOnar bangla", "Try typing Roman Bangla here…", cx)
         });
@@ -130,6 +151,12 @@ impl SettingsWindow {
         })
         .detach();
 
+        cx.subscribe(&palette_search, |this, _, _: &TextChanged, cx| {
+            this.palette_selected = 0;
+            cx.notify();
+        })
+        .detach();
+
         for watched in [
             &settings_search,
             &quick_test_input,
@@ -154,6 +181,11 @@ impl SettingsWindow {
         Self {
             state,
             settings_search,
+            palette_search,
+            palette_open: false,
+            palette_selected: 0,
+            welcome_open: show_welcome,
+            welcome_step: 0,
             quick_test_input,
             quick_test_open: false,
             confirm_reset_defaults: false,
@@ -1245,7 +1277,7 @@ impl gpui::Render for SettingsWindow {
         } else if let Some(msg) = status_msg.filter(|_| synced_recently) {
             msg
         } else if auto_apply_on {
-            "Live synced".to_owned()
+            footer_live_synced_label(ui_lang).to_owned()
         } else {
             "Saved".to_owned()
         };
@@ -1263,7 +1295,7 @@ impl gpui::Render for SettingsWindow {
             .when(!self.confirm_reset_defaults, |d| {
                 d.child(action_button(
                     "btn-defaults",
-                    "Reset Defaults",
+                    footer_reset_label(ui_lang),
                     false,
                     &palette,
                     cx.listener(|this, _, _, cx| {
@@ -1275,7 +1307,7 @@ impl gpui::Render for SettingsWindow {
             .when(self.confirm_reset_defaults, |d| {
                 d.child(action_button(
                     "btn-defaults-confirm",
-                    "Confirm Reset?",
+                    footer_confirm_reset_label(ui_lang),
                     true,
                     &palette,
                     cx.listener(move |this, _, _, cx| {
@@ -1286,7 +1318,7 @@ impl gpui::Render for SettingsWindow {
                 ))
                 .child(action_button(
                     "btn-defaults-keep",
-                    "Keep",
+                    footer_keep_label(ui_lang),
                     false,
                     &palette,
                     cx.listener(|this, _, _, cx| {
@@ -1321,7 +1353,7 @@ impl gpui::Render for SettingsWindow {
                 .when(has_session_changes, |d| {
                     d.child(action_button(
                         "btn-revert",
-                        "Revert",
+                        footer_revert_label(ui_lang),
                         false,
                         &palette,
                         move |_, _, cx| {
@@ -1331,7 +1363,7 @@ impl gpui::Render for SettingsWindow {
                 })
                 .child(action_button(
                     "btn-ok",
-                    "Done",
+                    footer_done_label(ui_lang),
                     true,
                     &palette,
                     move |_, window, cx| {
@@ -1396,18 +1428,129 @@ impl gpui::Render for SettingsWindow {
             .child(left_controls)
             .child(right_controls);
 
+        let palette_query = self.palette_search.read(cx).text().to_owned();
+        let palette_items = if self.palette_open {
+            filter_palette_items(&palette_query, ui_lang, 14)
+        } else {
+            Vec::new()
+        };
+        let palette_sel = if palette_items.is_empty() {
+            0
+        } else {
+            self.palette_selected.min(palette_items.len() - 1)
+        };
+        let palette_overlay = if self.palette_open {
+            let win_d = cx.entity();
+            let win_s = cx.entity();
+            let st_act = self.state.clone();
+            Some(render_command_palette_overlay(
+                &self.palette_search,
+                &palette_items,
+                palette_sel,
+                ui_lang,
+                &palette,
+                window,
+                cx,
+                move |_, cx| {
+                    win_d.update(cx, |this, cx| {
+                        this.palette_open = false;
+                        cx.notify();
+                    });
+                },
+                move |action, _, cx| {
+                    win_s.update(cx, |this, cx| {
+                        this.execute_palette_action(action, &st_act, cx);
+                    });
+                },
+            ))
+        } else {
+            None
+        };
+
+        let welcome_overlay = if self.welcome_open {
+            let win_step = cx.entity();
+            let win_fin = cx.entity();
+            let st_fin = self.state.clone();
+            Some(render_welcome_wizard(
+                &self.state,
+                self.welcome_step,
+                &palette,
+                window,
+                cx,
+                move |next_step, _, cx| {
+                    win_step.update(cx, |this, cx| {
+                        this.welcome_step = next_step.min(2);
+                        cx.notify();
+                    });
+                },
+                move |_, cx| {
+                    st_fin.update(cx, |s, cx| {
+                        s.draft.onboarding_done = true;
+                        s.saved.onboarding_done = true;
+                        s.apply_changes(cx);
+                    });
+                    win_fin.update(cx, |this, cx| {
+                        this.welcome_open = false;
+                        cx.notify();
+                    });
+                },
+            ))
+        } else {
+            None
+        };
+
+        let st_key_exec = self.state.clone();
+        let palette_items_for_enter = palette_items;
+        let palette_len = palette_items_for_enter.len();
         div()
             .id("settings-window-root")
+            .relative()
             .size_full()
             .bg(palette.bg_window)
             .text_color(palette.text_primary)
             .flex()
             .overflow_hidden()
-            .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
+            .on_key_down(cx.listener(move |this, ev: &gpui::KeyDownEvent, window, cx| {
                 let cmd = ev.keystroke.modifiers.control || ev.keystroke.modifiers.platform;
-                if cmd && (ev.keystroke.key == "k" || ev.keystroke.key == "f") {
+                let key = ev.keystroke.key.as_str();
+                if this.palette_open {
+                    match key {
+                        "escape" => {
+                            this.palette_open = false;
+                            cx.notify();
+                        }
+                        "down" => {
+                            this.palette_selected =
+                                wrap_selection_index(this.palette_selected, 1, palette_len);
+                            cx.notify();
+                        }
+                        "up" => {
+                            this.palette_selected =
+                                wrap_selection_index(this.palette_selected, -1, palette_len);
+                            cx.notify();
+                        }
+                        "enter" => {
+                            if let Some(item) = palette_items_for_enter.get(palette_sel) {
+                                this.execute_palette_action(item.action, &st_key_exec, cx);
+                            }
+                        }
+                        _ => {}
+                    }
+                    return;
+                }
+                if cmd && key == "k" {
+                    this.palette_open = true;
+                    this.palette_selected = 0;
+                    this.palette_search.update(cx, |f, cx| f.clear(cx));
+                    let fh = this.palette_search.read(cx).focus_handle(cx);
+                    window.focus(&fh, cx);
+                    cx.notify();
+                } else if cmd && key == "f" {
                     let fh = this.settings_search.read(cx).focus_handle(cx);
                     window.focus(&fh, cx);
+                    cx.notify();
+                } else if key == "escape" && this.welcome_open {
+                    this.welcome_open = false;
                     cx.notify();
                 }
             }))
@@ -1426,6 +1569,55 @@ impl gpui::Render for SettingsWindow {
                     .child(quick_test_drawer)
                     .child(footer),
             )
+            .when_some(palette_overlay, |el, ov| el.child(ov))
+            .when_some(welcome_overlay, |el, ov| el.child(ov))
+    }
+}
+
+impl SettingsWindow {
+    fn execute_palette_action(
+        &mut self,
+        action: PaletteAction,
+        state: &Entity<AppState>,
+        cx: &mut Context<Self>,
+    ) {
+        self.palette_open = false;
+        self.palette_search.update(cx, |f, cx| f.clear(cx));
+        match action {
+            PaletteAction::JumpTab(tab) => state.update(cx, |s, cx| {
+                s.active_tab = tab;
+                if tab == SettingsTab::Voice {
+                    s.on_voice_tab_opened();
+                }
+                cx.notify();
+            }),
+            PaletteAction::SetTheme(kind) => state.update(cx, |s, cx| {
+                s.draft.theme = kind;
+                cx.notify();
+            }),
+            PaletteAction::SetLayout(kind) => state.update(cx, |s, cx| {
+                s.set_layout_immediate(kind, cx);
+            }),
+            PaletteAction::ToggleMode => state.update(cx, |s, cx| s.toggle_mode(cx)),
+            PaletteAction::OpenLayoutViewer => open_layout_viewer(state, false, cx),
+            PaletteAction::OpenEmojiPicker => open_emoji_picker(state, cx),
+            PaletteAction::OpenAbout => open_about_dialog(state, cx),
+            PaletteAction::ToggleTopBar => toggle_top_bar_window(state, false, cx),
+            PaletteAction::ReplayWelcome => {
+                self.welcome_step = 0;
+                self.welcome_open = true;
+            }
+            PaletteAction::RunVoiceSelfEval => state.update(cx, |s, cx| {
+                s.active_tab = SettingsTab::Voice;
+                s.on_voice_tab_opened();
+                s.run_voice_self_eval(cx);
+            }),
+            PaletteAction::SetLanguage(lang) => state.update(cx, |s, cx| {
+                s.draft.ui_language = lang;
+                cx.notify();
+            }),
+        }
+        cx.notify();
     }
 }
 

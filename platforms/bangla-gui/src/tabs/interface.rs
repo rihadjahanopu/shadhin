@@ -18,27 +18,145 @@ pub fn render_interface_tab(
 ) -> AnyElement {
     let draft = &state.read(cx).draft;
 
-    let mut skin_chips = div().flex().flex_wrap().gap_2().pt_1();
+    let mut skin_grid = div().w_full().flex().flex_wrap().gap_2().pt_1();
     for &kind in ThemeKind::ALL {
         let active = draft.theme == kind;
+        let preview = if kind == ThemeKind::Custom {
+            ThemePalette::from_custom_hex(&draft.custom_accent_hex, &draft.custom_bg_hex)
+        } else {
+            ThemePalette::from_kind(kind)
+        };
         let st = state.clone();
-        skin_chips = skin_chips.child(pill_chip(
-            format!("theme-{}", kind.as_str()),
-            kind.label(),
-            active,
-            palette,
-            move |_, _, cx| {
-                st.update(cx, |s, cx| {
-                    s.draft.theme = kind;
-                    cx.notify();
-                });
-            },
-        ));
+        skin_grid = skin_grid.child(
+            div()
+                .id(format!("theme-{}", kind.as_str()))
+                .w(px(142.))
+                .p_2()
+                .rounded_lg()
+                .cursor_pointer()
+                .flex()
+                .flex_col()
+                .gap_1p5()
+                .bg(preview.bg_window)
+                .border_1()
+                .border_color(if active {
+                    palette.accent
+                } else {
+                    palette.border
+                })
+                .hover(|s| s.border_color(palette.accent))
+                .on_click(move |_, _, cx| {
+                    st.update(cx, |s, cx| {
+                        s.draft.theme = kind;
+                        cx.notify();
+                    });
+                })
+                .child(
+                    div()
+                        .w_full()
+                        .h(px(40.))
+                        .rounded_md()
+                        .bg(preview.bg_surface)
+                        .border_1()
+                        .border_color(preview.border)
+                        .overflow_hidden()
+                        .flex()
+                        .child(
+                            div()
+                                .w(px(28.))
+                                .h_full()
+                                .bg(preview.bg_sidebar)
+                                .border_r_1()
+                                .border_color(preview.border)
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .p_1()
+                                .child(div().w_full().h(px(5.)).rounded_sm().bg(preview.accent))
+                                .child(div().w_full().h(px(4.)).rounded_sm().bg(preview.bg_elevated))
+                                .child(div().w_full().h(px(4.)).rounded_sm().bg(preview.bg_elevated)),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .h_full()
+                                .p_1p5()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    div()
+                                        .w(px(24.))
+                                        .h(px(11.))
+                                        .rounded_full()
+                                        .bg(preview.accent)
+                                        .flex()
+                                        .items_center()
+                                        .justify_end()
+                                        .px(px(2.))
+                                        .child(
+                                            div()
+                                                .w(px(7.))
+                                                .h(px(7.))
+                                                .rounded_full()
+                                                .bg(preview.text_on_accent),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .w(px(22.))
+                                        .h(px(22.))
+                                        .rounded_sm()
+                                        .bg(preview.bg_keycap)
+                                        .border_1()
+                                        .border_color(preview.border)
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .text_xs()
+                                        .font_weight(gpui::FontWeight::BOLD)
+                                        .text_color(preview.text_primary)
+                                        .child("ক"),
+                                ),
+                        ),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_1()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(if active {
+                                    gpui::FontWeight::SEMIBOLD
+                                } else {
+                                    gpui::FontWeight::NORMAL
+                                })
+                                .text_color(preview.text_primary)
+                                .whitespace_nowrap()
+                                .overflow_hidden()
+                                .child(kind.label()),
+                        )
+                        .when(active, |d| {
+                            d.child(
+                                div()
+                                    .w(px(7.))
+                                    .h(px(7.))
+                                    .rounded_full()
+                                    .bg(palette.accent)
+                                    .flex_shrink_0(),
+                            )
+                        }),
+                ),
+        );
     }
 
     let theme_card = section_card(
-        "Modern Interface Skin, Custom Color Builder & Transparency",
-        Some("GPU-accelerated frosted themes, custom accent/background colors, and Top Bar opacity controls."),
+        "Appearance, Theme Previews & Transparency",
+        Some("Compare live miniature theme previews, customize colors, and adjust Top Bar opacity."),
         palette,
     )
     .child(
@@ -46,8 +164,8 @@ pub fn render_interface_tab(
             .flex()
             .flex_col()
             .gap_1p5()
-            .child(div().text_xs().text_color(palette.text_secondary).child("Active Skin / Palette Preset"))
-            .child(skin_chips),
+            .child(div().text_xs().text_color(palette.text_secondary).child("Visual Theme Presets"))
+            .child(skin_grid),
     )
     .child({
         let accent_swatches = [
@@ -466,7 +584,7 @@ pub fn render_interface_tab(
         "Noto Sans Bengali",
         "Regular + Bold · Recommended UI/Editor · 399 KB · SIL OFL 1.1",
         "Noto Sans Bengali".into(),
-        "রাব্বি · যুক্তবর্ণ · ১২৩৪",
+        "আমার সোনার বাংলা — যুক্তাক্ষর, ক্ষ, জ্ঞ, রাব্বি · ১২৩৪",
         true,
         noto_status,
         noto_btn,
@@ -479,7 +597,7 @@ pub fn render_interface_tab(
         "Kalpurush",
         "Classic Serif · Documents · 307 KB · SIL OFL 1.0/1.1",
         "Kalpurush".into(),
-        "আমার সোনার বাংলা · রাব্বি",
+        "আমার সোনার বাংলা — যুক্তাক্ষর, ক্ষ, জ্ঞ, রাব্বি · ১২৩৪",
         false,
         kalp_status,
         kalp_btn,
@@ -492,7 +610,7 @@ pub fn render_interface_tab(
         "Noto Sans Syloti Nagri",
         "Syloti Nagri · U+A800-A82C · 66 KB · SIL OFL 1.1",
         syl_font_family,
-        "ꠍꠤꠟꠐꠤ ꠘꠣꠉꠞꠤ · ০১২৩",
+        "ꠍꠤꠟꠐꠤ ꠘꠣꠉꠞꠤ · ꠇꠈꠉꠊ · ০১২৩",
         false,
         syl_status,
         syl_btn,

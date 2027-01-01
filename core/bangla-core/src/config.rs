@@ -620,6 +620,7 @@ pub struct AppConfig {
     pub start_bangla_mode: bool,
     pub run_at_startup: bool,
     pub show_splash: bool,
+    pub onboarding_done: bool,
     pub check_for_updates: bool,
     pub start_in_tray: bool,
     pub track_mode_per_window: bool,
@@ -681,6 +682,7 @@ impl Default for AppConfig {
             start_bangla_mode: false,
             run_at_startup: false,
             show_splash: false,
+            onboarding_done: false,
             check_for_updates: false,
             start_in_tray: false,
             track_mode_per_window: false,
@@ -760,6 +762,7 @@ impl AppConfig {
         out.push_str(&format!("start_bangla_mode={}\n", self.start_bangla_mode));
         out.push_str(&format!("run_at_startup={}\n", self.run_at_startup));
         out.push_str(&format!("show_splash={}\n", self.show_splash));
+        out.push_str(&format!("onboarding_done={}\n", self.onboarding_done));
         out.push_str(&format!("check_for_updates={}\n", self.check_for_updates));
         out.push_str(&format!("start_in_tray={}\n", self.start_in_tray));
         out.push_str(&format!(
@@ -1021,6 +1024,8 @@ impl AppConfig {
         if raw.len() > MAX_CONFIG_BYTES {
             return cfg;
         }
+        let mut saw_any_key = false;
+        let mut saw_onboarding = false;
         for line in raw.lines() {
             let trimmed = line.trim();
             if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with(';') {
@@ -1029,6 +1034,7 @@ impl AppConfig {
             let Some((k, v)) = trimmed.split_once('=') else {
                 continue;
             };
+            saw_any_key = true;
             let key = k.trim();
             let val = v.trim();
             match key {
@@ -1046,6 +1052,10 @@ impl AppConfig {
                 }
                 "run_at_startup" => cfg.run_at_startup = parse_bool(val, cfg.run_at_startup),
                 "show_splash" => cfg.show_splash = parse_bool(val, cfg.show_splash),
+                "onboarding_done" => {
+                    saw_onboarding = true;
+                    cfg.onboarding_done = parse_bool(val, cfg.onboarding_done);
+                }
                 "check_for_updates" => {
                     cfg.check_for_updates = parse_bool(val, cfg.check_for_updates)
                 }
@@ -1292,6 +1302,9 @@ impl AppConfig {
                 }
                 _ => {}
             }
+        }
+        if saw_any_key && !saw_onboarding {
+            cfg.onboarding_done = true;
         }
         cfg
     }

@@ -75,16 +75,65 @@ pub fn tab_label(tab: SettingsTab, lang: UiLanguage) -> &'static str {
     }
 }
 
-pub fn search_placeholder(lang: UiLanguage) -> &'static str {
-    match lang {
-        UiLanguage::English => "Search settings… (Ctrl+K)",
-        UiLanguage::Bengali => "সেটিংস খুঁজুন… (Ctrl+K)",
-    }
-}
-
 pub fn quick_test_label(lang: UiLanguage) -> &'static str {
     match lang {
         UiLanguage::English => "Quick Type Test",
         UiLanguage::Bengali => "দ্রুত টাইপ টেস্ট",
+    }
+}
+
+pub fn footer_reset_label(lang: UiLanguage) -> &'static str {
+    match lang {
+        UiLanguage::English => "Reset Defaults",
+        UiLanguage::Bengali => "ডিফল্ট রিসেট",
+    }
+}
+
+pub fn footer_confirm_reset_label(lang: UiLanguage) -> &'static str {
+    match lang {
+        UiLanguage::English => "Confirm Reset?",
+        UiLanguage::Bengali => "নিশ্চিত রিসেট?",
+    }
+}
+
+pub fn footer_keep_label(lang: UiLanguage) -> &'static str {
+    match lang {
+        UiLanguage::English => "Keep",
+        UiLanguage::Bengali => "রাখুন",
+    }
+}
+
+pub fn footer_done_label(lang: UiLanguage) -> &'static str {
+    match lang {
+        UiLanguage::English => "Done",
+        UiLanguage::Bengali => "সম্পন্ন",
+    }
+}
+
+pub fn footer_revert_label(lang: UiLanguage) -> &'static str {
+    match lang {
+        UiLanguage::English => "Revert",
+        UiLanguage::Bengali => "আগের অবস্থায়",
+    }
+}
+
+pub fn footer_live_synced_label(lang: UiLanguage) -> &'static str {
+    match lang {
+        UiLanguage::English => "Live synced",
+        UiLanguage::Bengali => "লাইভ সিঙ্কড",
+    }
+}
+
+pub fn command_trigger_label(lang: UiLanguage) -> &'static str {
+    match lang {
+        UiLanguage::English => "Search…",
+        UiLanguage::Bengali => "খুঁজুন…",
+    }
+}
+
+pub fn command_placeholder(lang: UiLanguage) -> &'static str {
+    match lang {
+        UiLanguage::English => "Type a setting, theme, layout, or command…",
+        UiLanguage::Bengali => "সেটিং, থিম, লেআউট বা কমান্ড লিখুন…",
     }
 }

@@ -446,6 +446,10 @@ fn voice_config_ini_and_asr_confusion_rescorer_work() {
     cfg.voice.mic_device = "Built-in Mic".to_owned();
     let parsed = AppConfig::from_ini(&cfg.to_ini());
     assert_eq!(parsed.voice, cfg.voice);
+    assert_eq!(parsed.onboarding_done, cfg.onboarding_done);
+    // Legacy INIs lacking `onboarding_done` auto-skip the welcome wizard.
+    let legacy = AppConfig::from_ini("layout=phonetic\n");
+    assert!(legacy.onboarding_done);
 
     let dict = Dict::embedded();
     let user_words = vec![("রিহাদ".to_owned(), 950_000)];

@@ -3,6 +3,7 @@
 mod about_dialog;
 mod app_state;
 mod clipboard_mgr;
+mod command_palette;
 mod emoji_picker;
 mod i18n;
 mod icons;
@@ -16,6 +17,7 @@ mod toast;
 mod top_bar;
 mod ui_widgets;
 mod utility_window;
+mod welcome_wizard;
 
 use std::time::{Duration, Instant};
 

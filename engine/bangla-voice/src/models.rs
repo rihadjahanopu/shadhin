@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 use sha2::{Digest, Sha256};
 
 use crate::error::VoiceError;
-use crate::pure_fetch::{MAX_MODEL_DOWNLOAD_BYTES, extract_tar_bz2, fetch_url_to_file};
+use crate::pure_fetch::{
+    MAX_MODEL_DOWNLOAD_BYTES, extract_tar_bz2, fetch_url_to_file_with_progress,
+};
 
 /// Offline model bundle descriptor strictly using permissive (`MIT` / `Apache-2.0`) weights.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -203,8 +205,13 @@ pub fn verify_file_sha256(path: &Path, expected_sha256: &str) -> Result<String, 
     Ok(actual)
 }
 
-fn download_and_verify(url: &str, dest: &Path, expected_sha256: &str) -> Result<(), VoiceError> {
-    fetch_url_to_file(url, dest, MAX_MODEL_DOWNLOAD_BYTES)?;
+fn download_and_verify(
+    url: &str,
+    dest: &Path,
+    expected_sha256: &str,
+    on_progress: &mut dyn FnMut(u64, Option<u64>),
+) -> Result<(), VoiceError> {
+    fetch_url_to_file_with_progress(url, dest, MAX_MODEL_DOWNLOAD_BYTES, on_progress)?;
     if let Err(err) = verify_file_sha256(dest, expected_sha256) {
         let _ = fs::remove_file(dest);
         return Err(err);
@@ -215,6 +222,16 @@ fn download_and_verify(url: &str, dest: &Path, expected_sha256: &str) -> Result<
 /// Downloads an explicitly requested single-file or `.tar.bz2` archive pack purely in-process
 /// (`ureq` + `rustls` + `bzip2-rs` + `tar`) into `models_dir/<id>`, triggered only on user demand.
 pub fn download_and_install_pack(models_dir: &Path, pack_id: &str) -> Result<PathBuf, VoiceError> {
+    let mut noop = |_done: u64, _total: Option<u64>| {};
+    download_and_install_pack_with_progress(models_dir, pack_id, &mut noop)
+}
+
+/// Progress-reporting variant of [`download_and_install_pack`].
+pub fn download_and_install_pack_with_progress(
+    models_dir: &Path,
+    pack_id: &str,
+    on_progress: &mut dyn FnMut(u64, Option<u64>),
+) -> Result<PathBuf, VoiceError> {
     let spec = find_pack_spec(pack_id)
         .ok_or_else(|| VoiceError::Config(format!("Unknown model pack `{pack_id}`")))?;
     let pack_dir = models_dir.join(spec.id);
@@ -222,13 +239,13 @@ pub fn download_and_install_pack(models_dir: &Path, pack_id: &str) -> Result<Pat
 
     if !spec.is_archive && spec.required_files.len() == 1 {
         let target_file = pack_dir.join(spec.required_files[0]);
-        download_and_verify(spec.url, &target_file, spec.sha256_hint)?;
+        download_and_verify(spec.url, &target_file, spec.sha256_hint, on_progress)?;
         return Ok(pack_dir);
     }
 
     if spec.is_archive {
         let archive_tmp = pack_dir.join(".pack.tar.bz2");
-        download_and_verify(spec.url, &archive_tmp, spec.sha256_hint)?;
+        download_and_verify(spec.url, &archive_tmp, spec.sha256_hint, on_progress)?;
         let unpack_res = extract_tar_bz2(&archive_tmp, &pack_dir);
         let _ = fs::remove_file(&archive_tmp);
         unpack_res?;
@@ -236,12 +253,23 @@ pub fn download_and_install_pack(models_dir: &Path, pack_id: &str) -> Result<Pat
     }
 
     if !spec.multi_files.is_empty() {
+        let mut completed_bytes = 0_u64;
+        let approx_total = u64::from(spec.approx_size_mb).saturating_mul(1024 * 1024);
         for &(local_name, file_url) in spec.multi_files {
             let target_file = pack_dir.join(local_name);
             if target_file.is_file() {
+                completed_bytes =
+                    completed_bytes.saturating_add(fs::metadata(&target_file).map_or(0, |m| m.len()));
                 continue;
             }
-            download_and_verify(file_url, &target_file, "")?;
+            let base = completed_bytes;
+            let mut relay = |done: u64, total: Option<u64>| {
+                let eff_total = total.map(|t| base.saturating_add(t)).or(Some(approx_total));
+                on_progress(base.saturating_add(done), eff_total);
+            };
+            download_and_verify(file_url, &target_file, "", &mut relay)?;
+            completed_bytes =
+                completed_bytes.saturating_add(fs::metadata(&target_file).map_or(0, |m| m.len()));
         }
         return Ok(pack_dir);
     }
@@ -263,18 +291,29 @@ pub struct VoiceSetupReport {
 /// One-click end-user production setup: downloads Silero VAD v5.1.2 (2 MB)
 /// and Bengali Zipformer INT8 (84 MB) purely in-process into `models_dir`.
 pub fn setup_offline_voice(models_dir: &Path) -> Result<VoiceSetupReport, VoiceError> {
+    let mut noop = |_pack: &str, _done: u64, _total: Option<u64>| {};
+    setup_offline_voice_with_progress(models_dir, &mut noop)
+}
+
+/// Progress-reporting variant of [`setup_offline_voice`].
+pub fn setup_offline_voice_with_progress(
+    models_dir: &Path,
+    on_progress: &mut dyn FnMut(&str, u64, Option<u64>),
+) -> Result<VoiceSetupReport, VoiceError> {
     let vad_dir = models_dir.join("silero-vad-v5");
     let vad_ready = find_pack_spec("silero-vad-v5")
         .is_some_and(|spec| inspect_pack_status(models_dir, spec).installed);
     if !vad_ready {
-        download_and_install_pack(models_dir, "silero-vad-v5")?;
+        let mut relay = |d: u64, t: Option<u64>| on_progress("silero-vad-v5", d, t);
+        download_and_install_pack_with_progress(models_dir, "silero-vad-v5", &mut relay)?;
     }
 
     let asr_dir = models_dir.join("zipformer-bn-int8");
     let asr_ready = find_pack_spec("zipformer-bn-int8")
         .is_some_and(|spec| inspect_pack_status(models_dir, spec).installed);
     if !asr_ready {
-        download_and_install_pack(models_dir, "zipformer-bn-int8")?;
+        let mut relay = |d: u64, t: Option<u64>| on_progress("zipformer-bn-int8", d, t);
+        download_and_install_pack_with_progress(models_dir, "zipformer-bn-int8", &mut relay)?;
     }
 
     Ok(VoiceSetupReport {

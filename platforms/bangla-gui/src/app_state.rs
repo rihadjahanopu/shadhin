@@ -15,8 +15,8 @@ use bangla_voice::commands::VoiceCommand;
 use bangla_voice::eval::{builtin_eval_suite, run_eval_fixtures};
 use bangla_voice::hallucination_guard::{DecoderSource, RawHypothesis};
 use bangla_voice::models::{
-    ModelPackStatus, download_and_install_pack, inspect_all_packs, setup_offline_voice,
-    verify_file_sha256,
+    ModelPackStatus, download_and_install_pack_with_progress, inspect_all_packs,
+    setup_offline_voice_with_progress, verify_file_sha256,
 };
 use bangla_voice::pipeline::{VoicePipeline, VoicePipelineEvent};
 use bangla_voice::pure_fetch::fetch_url_to_file;
@@ -273,6 +273,33 @@ pub enum SylotiFontInstallState {
 
 type FontInstallResult = (Vec<FontId>, Result<Vec<PathBuf>, String>);
 
+/// Live byte progress for an active offline voice model download.
+#[derive(Debug, Clone)]
+pub struct VoiceDownloadProgress {
+    pub pack_id: String,
+    pub downloaded: u64,
+    pub total: Option<u64>,
+    pub started_at: Instant,
+}
+
+/// Messages streamed from background voice download threads.
+pub enum VoiceDownloadMsg {
+    Progress {
+        pack_id: String,
+        downloaded: u64,
+        total: Option<u64>,
+    },
+    Done(Result<String, String>),
+}
+
+/// 3-second microphone loudness test state (zero audio stored or logged).
+#[derive(Debug, Clone)]
+pub struct MicTestState {
+    pub started_at: Instant,
+    pub peak_rms: f32,
+    pub started_temp_capture: bool,
+}
+
 /// Shared application state synchronized across Settings, Top Bar, Layout Viewer, and Tray.
 pub struct AppState {
     pub config_dir: PathBuf,
@@ -327,7 +354,10 @@ pub struct AppState {
     pub voice_abstain_hint: Option<String>,
     pub voice_eval_summary: Option<String>,
     pub voice_download_active: Option<String>,
-    pub voice_download_rx: Option<mpsc::Receiver<Result<String, String>>>,
+    pub voice_download_progress: Option<VoiceDownloadProgress>,
+    pub voice_download_rx: Option<mpsc::Receiver<VoiceDownloadMsg>>,
+    pub mic_test: Option<MicTestState>,
+    pub mic_test_verdict: Option<String>,
     pub voice_devices: Vec<String>,
     voice_devices_rx: Option<mpsc::Receiver<Vec<String>>>,
     voice_devices_loaded: bool,
@@ -425,7 +455,10 @@ impl AppState {
             voice_abstain_hint: None,
             voice_eval_summary: None,
             voice_download_active: None,
+            voice_download_progress: None,
             voice_download_rx: None,
+            mic_test: None,
+            mic_test_verdict: None,
             voice_devices: Vec::new(),
             voice_devices_rx: None,
             voice_devices_loaded: false,
@@ -1434,34 +1467,81 @@ impl AppState {
         }
 
         if let Some(rx) = self.voice_download_rx.as_ref() {
-            match rx.try_recv() {
-                Ok(res) => {
-                    self.voice_download_active = None;
-                    self.voice_download_rx = None;
-                    match res {
-                        Ok(msg) => {
-                            self.status_message = Some(msg);
-                            self.ensure_voice_model_statuses(true);
-                            if self.voice_worker.is_none() {
-                                self.voice_pipeline = None;
-                                self.voice_load_state = VoiceLoadState::Unloaded;
-                                self.ensure_voice_pipeline_loading(false);
-                            }
-                        }
-                        Err(err) => {
-                            self.status_message = Some(format!("Model download error: {err}"));
+            let mut finished: Option<Result<String, String>> = None;
+            let mut disconnected = false;
+            loop {
+                match rx.try_recv() {
+                    Ok(VoiceDownloadMsg::Progress {
+                        pack_id,
+                        downloaded,
+                        total,
+                    }) => {
+                        let started = self
+                            .voice_download_progress
+                            .as_ref()
+                            .filter(|p| p.pack_id == pack_id)
+                            .map_or_else(Instant::now, |p| p.started_at);
+                        self.voice_download_progress = Some(VoiceDownloadProgress {
+                            pack_id,
+                            downloaded,
+                            total,
+                            started_at: started,
+                        });
+                        changed = true;
+                    }
+                    Ok(VoiceDownloadMsg::Done(res)) => {
+                        finished = Some(res);
+                        break;
+                    }
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        disconnected = true;
+                        break;
+                    }
+                    Err(mpsc::TryRecvError::Empty) => break,
+                }
+            }
+            if let Some(res) = finished {
+                self.voice_download_active = None;
+                self.voice_download_progress = None;
+                self.voice_download_rx = None;
+                match res {
+                    Ok(msg) => {
+                        self.status_message = Some(msg);
+                        self.ensure_voice_model_statuses(true);
+                        if self.voice_worker.is_none() {
+                            self.voice_pipeline = None;
+                            self.voice_load_state = VoiceLoadState::Unloaded;
+                            self.ensure_voice_pipeline_loading(false);
                         }
                     }
-                    changed = true;
+                    Err(err) => {
+                        self.status_message = Some(format!("Model download error: {err}"));
+                    }
                 }
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    self.voice_download_active = None;
-                    self.voice_download_rx = None;
-                    self.status_message =
-                        Some("Model download interrupted before completion.".to_owned());
-                    changed = true;
+                changed = true;
+            } else if disconnected {
+                self.voice_download_active = None;
+                self.voice_download_progress = None;
+                self.voice_download_rx = None;
+                self.status_message =
+                    Some("Model download interrupted before completion.".to_owned());
+                changed = true;
+            }
+        }
+
+        if let Some(mut mt) = self.mic_test.take() {
+            if self.voice_rms > mt.peak_rms {
+                mt.peak_rms = self.voice_rms;
+            }
+            if mt.started_at.elapsed() >= Duration::from_secs(3) {
+                if mt.started_temp_capture && self.voice_listening {
+                    self.stop_voice_listening_internal(false);
                 }
-                Err(mpsc::TryRecvError::Empty) => {}
+                self.mic_test_verdict = Some(classify_mic_peak(mt.peak_rms).to_owned());
+                changed = true;
+            } else {
+                self.mic_test = Some(mt);
+                changed = true;
             }
         }
 
@@ -1750,6 +1830,26 @@ impl AppState {
         }
     }
 
+    /// Starts a 3-second peak-loudness mic check without saving or logging any audio.
+    pub fn start_mic_test(&mut self, cx: &mut Context<Self>) {
+        if self.mic_test.is_some() {
+            return;
+        }
+        let started_temp = if !self.voice_listening {
+            self.ensure_voice_pipeline_loading(true);
+            true
+        } else {
+            false
+        };
+        self.mic_test_verdict = None;
+        self.mic_test = Some(MicTestState {
+            started_at: Instant::now(),
+            peak_rms: self.voice_rms,
+            started_temp_capture: started_temp,
+        });
+        cx.notify();
+    }
+
     pub fn start_model_download(&mut self, pack_id: &'static str, cx: &mut Context<Self>) {
         if self.voice_download_active.is_some() {
             return;
@@ -1761,13 +1861,27 @@ impl AppState {
             .unwrap_or_else(bangla_voice::config::default_models_dir);
         let (tx, rx) = mpsc::channel();
         self.voice_download_active = Some(pack_id.to_owned());
+        self.voice_download_progress = Some(VoiceDownloadProgress {
+            pack_id: pack_id.to_owned(),
+            downloaded: 0,
+            total: None,
+            started_at: Instant::now(),
+        });
         self.voice_download_rx = Some(rx);
-        self.status_message = Some(format!("Downloading model pack `{pack_id}`..."));
+        self.status_message = Some(format!("Downloading model pack `{pack_id}`…"));
         std::thread::spawn(move || {
-            let res = download_and_install_pack(&models_dir, pack_id)
+            let tx_p = tx.clone();
+            let mut on_prog = |done: u64, total: Option<u64>| {
+                let _ = tx_p.send(VoiceDownloadMsg::Progress {
+                    pack_id: pack_id.to_owned(),
+                    downloaded: done,
+                    total,
+                });
+            };
+            let res = download_and_install_pack_with_progress(&models_dir, pack_id, &mut on_prog)
                 .map(|dir| format!("Installed `{pack_id}` into {}", dir.display()))
                 .map_err(|e| e.to_string());
-            let _ = tx.send(res);
+            let _ = tx.send(VoiceDownloadMsg::Done(res));
         });
         cx.notify();
     }
@@ -1784,14 +1898,27 @@ impl AppState {
             .unwrap_or_else(bangla_voice::config::default_models_dir);
         let (tx, rx) = mpsc::channel();
         self.voice_download_active = Some("full-setup".to_owned());
+        self.voice_download_progress = Some(VoiceDownloadProgress {
+            pack_id: "full-setup".to_owned(),
+            downloaded: 0,
+            total: Some(86 * 1024 * 1024),
+            started_at: Instant::now(),
+        });
         self.voice_download_rx = Some(rx);
-        self.status_message =
-            Some("অফলাইন ভয়েস সেটআপ চলছে (Pure-Rust Silero VAD + Zipformer BN)...".to_owned());
+        self.status_message = Some("Setting up offline voice models…".to_owned());
         std::thread::spawn(move || {
-            let res = setup_offline_voice(&models_dir)
+            let tx_p = tx.clone();
+            let mut on_prog = |pack: &str, done: u64, total: Option<u64>| {
+                let _ = tx_p.send(VoiceDownloadMsg::Progress {
+                    pack_id: pack.to_owned(),
+                    downloaded: done,
+                    total,
+                });
+            };
+            let res = setup_offline_voice_with_progress(&models_dir, &mut on_prog)
                 .map(|rep| format!("Voice Engine Ready ({})", rep.asr_dir.display()))
                 .map_err(|e| e.to_string());
-            let _ = tx.send(res);
+            let _ = tx.send(VoiceDownloadMsg::Done(res));
         });
         cx.notify();
     }
@@ -1888,6 +2015,17 @@ impl AppState {
             self.stop_voice_listening_internal(false);
             self.sync_tray();
         }
+    }
+}
+
+/// Classifies 3-second microphone peak RMS into plain actionable guidance.
+pub fn classify_mic_peak(peak_rms: f32) -> &'static str {
+    if !peak_rms.is_finite() || peak_rms < 0.02 {
+        "Too Quiet — move closer to the mic or raise input boost."
+    } else if peak_rms > 0.65 {
+        "Clipping / Too Loud — lower microphone gain slightly."
+    } else {
+        "Optimal — microphone level looks great for Bengali voice typing."
     }
 }
 

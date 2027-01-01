@@ -29,6 +29,9 @@ pub fn render_voice_tab(
     let abstain_hint = st.voice_abstain_hint.clone();
     let eval_summary = st.voice_eval_summary.clone();
     let download_active = st.voice_download_active.clone();
+    let download_progress = st.voice_download_progress.clone();
+    let mic_testing = st.mic_test.is_some();
+    let mic_test_verdict = st.mic_test_verdict.clone();
     let devices = st.voice_devices.clone();
 
     let models_dir = st
@@ -82,6 +85,8 @@ pub fn render_voice_tab(
         state,
         voice,
         listening,
+        mic_testing,
+        mic_test_verdict.as_deref(),
         rms,
         &devices,
         &partial,
@@ -99,6 +104,7 @@ pub fn render_voice_tab(
         state,
         &voice.active_model_pack,
         download_active.as_deref(),
+        download_progress.as_ref(),
         &statuses,
         palette,
     );
@@ -135,6 +141,8 @@ fn build_live_control_card(
     state: &Entity<AppState>,
     voice: &bangla_core::VoiceOptions,
     listening: bool,
+    mic_testing: bool,
+    mic_test_verdict: Option<&str>,
     rms: f32,
     devices: &[String],
     partial: &str,
@@ -181,6 +189,7 @@ fn build_live_control_card(
 
     let st_toggle = state.clone();
     let st_refresh = state.clone();
+    let st_mic_test = state.clone();
     let st_enable = state.clone();
 
     let live_text = if !partial.is_empty() {
@@ -195,7 +204,7 @@ fn build_live_control_card(
 
     section_card(
         "Live Bengali Voice Dictation",
-        Some("Offline PipeWire/WASAPI/CoreAudio capture with RNNoise denoising & UID-verified IME IPC."),
+        Some("100% Local • Zero Audio Stored — offline capture with adaptive denoising & safe IPC."),
         palette,
     )
     .child(toggle_row(
@@ -248,6 +257,17 @@ fn build_live_control_card(
                         false,
                         palette,
                         move |_, _, cx| st_refresh.update(cx, |s, cx| s.refresh_voice_devices(cx)),
+                    ))
+                    .child(action_button(
+                        "voice-test-mic",
+                        if mic_testing {
+                            "Testing (3s)…"
+                        } else {
+                            "Test My Mic (3s)"
+                        },
+                        false,
+                        palette,
+                        move |_, _, cx| st_mic_test.update(cx, |s, cx| s.start_mic_test(cx)),
                     )),
             )
             .child(
@@ -279,6 +299,13 @@ fn build_live_control_card(
                     ),
             ),
     )
+    .when_some(mic_test_verdict, |d, verdict| {
+        d.child(info_banner(
+            format!("Mic Check: {verdict}"),
+            !verdict.starts_with("Optimal"),
+            palette,
+        ))
+    })
     .child(
         div()
             .flex()
@@ -508,6 +535,7 @@ fn build_model_packs_card(
     state: &Entity<AppState>,
     active_pack: &str,
     download_active: Option<&str>,
+    download_progress: Option<&crate::app_state::VoiceDownloadProgress>,
     statuses: &[ModelPackStatus],
     palette: &ThemePalette,
 ) -> gpui::Div {
@@ -670,6 +698,54 @@ fn build_model_packs_card(
         );
     }
 
+    if let Some(prog) = download_progress {
+        let elapsed = prog.started_at.elapsed().as_secs_f32();
+        let text = bangla_voice::pure_fetch::format_download_progress(
+            prog.downloaded,
+            prog.total,
+            elapsed,
+        );
+        let pct = prog
+            .total
+            .filter(|&t| t > 0)
+            .map_or(35.0_f32, |t| {
+                ((prog.downloaded.min(t) as f32 / t as f32) * 100.0).clamp(4.0, 100.0)
+            });
+        card = card.child(
+            div()
+                .w_full()
+                .p_2p5()
+                .rounded_md()
+                .bg(palette.bg_input)
+                .border_1()
+                .border_color(palette.accent)
+                .flex()
+                .flex_col()
+                .gap_1p5()
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(palette.text_primary)
+                        .child(format!("Downloading {}: {text}", prog.pack_id)),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .h(px(7.))
+                        .rounded_full()
+                        .bg(palette.bg_elevated)
+                        .overflow_hidden()
+                        .child(
+                            div()
+                                .h_full()
+                                .w(gpui::relative(pct / 100.0))
+                                .bg(palette.accent),
+                        ),
+                ),
+        );
+    }
+
     card
 }
 
@@ -808,4 +884,17 @@ fn build_spoken_commands_card(ui_font: &SharedString, palette: &ThemePalette) ->
         palette,
     )
     .child(rows)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::app_state::classify_mic_peak;
+
+    #[test]
+    fn classifies_mic_peak_levels_cleanly() {
+        assert!(classify_mic_peak(0.0).starts_with("Too Quiet"));
+        assert!(classify_mic_peak(f32::NAN).starts_with("Too Quiet"));
+        assert!(classify_mic_peak(0.18).starts_with("Optimal"));
+        assert!(classify_mic_peak(0.85).starts_with("Clipping"));
+    }
 }

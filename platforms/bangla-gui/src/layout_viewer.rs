@@ -115,8 +115,121 @@ fn is_light_palette(p: &ThemePalette) -> bool {
     0.2126 * p.bg_window.r + 0.7152 * p.bg_window.g + 0.0722 * p.bg_window.b > 0.45
 }
 
-fn keycap_palette(palette: &ThemePalette) -> KeycapPalette {
-    if is_light_palette(palette) {
+/// Selectable PBT keycap finish independent of window theme.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum KeycapMaterial {
+    #[default]
+    AutoTheme,
+    ObsidianDark,
+    ClassicLight,
+}
+
+impl KeycapMaterial {
+    const ALL: &'static [Self] = &[Self::AutoTheme, Self::ObsidianDark, Self::ClassicLight];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::AutoTheme => "Auto",
+            Self::ObsidianDark => "Obsidian",
+            Self::ClassicLight => "Light PBT",
+        }
+    }
+}
+
+/// Guided typing drill entry pairing target Bengali/Syloti word with exact ASCII keystrokes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PracticeDrill {
+    display: &'static str,
+    keys: &'static str,
+}
+
+fn practice_drills(layout: LayoutKind) -> &'static [PracticeDrill] {
+    match layout {
+        LayoutKind::SylhetiPhonetic => &[
+            PracticeDrill {
+                display: "ꠍꠤꠟꠐ",
+                keys: "silot",
+            },
+            PracticeDrill {
+                display: "ꠛꠣꠋꠟꠣ",
+                keys: "bangla",
+            },
+            PracticeDrill {
+                display: "ꠀꠝꠣꠞ",
+                keys: "amar",
+            },
+        ],
+        LayoutKind::Probhat => &[
+            PracticeDrill {
+                display: "কক",
+                keys: "kk",
+            },
+            PracticeDrill {
+                display: "কম",
+                keys: "km",
+            },
+            PracticeDrill {
+                display: "কর",
+                keys: "kr",
+            },
+        ],
+        LayoutKind::Jatiya => &[
+            PracticeDrill {
+                display: "কল",
+                keys: "jV",
+            },
+            PracticeDrill {
+                display: "বর",
+                keys: "hv",
+            },
+            PracticeDrill {
+                display: "মন",
+                keys: "mb",
+            },
+        ],
+        _ => &[
+            PracticeDrill {
+                display: "আমার",
+                keys: "amar",
+            },
+            PracticeDrill {
+                display: "বাংলা",
+                keys: "bangla",
+            },
+            PracticeDrill {
+                display: "সোনার",
+                keys: "sOnar",
+            },
+            PracticeDrill {
+                display: "স্বাধীন",
+                keys: "swadhin",
+            },
+        ],
+    }
+}
+
+/// Maps any standard ANSI 60% alpha/digit/punctuation key to its touch-typing finger zone tint.
+fn finger_zone_color(ascii: char) -> Option<Rgba> {
+    match ascii.to_ascii_lowercase() {
+        '`' | '1' | 'q' | 'a' | 'z' => Some(rgba(0xf43f5eff)),
+        '2' | 'w' | 's' | 'x' => Some(rgba(0xf97316ff)),
+        '3' | 'e' | 'd' | 'c' => Some(rgba(0xeab308ff)),
+        '4' | '5' | 'r' | 't' | 'f' | 'g' | 'v' | 'b' => Some(rgba(0x22c55eff)),
+        '6' | '7' | 'y' | 'u' | 'h' | 'j' | 'n' | 'm' => Some(rgba(0x06b6d4ff)),
+        '8' | 'i' | 'k' | ',' => Some(rgba(0x3b82f6ff)),
+        '9' | 'o' | 'l' | '.' => Some(rgba(0x8b5cf6ff)),
+        '0' | '-' | '=' | 'p' | '[' | ']' | '\\' | ';' | '\'' | '/' => Some(rgba(0xec4899ff)),
+        _ => None,
+    }
+}
+
+fn keycap_palette_for(palette: &ThemePalette, material: KeycapMaterial) -> KeycapPalette {
+    let use_light = match material {
+        KeycapMaterial::AutoTheme => is_light_palette(palette),
+        KeycapMaterial::ObsidianDark => false,
+        KeycapMaterial::ClassicLight => true,
+    };
+    if use_light {
         KeycapPalette {
             chassis_outer: rgba(0xd7dde6ff),
             chassis_bezel: rgba(0xbcc5d3ff),
@@ -137,8 +250,16 @@ fn keycap_palette(palette: &ThemePalette) -> KeycapPalette {
             legend_dim: rgba(0x94a3b8ff),
         }
     } else {
-        let base_face = mix_rgb(palette.bg_keycap, rgba(0xe2e8f0ff), 0.06);
-        let mod_face = scale_rgb(palette.bg_sidebar, 1.15);
+        let base_face = if material == KeycapMaterial::ObsidianDark {
+            rgba(0x20232aff)
+        } else {
+            mix_rgb(palette.bg_keycap, rgba(0xe2e8f0ff), 0.06)
+        };
+        let mod_face = if material == KeycapMaterial::ObsidianDark {
+            rgba(0x16181eff)
+        } else {
+            scale_rgb(palette.bg_sidebar, 1.15)
+        };
         KeycapPalette {
             chassis_outer: mix_rgb(palette.bg_sidebar, rgba(0x07080cff), 0.55),
             chassis_bezel: mix_rgb(palette.border, rgba(0xffffff18), 0.14),
@@ -153,10 +274,10 @@ fn keycap_palette(palette: &ThemePalette) -> KeycapPalette {
             accent_skirt: scale_rgb(palette.accent, 0.60),
             accent_lip: mix_rgb(palette.accent, rgba(0xffffffff), 0.25),
             homing_bar: mix_rgb(palette.text_secondary, rgba(0xffffffff), 0.25),
-            legend_primary: palette.text_primary,
-            legend_ascii: mix_rgb(palette.text_secondary, rgba(0xffffffff), 0.08),
+            legend_primary: rgba(0xf1f5f9ff),
+            legend_ascii: rgba(0x94a3b8ff),
             legend_shift: mix_rgb(palette.accent_secondary, rgba(0xffffffff), 0.28),
-            legend_dim: scale_rgb(palette.text_secondary, 0.50),
+            legend_dim: rgba(0x525866ff),
         }
     }
 }
@@ -261,6 +382,12 @@ pub struct LayoutViewerWindow {
     viewer_layout: LayoutKind,
     shift_active: bool,
     caps_active: bool,
+    finger_zones: bool,
+    practice_mode: bool,
+    practice_word_idx: usize,
+    practice_char_idx: usize,
+    practice_completed: u32,
+    material: KeycapMaterial,
     pressed_key: Option<String>,
     hovered_info: Option<HoverKeyInfo>,
     zoom_pct: u8,
@@ -289,6 +416,12 @@ impl LayoutViewerWindow {
             viewer_layout: layout,
             shift_active: false,
             caps_active: false,
+            finger_zones: false,
+            practice_mode: false,
+            practice_word_idx: 0,
+            practice_char_idx: 0,
+            practice_completed: 0,
+            material: KeycapMaterial::AutoTheme,
             pressed_key: None,
             hovered_info: None,
             zoom_pct: 100,
@@ -296,6 +429,36 @@ impl LayoutViewerWindow {
             composer_field,
             hover_glow: [0.5, 0.4],
             export_status: None,
+        }
+    }
+
+    fn current_practice_target(&self) -> Option<(PracticeDrill, char)> {
+        if !self.practice_mode {
+            return None;
+        }
+        let drills = practice_drills(self.viewer_layout);
+        if drills.is_empty() {
+            return None;
+        }
+        let drill = drills[self.practice_word_idx % drills.len()];
+        let ch = drill.keys.chars().nth(self.practice_char_idx)?;
+        Some((drill, ch))
+    }
+
+    fn advance_practice_with_key(&mut self, typed_ascii: char) {
+        let Some((drill, expected)) = self.current_practice_target() else {
+            return;
+        };
+        if typed_ascii == expected || typed_ascii.eq_ignore_ascii_case(&expected) {
+            let next_idx = self.practice_char_idx + 1;
+            if next_idx >= drill.keys.chars().count() {
+                self.practice_completed = self.practice_completed.saturating_add(1);
+                let drills = practice_drills(self.viewer_layout);
+                self.practice_word_idx = (self.practice_word_idx + 1) % drills.len().max(1);
+                self.practice_char_idx = 0;
+            } else {
+                self.practice_char_idx = next_idx;
+            }
         }
     }
 
@@ -410,6 +573,14 @@ impl LayoutViewerWindow {
             .pressed_key
             .as_deref()
             .is_some_and(|pk| pk.eq_ignore_ascii_case(&ascii_str));
+        let is_target = self
+            .current_practice_target()
+            .is_some_and(|(_, exp)| exp == cap.ascii_normal || cap.ascii_shift == Some(exp));
+        let zone_color = if self.finger_zones {
+            finger_zone_color(cap.ascii_normal)
+        } else {
+            None
+        };
         let is_homing = matches!(cap.ascii_normal, 'f' | 'j');
 
         let ascii_badge = if shift_on {
@@ -484,21 +655,22 @@ impl LayoutViewerWindow {
         let row_norm = (cap.row as f32 + 0.5) / 5.0;
         let col_norm = (cap.col as f32 + 0.5) / 15.0;
 
-        let face_bg = if matches || is_pressed {
+        let face_bg = if matches || is_pressed || is_target {
             palette.accent_soft
         } else {
             kp.alpha_face
         };
-        let skirt_bg = if matches || is_pressed {
+        let skirt_bg = if matches || is_pressed || is_target {
             kp.accent_skirt
         } else {
             kp.alpha_skirt
         };
-        let border_col = if matches || is_pressed {
+        let border_col = if matches || is_pressed || is_target {
             palette.accent
         } else {
             kp.alpha_lip
         };
+        let clicked_ascii = cap.ascii_normal;
 
         div()
             .id(format!("key-{}-{}", cap.row, cap.col))
@@ -511,7 +683,7 @@ impl LayoutViewerWindow {
             .rounded_md()
             .bg(skirt_bg)
             .border_1()
-            .border_color(if matches || is_pressed {
+            .border_color(if matches || is_pressed || is_target {
                 palette.accent
             } else {
                 kp.key_well
@@ -524,6 +696,7 @@ impl LayoutViewerWindow {
             }))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.push_glyph(&click_val, cx);
+                this.advance_practice_with_key(clicked_ascii);
             }))
             .child(
                 div()
@@ -598,6 +771,9 @@ impl LayoutViewerWindow {
                                     })
                                     .child(display_primary),
                             )
+                            .when_some(zone_color, |el, zc| {
+                                el.child(div().w_full().h(px(2.5)).rounded_full().bg(zc))
+                            })
                             .when(is_homing, |el| {
                                 el.child(
                                     div().w_full().flex().justify_center().child(
@@ -1113,11 +1289,15 @@ impl LayoutViewerWindow {
                 shader,
                 palette,
                 self.hover_glow,
-                0.28,
+                if self.pressed_key.is_some() { 0.44 } else { 0.30 },
                 14.0,
                 None,
                 ui_phase,
-                0.10,
+                if self.pressed_key.is_some() || self.hovered_info.is_some() {
+                    0.34
+                } else {
+                    0.10
+                },
             ))
             .when_some(deck_border, |el, border| el.animated_border(border))
             .child(
@@ -1151,7 +1331,7 @@ impl gpui::Render for LayoutViewerWindow {
                 st.font_state(FontId::SylotiNagri).clone(),
             )
         };
-        let kp = keycap_palette(&palette);
+        let kp = keycap_palette_for(&palette, self.material);
         let vp_w = window.viewport_size().width / px(1.0);
         let metrics = compute_ansi_deck_metrics(vp_w, self.zoom_pct);
         let query = self.search_field.read(cx).text().trim().to_owned();
@@ -1187,6 +1367,8 @@ impl gpui::Render for LayoutViewerWindow {
                             &palette,
                             cx.listener(move |this, _, _, cx| {
                                 this.viewer_layout = kind;
+                                this.practice_word_idx = 0;
+                                this.practice_char_idx = 0;
                                 this.hovered_info = None;
                                 cx.notify();
                             }),
@@ -1199,6 +1381,48 @@ impl gpui::Render for LayoutViewerWindow {
                     .flex_wrap()
                     .items_center()
                     .gap_1p5()
+                    .child(pill_chip(
+                        "lv-practice-toggle",
+                        if self.practice_mode {
+                            "Practice ON"
+                        } else {
+                            "Practice"
+                        },
+                        self.practice_mode,
+                        &palette,
+                        cx.listener(|this, _, _, cx| {
+                            this.practice_mode = !this.practice_mode;
+                            this.practice_char_idx = 0;
+                            cx.notify();
+                        }),
+                    ))
+                    .child(pill_chip(
+                        "lv-fingers-toggle",
+                        if self.finger_zones {
+                            "Fingers ON"
+                        } else {
+                            "Fingers"
+                        },
+                        self.finger_zones,
+                        &palette,
+                        cx.listener(|this, _, _, cx| {
+                            this.finger_zones = !this.finger_zones;
+                            cx.notify();
+                        }),
+                    ))
+                    .children(KeycapMaterial::ALL.iter().map(|&mat| {
+                        let active = self.material == mat;
+                        pill_chip(
+                            format!("lv-mat-{}", mat.label()),
+                            mat.label(),
+                            active,
+                            &palette,
+                            cx.listener(move |this, _, _, cx| {
+                                this.material = mat;
+                                cx.notify();
+                            }),
+                        )
+                    }))
                     .child(pill_chip(
                         "lv-shift-toggle",
                         if self.shift_active {
@@ -1530,6 +1754,71 @@ impl gpui::Render for LayoutViewerWindow {
         }
         let st_lv_font = self.state.clone();
 
+        let practice_strip = self.current_practice_target().map(|(drill, exp)| {
+            let needs_shift = exp.is_ascii_uppercase();
+            let mut dots = div().flex().items_center().gap_1();
+            for (idx, _) in drill.keys.chars().enumerate() {
+                dots = dots.child(
+                    div()
+                        .w(px(8.))
+                        .h(px(8.))
+                        .rounded_full()
+                        .bg(if idx < self.practice_char_idx {
+                            palette.success
+                        } else if idx == self.practice_char_idx {
+                            palette.accent
+                        } else {
+                            palette.bg_elevated
+                        }),
+                );
+            }
+            div()
+                .w_full()
+                .px_3()
+                .py_2()
+                .rounded_md()
+                .bg(palette.accent_soft)
+                .border_1()
+                .border_color(palette.accent)
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .child(
+                            div()
+                                .text_base()
+                                .font_family(ui_font.clone())
+                                .font_weight(gpui::FontWeight::BOLD)
+                                .text_color(palette.text_primary)
+                                .child(drill.display),
+                        )
+                        .child(dots)
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(palette.text_secondary)
+                                .child(if needs_shift {
+                                    format!("Next key: Shift + '{}'", exp.to_ascii_lowercase())
+                                } else {
+                                    format!("Next key: '{exp}'")
+                                }),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(palette.success)
+                        .child(format!("Completed: {}", self.practice_completed)),
+                )
+        });
+
         let scroll_content = div()
             .w_full()
             .min_w_0()
@@ -1538,6 +1827,7 @@ impl gpui::Render for LayoutViewerWindow {
             .flex()
             .flex_col()
             .gap_3()
+            .when_some(practice_strip, |el, strip| el.child(strip))
             .child(
                 div()
                     .w_full()
@@ -1651,7 +1941,13 @@ impl gpui::Render for LayoutViewerWindow {
                     .focus_handle(cx)
                     .is_focused(window);
                 if !search_focused && !comp_focused {
-                    this.pressed_key = Some(ev.keystroke.key.clone());
+                    let key_str = ev.keystroke.key.clone();
+                    if let Some(ch) = key_str.chars().next()
+                        && key_str.chars().count() == 1
+                    {
+                        this.advance_practice_with_key(ch);
+                    }
+                    this.pressed_key = Some(key_str);
                     cx.notify();
                 }
             }))
@@ -1726,10 +2022,52 @@ mod tests {
     #[test]
     fn keycap_palette_separates_face_skirt_and_cavity_on_dark_and_light() {
         for kind in [ThemeKind::GraphiteDark, ThemeKind::DaylightPaper] {
-            let kp = keycap_palette(&ThemePalette::from_kind(kind));
+            let kp = keycap_palette_for(&ThemePalette::from_kind(kind), KeycapMaterial::AutoTheme);
             assert_ne!(kp.alpha_face, kp.alpha_skirt);
             assert_ne!(kp.alpha_face, kp.key_well);
             assert_ne!(kp.mod_face, kp.alpha_face);
+        }
+        let obs = keycap_palette_for(
+            &ThemePalette::from_kind(ThemeKind::DaylightPaper),
+            KeycapMaterial::ObsidianDark,
+        );
+        let light = keycap_palette_for(
+            &ThemePalette::from_kind(ThemeKind::GraphiteDark),
+            KeycapMaterial::ClassicLight,
+        );
+        assert_ne!(obs.alpha_face, light.alpha_face);
+    }
+
+    #[test]
+    fn finger_zones_and_practice_drills_cover_valid_keys() {
+        for cap in layout_keycaps(LayoutKind::Phonetic) {
+            assert!(
+                finger_zone_color(cap.ascii_normal).is_some(),
+                "missing finger zone for {:?}",
+                cap.ascii_normal
+            );
+        }
+        for layout in [
+            LayoutKind::Phonetic,
+            LayoutKind::SylhetiPhonetic,
+            LayoutKind::Probhat,
+            LayoutKind::Jatiya,
+        ] {
+            let drills = practice_drills(layout);
+            assert!(!drills.is_empty());
+            for d in drills {
+                assert!(!d.display.is_empty());
+                assert!(!d.keys.is_empty());
+                assert!(d.keys.is_ascii());
+                if matches!(layout, LayoutKind::Probhat | LayoutKind::Jatiya) {
+                    let built: String = d
+                        .keys
+                        .chars()
+                        .filter_map(|ch| bangla_core::map_fixed_ascii(layout, ch))
+                        .collect();
+                    assert_eq!(built, d.display, "drill mismatch for {layout:?}: keys={}", d.keys);
+                }
+            }
         }
     }
 }

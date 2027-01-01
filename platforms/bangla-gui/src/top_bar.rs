@@ -142,8 +142,8 @@ impl gpui::Render for TopBarTooltipWindow {
     }
 }
 
-pub const TOP_BAR_WIDTH_PX: f32 = 348.0;
-pub const TOP_BAR_CONFIRM_WIDTH_PX: f32 = 378.0;
+pub const TOP_BAR_WIDTH_PX: f32 = 382.0;
+pub const TOP_BAR_CONFIRM_WIDTH_PX: f32 = 412.0;
 pub const TOP_BAR_HEIGHT_PX: f32 = 44.0;
 
 /// Floating icon-only Shadhin capsule dock featuring full-color `shadhin.svg` emblem,
@@ -730,6 +730,58 @@ impl gpui::Render for TopBarWindow {
         let top_view_no = cx.weak_entity();
         let top_view_close = cx.weak_entity();
 
+        let voice_rms_bars: Option<AnyElement> = if voice_listening {
+            let amp = voice_rms.clamp(0.08, 1.0);
+            let heights = [0.45_f32, 0.85, 1.0, 0.72, 0.50];
+            let mut eq = div().flex().items_center().gap(px(2.)).px_1();
+            for (i, scale_h) in heights.iter().enumerate() {
+                let wave = ((ui_phase * std::f32::consts::TAU + i as f32 * 1.15).sin() * 0.5 + 0.5)
+                    * 0.65
+                    + 0.35;
+                let h_px = (5.0 + 13.0 * amp * scale_h * wave).clamp(5.0, 18.0);
+                eq = eq.child(
+                    div()
+                        .w(px(2.5))
+                        .h(px(h_px))
+                        .rounded_full()
+                        .bg(palette.success),
+                );
+            }
+            Some(eq.into_any_element())
+        } else {
+            None
+        };
+        let voice_context_pill: Option<AnyElement> = if !self.hovered && !voice_listening {
+            let (badge, dot) = if !bangla {
+                ("EN", palette.text_secondary)
+            } else if active_layout == LayoutKind::SylhetiPhonetic {
+                ("ꠍꠤ", palette.accent_secondary)
+            } else {
+                ("বা", palette.success)
+            };
+            Some(
+                div()
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .px_1p5()
+                    .py_0p5()
+                    .rounded_full()
+                    .bg(palette.bg_elevated)
+                    .child(div().w(px(5.)).h(px(5.)).rounded_full().bg(dot))
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(palette.text_primary)
+                            .child(badge),
+                    )
+                    .into_any_element(),
+            )
+        } else {
+            None
+        };
         let tail_controls = if self.confirming_exit {
             let yes_btn = self.render_dock_icon(
                 TooltipSpec {
@@ -943,6 +995,8 @@ impl gpui::Render for TopBarWindow {
                                     .child(layout_btn)
                                     .child(numeral_btn)
                                     .child(voice_btn)
+                                    .when_some(voice_rms_bars, |d, eq| d.child(eq))
+                                    .when_some(voice_context_pill, |d, pill| d.child(pill))
                                     .child(viewer_btn)
                                     .child(mouse_btn)
                                     .child(emoji_btn)

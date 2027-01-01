@@ -113,6 +113,18 @@ pub fn resolve_redirect_location(url: &str) -> Result<String, VoiceError> {
 /// Streams an HTTPS/HTTP download purely in-process using `ureq` + `rustls` + OS root certs
 /// into a temporary `.part` file and atomically renames it to `dest` on success.
 pub fn fetch_url_to_file(url: &str, dest: &Path, max_bytes: u64) -> Result<u64, VoiceError> {
+    let mut noop = |_done: u64, _total: Option<u64>| {};
+    fetch_url_to_file_with_progress(url, dest, max_bytes, &mut noop)
+}
+
+/// Streams an HTTPS/HTTP download with throttled byte progress callbacks
+/// (`on_progress(downloaded_bytes, total_bytes_if_known)` every >= 100 ms or >= 256 KiB).
+pub fn fetch_url_to_file_with_progress(
+    url: &str,
+    dest: &Path,
+    max_bytes: u64,
+    on_progress: &mut dyn FnMut(u64, Option<u64>),
+) -> Result<u64, VoiceError> {
     if !url.starts_with("https://") && !url.starts_with("http://") {
         return Err(VoiceError::Config(format!(
             "Unsupported download scheme: {url}"
@@ -137,11 +149,21 @@ pub fn fetch_url_to_file(url: &str, dest: &Path, max_bytes: u64) -> Result<u64, 
         .call()
         .map_err(|e| VoiceError::Config(format!("HTTP request failed for `{url}`: {e}")))?;
 
+    let content_len = resp
+        .headers()
+        .get("content-length")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .filter(|&n| n > 0 && n <= max_bytes);
+
     let mut reader = resp.body_mut().as_reader();
     let res = (|| -> Result<u64, VoiceError> {
         let mut out = File::create(&part_path)?;
         let mut buf = vec![0u8; 64 * 1024];
         let mut total = 0_u64;
+        let mut last_reported = 0_u64;
+        let mut last_emit = std::time::Instant::now();
+        on_progress(0, content_len);
         loop {
             let n = reader.read(&mut buf)?;
             if n == 0 {
@@ -154,8 +176,16 @@ pub fn fetch_url_to_file(url: &str, dest: &Path, max_bytes: u64) -> Result<u64, 
                 )));
             }
             out.write_all(&buf[..n])?;
+            if total.saturating_sub(last_reported) >= 256 * 1024
+                || last_emit.elapsed() >= Duration::from_millis(100)
+            {
+                last_reported = total;
+                last_emit = std::time::Instant::now();
+                on_progress(total, content_len);
+            }
         }
         out.flush()?;
+        on_progress(total, content_len.or(Some(total)));
         Ok(total)
     })();
 
@@ -168,6 +198,45 @@ pub fn fetch_url_to_file(url: &str, dest: &Path, max_bytes: u64) -> Result<u64, 
             let _ = fs::remove_file(&part_path);
             Err(err)
         }
+    }
+}
+
+/// Formats byte progress, speed (MB/s), and optional ETA cleanly without division-by-zero.
+pub fn format_download_progress(
+    downloaded: u64,
+    total: Option<u64>,
+    elapsed_secs: f32,
+) -> String {
+    let mb = |b: u64| b as f32 / (1024.0 * 1024.0);
+    let safe_t = if elapsed_secs.is_finite() && elapsed_secs > 0.05 {
+        elapsed_secs
+    } else {
+        0.0
+    };
+    let speed_mbs = if safe_t > 0.0 {
+        mb(downloaded) / safe_t
+    } else {
+        0.0
+    };
+    match total {
+        Some(tot) if tot > 0 => {
+            let pct = ((downloaded.min(tot) as f64 / tot as f64) * 100.0).clamp(0.0, 100.0);
+            let eta = if speed_mbs > 0.05 && downloaded < tot {
+                let rem_mb = mb(tot - downloaded);
+                let secs = (rem_mb / speed_mbs).ceil().max(1.0) as u64;
+                format!(" • ~{secs}s left")
+            } else {
+                String::new()
+            };
+            format!(
+                "{:.1} / {:.1} MB ({:.0}%) • {:.1} MB/s{eta}",
+                mb(downloaded),
+                mb(tot),
+                pct,
+                speed_mbs
+            )
+        }
+        _ => format!("{:.1} MB • {:.1} MB/s", mb(downloaded), speed_mbs),
     }
 }
 
@@ -340,5 +409,14 @@ mod tests {
             sanitize_archive_rel_path(Path::new("./zipformer/encoder.onnx")).as_deref(),
             Some(Path::new("zipformer/encoder.onnx"))
         );
+    }
+
+    #[test]
+    fn format_download_progress_handles_zero_and_unknown_totals() {
+        let p = super::format_download_progress(42 * 1024 * 1024, Some(84 * 1024 * 1024), 7.0);
+        assert!(p.contains("50%"), "got {p}");
+        assert!(p.contains("MB/s"), "got {p}");
+        let unk = super::format_download_progress(5 * 1024 * 1024, None, 0.0);
+        assert!(unk.contains("5.0 MB"), "got {unk}");
     }
 }
