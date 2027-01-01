@@ -73,8 +73,20 @@ pub fn render_interface_tab(
                                 .gap_1()
                                 .p_1()
                                 .child(div().w_full().h(px(5.)).rounded_sm().bg(preview.accent))
-                                .child(div().w_full().h(px(4.)).rounded_sm().bg(preview.bg_elevated))
-                                .child(div().w_full().h(px(4.)).rounded_sm().bg(preview.bg_elevated)),
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .h(px(4.))
+                                        .rounded_sm()
+                                        .bg(preview.bg_elevated),
+                                )
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .h(px(4.))
+                                        .rounded_sm()
+                                        .bg(preview.bg_elevated),
+                                ),
                         )
                         .child(
                             div()

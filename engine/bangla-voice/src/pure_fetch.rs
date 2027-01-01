@@ -202,11 +202,7 @@ pub fn fetch_url_to_file_with_progress(
 }
 
 /// Formats byte progress, speed (MB/s), and optional ETA cleanly without division-by-zero.
-pub fn format_download_progress(
-    downloaded: u64,
-    total: Option<u64>,
-    elapsed_secs: f32,
-) -> String {
+pub fn format_download_progress(downloaded: u64, total: Option<u64>, elapsed_secs: f32) -> String {
     let mb = |b: u64| b as f32 / (1024.0 * 1024.0);
     let safe_t = if elapsed_secs.is_finite() && elapsed_secs > 0.05 {
         elapsed_secs

@@ -519,9 +519,7 @@ impl VoicePipeline {
         let raw_words: Vec<&str> = accepted_text.split_whitespace().collect();
         let (uncommitted_raw, aligned_offset) =
             strip_committed_prefix_with_offset(&raw_words, &self.committed_prefix_tokens);
-        let tail_confs = word_confs
-            .get(aligned_offset..)
-            .unwrap_or(&[]);
+        let tail_confs = word_confs.get(aligned_offset..).unwrap_or(&[]);
 
         let post = finalize_bengali_utterance_with_confidences(
             &uncommitted_raw,
@@ -628,7 +626,8 @@ impl VoicePipeline {
             .iter()
             .map(String::as_str)
             .collect();
-        let (tail, _) = strip_committed_prefix_with_offset(&word_refs, &self.committed_prefix_tokens);
+        let (tail, _) =
+            strip_committed_prefix_with_offset(&word_refs, &self.committed_prefix_tokens);
         if !tail.is_empty() {
             self.last_visible_preedit = Some(tail.clone());
             out.push(VoicePipelineEvent::Preedit {
@@ -837,10 +836,7 @@ fn norm_word_key(word: &str) -> String {
 
 /// Token-anchored prefix stripper preventing dropped or duplicated words if final postprocessing
 /// shifts punctuation or merges/splits a boundary word relative to the committed prefix.
-fn strip_committed_prefix_with_offset(
-    words: &[&str],
-    committed: &[String],
-) -> (String, usize) {
+fn strip_committed_prefix_with_offset(words: &[&str], committed: &[String]) -> (String, usize) {
     if committed.is_empty() {
         return (words.join(" "), 0);
     }

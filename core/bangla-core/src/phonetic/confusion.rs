@@ -462,15 +462,11 @@ pub fn rescore_asr_word_with_confidence(
                 if let Some(cfreq) = dict.exact_freq(&cand) {
                     let cbg = bigram_hits(&cand, prev_word, bigrams);
                     let bigram_override = cbg > 0 && core_bg == 0;
-                    let freq_override = low_conf
-                        && cfreq >= freq.saturating_mul(12)
-                        && cfreq >= 10_000;
+                    let freq_override =
+                        low_conf && cfreq >= freq.saturating_mul(12) && cfreq >= 10_000;
                     if bigram_override || freq_override {
                         let total = score_candidate(&cand, cfreq, prev_word, bigrams);
-                        if best_neighbor
-                            .as_ref()
-                            .is_none_or(|(_, _, bs)| total > *bs)
-                        {
+                        if best_neighbor.as_ref().is_none_or(|(_, _, bs)| total > *bs) {
                             best_neighbor = Some((cand, cfreq, total));
                         }
                     }

@@ -123,7 +123,12 @@ pub fn segmented_toggle(
         .bg(palette.bg_input)
         .border_1()
         .border_color(palette.border)
-        .child(seg("left", left_label.into(), left_active, Box::new(on_left)))
+        .child(seg(
+            "left",
+            left_label.into(),
+            left_active,
+            Box::new(on_left),
+        ))
         .child(seg(
             "right",
             right_label.into(),

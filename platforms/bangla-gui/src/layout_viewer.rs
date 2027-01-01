@@ -871,25 +871,13 @@ impl LayoutViewerWindow {
                     .flex()
                     .flex_col()
                     .justify_between()
-                    .child(
-                        div()
-                            .w_full()
-                            .flex()
-                            .justify_end()
-                            .when(led_on, |d| {
-                                d.child(
-                                    div()
-                                        .w(px(5.0))
-                                        .h(px(5.0))
-                                        .rounded_full()
-                                        .bg(if is_accent {
-                                            palette.text_on_accent
-                                        } else {
-                                            palette.success
-                                        }),
-                                )
-                            }),
-                    )
+                    .child(div().w_full().flex().justify_end().when(led_on, |d| {
+                        d.child(div().w(px(5.0)).h(px(5.0)).rounded_full().bg(if is_accent {
+                            palette.text_on_accent
+                        } else {
+                            palette.success
+                        }))
+                    }))
                     .child(
                         div()
                             .w_full()
@@ -934,9 +922,9 @@ impl LayoutViewerWindow {
         for cap in &r0_caps {
             let w = u(10);
             used0 += w;
-            row0 = row0.child(self.render_3d_alpha_keycap(
-                cap, w, metrics, query, ui_font, kp, palette, cx,
-            ));
+            row0 = row0.child(
+                self.render_3d_alpha_keycap(cap, w, metrics, query, ui_font, kp, palette, cx),
+            );
         }
         let bs_w = trailing_key_width(metrics, used0, r0_caps.len() + 1);
         row0 = row0.child(self.render_modifier_keycap(
@@ -981,9 +969,9 @@ impl LayoutViewerWindow {
                 u(10)
             };
             used1 += w;
-            row1 = row1.child(self.render_3d_alpha_keycap(
-                cap, w, metrics, query, ui_font, kp, palette, cx,
-            ));
+            row1 = row1.child(
+                self.render_3d_alpha_keycap(cap, w, metrics, query, ui_font, kp, palette, cx),
+            );
         }
 
         // Row 2: Caps (1.75u) + A..' (11 × 1u) + Enter (2.25u) => 13 keys, 12 gaps.
@@ -1010,9 +998,9 @@ impl LayoutViewerWindow {
         for cap in &r2_caps {
             let w = u(10);
             used2 += w;
-            row2 = row2.child(self.render_3d_alpha_keycap(
-                cap, w, metrics, query, ui_font, kp, palette, cx,
-            ));
+            row2 = row2.child(
+                self.render_3d_alpha_keycap(cap, w, metrics, query, ui_font, kp, palette, cx),
+            );
         }
         let enter_w = trailing_key_width(metrics, used2, r2_caps.len() + 2);
         row2 = row2.child(self.render_modifier_keycap(
@@ -1052,9 +1040,9 @@ impl LayoutViewerWindow {
         for cap in &r3_caps {
             let w = u(10);
             used3 += w;
-            row3 = row3.child(self.render_3d_alpha_keycap(
-                cap, w, metrics, query, ui_font, kp, palette, cx,
-            ));
+            row3 = row3.child(
+                self.render_3d_alpha_keycap(cap, w, metrics, query, ui_font, kp, palette, cx),
+            );
         }
         let rshift_w = trailing_key_width(metrics, used3, r3_caps.len() + 2);
         row3 = row3.child(self.render_modifier_keycap(
@@ -1202,11 +1190,7 @@ impl LayoutViewerWindow {
             .border_color(kp.chassis_bezel);
 
         let key_well = if fits_width {
-            well_inner
-                .flex()
-                .flex_col()
-                .items_center()
-                .child(rows_col)
+            well_inner.flex().flex_col().items_center().child(rows_col)
         } else {
             well_inner.overflow_x_scroll().child(rows_col)
         };
@@ -1216,13 +1200,11 @@ impl LayoutViewerWindow {
                 .flex()
                 .items_center()
                 .gap_1()
-                .child(
-                    div()
-                        .w(px(6.0))
-                        .h(px(6.0))
-                        .rounded_full()
-                        .bg(if on { on_col } else { kp.legend_dim }),
-                )
+                .child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(if on {
+                    on_col
+                } else {
+                    kp.legend_dim
+                }))
                 .child(
                     div()
                         .text_size(px(9.5))
@@ -1268,8 +1250,7 @@ impl LayoutViewerWindow {
                     .child(led_dot("বাংলা", bangla_mode, palette.success)),
             );
 
-        let deck_border = shader
-            .and_then(|s| s.border_layer(palette, self.hover_glow[0]).ok());
+        let deck_border = shader.and_then(|s| s.border_layer(palette, self.hover_glow[0]).ok());
         let deck_shadow = shader.and_then(|s| s.shadow_layer(palette, true).ok());
 
         // Matte anodized chassis outer frame with very subtle ambient rim glow.
@@ -1289,7 +1270,11 @@ impl LayoutViewerWindow {
                 shader,
                 palette,
                 self.hover_glow,
-                if self.pressed_key.is_some() { 0.44 } else { 0.30 },
+                if self.pressed_key.is_some() {
+                    0.44
+                } else {
+                    0.30
+                },
                 14.0,
                 None,
                 ui_phase,
@@ -1580,7 +1565,9 @@ impl gpui::Render for LayoutViewerWindow {
 
         let composer_card = section_card(
             "Virtual Keypad & Click-to-Compose Pad",
-            Some("Click keycaps above or Bengali vowel/kar buttons below to compose and copy text."),
+            Some(
+                "Click keycaps above or Bengali vowel/kar buttons below to compose and copy text.",
+            ),
             &palette,
         )
         .when(avro_mouse_mode, |el| el.child(mouse_strip))
@@ -1758,19 +1745,15 @@ impl gpui::Render for LayoutViewerWindow {
             let needs_shift = exp.is_ascii_uppercase();
             let mut dots = div().flex().items_center().gap_1();
             for (idx, _) in drill.keys.chars().enumerate() {
-                dots = dots.child(
-                    div()
-                        .w(px(8.))
-                        .h(px(8.))
-                        .rounded_full()
-                        .bg(if idx < self.practice_char_idx {
-                            palette.success
-                        } else if idx == self.practice_char_idx {
-                            palette.accent
-                        } else {
-                            palette.bg_elevated
-                        }),
-                );
+                dots = dots.child(div().w(px(8.)).h(px(8.)).rounded_full().bg(
+                    if idx < self.practice_char_idx {
+                        palette.success
+                    } else if idx == self.practice_char_idx {
+                        palette.accent
+                    } else {
+                        palette.bg_elevated
+                    },
+                ));
             }
             div()
                 .w_full()
@@ -1799,16 +1782,13 @@ impl gpui::Render for LayoutViewerWindow {
                                 .child(drill.display),
                         )
                         .child(dots)
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(palette.text_secondary)
-                                .child(if needs_shift {
-                                    format!("Next key: Shift + '{}'", exp.to_ascii_lowercase())
-                                } else {
-                                    format!("Next key: '{exp}'")
-                                }),
-                        ),
+                        .child(div().text_xs().text_color(palette.text_secondary).child(
+                            if needs_shift {
+                                format!("Next key: Shift + '{}'", exp.to_ascii_lowercase())
+                            } else {
+                                format!("Next key: '{exp}'")
+                            },
+                        )),
                 )
                 .child(
                     div()
@@ -1934,7 +1914,11 @@ impl gpui::Render for LayoutViewerWindow {
                 }),
             )
             .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
-                let search_focused = this.search_field.read(cx).focus_handle(cx).is_focused(window);
+                let search_focused = this
+                    .search_field
+                    .read(cx)
+                    .focus_handle(cx)
+                    .is_focused(window);
                 let comp_focused = this
                     .composer_field
                     .read(cx)
@@ -2008,7 +1992,13 @@ mod tests {
                 let used4 = m125 * 6.0 + sp;
                 let total4 = used4 + trailing_key_width(m, used4, 8) + 7.0 * m.gap_px;
 
-                for (row, tot) in [(0, total0), (1, total1), (2, total2), (3, total3), (4, total4)] {
+                for (row, tot) in [
+                    (0, total0),
+                    (1, total1),
+                    (2, total2),
+                    (3, total3),
+                    (4, total4),
+                ] {
                     assert!(
                         (tot - m.row_content_w).abs() < 0.01,
                         "row {row} ragged edge at vp={vp_w} zoom={zoom}: tot={tot} target={}",
@@ -2065,7 +2055,11 @@ mod tests {
                         .chars()
                         .filter_map(|ch| bangla_core::map_fixed_ascii(layout, ch))
                         .collect();
-                    assert_eq!(built, d.display, "drill mismatch for {layout:?}: keys={}", d.keys);
+                    assert_eq!(
+                        built, d.display,
+                        "drill mismatch for {layout:?}: keys={}",
+                        d.keys
+                    );
                 }
             }
         }

@@ -220,11 +220,7 @@ fn prev_word_utf16_len(buf: &[u16]) -> usize {
     let mut start = end;
     while start > 0 {
         let ch = buf[start - 1];
-        if ch == b' ' as u16
-            || ch == b'\t' as u16
-            || ch == b'\n' as u16
-            || ch == b'\r' as u16
-        {
+        if ch == b' ' as u16 || ch == b'\t' as u16 || ch == b'\n' as u16 || ch == b'\r' as u16 {
             break;
         }
         start -= 1;

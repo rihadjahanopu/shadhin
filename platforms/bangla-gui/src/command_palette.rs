@@ -155,7 +155,10 @@ pub fn build_palette_catalog(lang: UiLanguage) -> Vec<PaletteItem> {
             label: format!("Layout: {}", layout.display_name()),
             subtitle: "Switch Active Layout".to_owned(),
             icon_svg: icons::LAYOUT_GRID,
-            keywords: format!("layout switch {} লেআউট", layout.display_name().to_lowercase()),
+            keywords: format!(
+                "layout switch {} লেআউট",
+                layout.display_name().to_lowercase()
+            ),
         });
     }
 
@@ -363,7 +366,12 @@ pub fn render_command_palette_overlay(
                     .text_color(palette.text_primary)
                     .child(k),
             )
-            .child(div().text_xs().text_color(palette.text_secondary).child(desc))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(palette.text_secondary)
+                    .child(desc),
+            )
     };
 
     div()
@@ -457,10 +465,17 @@ mod tests {
         assert_eq!(all.len(), 10);
 
         let dark = filter_palette_items("graphite", UiLanguage::English, 5);
-        assert!(dark.iter().any(|i| i.action == PaletteAction::SetTheme(ThemeKind::GraphiteDark)));
+        assert!(
+            dark.iter()
+                .any(|i| i.action == PaletteAction::SetTheme(ThemeKind::GraphiteDark))
+        );
 
         let bn_voice = filter_palette_items("ভয়েস", UiLanguage::Bengali, 5);
-        assert!(bn_voice.iter().any(|i| i.action == PaletteAction::JumpTab(SettingsTab::Voice)));
+        assert!(
+            bn_voice
+                .iter()
+                .any(|i| i.action == PaletteAction::JumpTab(SettingsTab::Voice))
+        );
 
         let huge = "বাংলা ".repeat(64);
         let _ = filter_palette_items(&huge, UiLanguage::English, 5);

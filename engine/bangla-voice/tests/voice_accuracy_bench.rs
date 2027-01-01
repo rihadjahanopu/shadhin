@@ -151,10 +151,7 @@ fn installed_zipformer_benchmark_wav0_and_wav1() {
         return;
     };
 
-    for (label, path, ref_opt) in [
-        ("0.wav", &w0, None),
-        ("1.wav", &w1, Some(WAV1_REFERENCE)),
-    ] {
+    for (label, path, ref_opt) in [("0.wav", &w0, None), ("1.wav", &w1, Some(WAV1_REFERENCE))] {
         let samples = load_16k_wav(path);
         let dur_s = samples.len() as f32 / 16_000.0;
         let engine = ZipformerCtcEngine::load(&pack_dir).expect("load zipformer");
@@ -187,7 +184,11 @@ fn installed_zipformer_benchmark_wav0_and_wav1() {
         }
         let elapsed_s = t0.elapsed().as_secs_f32();
         let rtf = elapsed_s / dur_s.max(0.001);
-        let joined = commits.join("").split_whitespace().collect::<Vec<_>>().join(" ");
+        let joined = commits
+            .join("")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
         eprintln!(
             "[bench:{label}] dur={dur_s:.2}s elapsed={elapsed_s:.2}s rtf={rtf:.2} preedits={preedits} commits={} abstains={abstains} text=\"{joined}\"",
             commits.len()

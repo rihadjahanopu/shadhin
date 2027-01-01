@@ -204,7 +204,9 @@ fn build_live_control_card(
 
     section_card(
         "Live Bengali Voice Dictation",
-        Some("100% Local • Zero Audio Stored — offline capture with adaptive denoising & safe IPC."),
+        Some(
+            "100% Local • Zero Audio Stored — offline capture with adaptive denoising & safe IPC.",
+        ),
         palette,
     )
     .child(toggle_row(
@@ -237,7 +239,11 @@ fn build_live_control_card(
             .rounded_md()
             .bg(palette.bg_elevated)
             .border_1()
-            .border_color(if listening { palette.success } else { palette.border })
+            .border_color(if listening {
+                palette.success
+            } else {
+                palette.border
+            })
             .child(
                 div()
                     .flex()
@@ -246,7 +252,11 @@ fn build_live_control_card(
                     .gap_2()
                     .child(action_button(
                         "voice-listen-btn",
-                        if listening { "Stop Mic Listening" } else { "Start Mic Listening" },
+                        if listening {
+                            "Stop Mic Listening"
+                        } else {
+                            "Start Mic Listening"
+                        },
                         listening,
                         palette,
                         move |_, _, cx| st_toggle.update(cx, |s, cx| s.toggle_voice_listening(cx)),
@@ -290,12 +300,13 @@ fn build_live_control_card(
                             .rounded_full()
                             .bg(palette.bg_input)
                             .overflow_hidden()
-                            .child(
-                                div()
-                                    .h_full()
-                                    .w(px((meter_pct * 1.4).max(4.0)))
-                                    .bg(if listening { palette.success } else { palette.accent }),
-                            ),
+                            .child(div().h_full().w(px((meter_pct * 1.4).max(4.0))).bg(
+                                if listening {
+                                    palette.success
+                                } else {
+                                    palette.accent
+                                },
+                            )),
                     ),
             ),
     )
@@ -311,7 +322,12 @@ fn build_live_control_card(
             .flex()
             .flex_col()
             .gap_1()
-            .child(div().text_xs().text_color(palette.text_secondary).child("Input Microphone Device"))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(palette.text_secondary)
+                    .child("Input Microphone Device"),
+            )
             .child(mic_chips),
     )
     .child(
@@ -320,10 +336,18 @@ fn build_live_control_card(
             .rounded_md()
             .bg(palette.bg_input)
             .border_1()
-            .border_color(if abstain_hint.is_some() { palette.warning } else { palette.border })
+            .border_color(if abstain_hint.is_some() {
+                palette.warning
+            } else {
+                palette.border
+            })
             .font_family(ui_font.clone())
             .text_sm()
-            .text_color(if abstain_hint.is_some() { palette.warning } else { palette.text_primary })
+            .text_color(if abstain_hint.is_some() {
+                palette.warning
+            } else {
+                palette.text_primary
+            })
             .child(live_text),
     )
     .child(
@@ -335,7 +359,10 @@ fn build_live_control_card(
             .text_color(palette.text_secondary)
             .child(format!("Accepted: {}", stats.accepted_count))
             .child(format!("Safe Abstained: {}", stats.abstained_count))
-            .child(format!("Short Clicks Filtered: {}", stats.dropped_short_clicks))
+            .child(format!(
+                "Short Clicks Filtered: {}",
+                stats.dropped_short_clicks
+            ))
             .child(format!("Last Confidence: {:.2}", stats.last_confidence))
             .child(format!("First Word: {} ms", stats.first_partial_latency_ms))
             .child(format!("Latency: {} ms", stats.last_latency_ms)),
@@ -705,12 +732,9 @@ fn build_model_packs_card(
             prog.total,
             elapsed,
         );
-        let pct = prog
-            .total
-            .filter(|&t| t > 0)
-            .map_or(35.0_f32, |t| {
-                ((prog.downloaded.min(t) as f32 / t as f32) * 100.0).clamp(4.0, 100.0)
-            });
+        let pct = prog.total.filter(|&t| t > 0).map_or(35.0_f32, |t| {
+            ((prog.downloaded.min(t) as f32 / t as f32) * 100.0).clamp(4.0, 100.0)
+        });
         card = card.child(
             div()
                 .w_full()

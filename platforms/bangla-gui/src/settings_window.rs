@@ -18,9 +18,7 @@ use crate::self_update::{UpdateState, open_url_in_browser};
 use crate::settings_search::search_settings;
 use crate::tabs;
 use crate::text_field::{TextChanged, TextField, render_text_field};
-use crate::ui_widgets::{
-    action_button, info_banner, shadhin_svg_logo, status_dot_pill, ui_icon,
-};
+use crate::ui_widgets::{action_button, info_banner, shadhin_svg_logo, status_dot_pill, ui_icon};
 use crate::welcome_wizard::render_welcome_wizard;
 use bangla_gui_support::gpu_surface::make_gpu_paint_dynamic;
 
@@ -85,14 +83,11 @@ impl SettingsWindow {
                 !st.saved.onboarding_done,
             )
         };
-        let settings_search = cx.new(|cx| {
-            TextField::new("", command_trigger_label(initial_lang), cx)
-        });
-        let palette_search =
-            cx.new(|cx| TextField::new("", command_placeholder(initial_lang), cx));
-        let quick_test_input = cx.new(|cx| {
-            TextField::new("amar sOnar bangla", "Try typing Roman Bangla here…", cx)
-        });
+        let settings_search =
+            cx.new(|cx| TextField::new("", command_trigger_label(initial_lang), cx));
+        let palette_search = cx.new(|cx| TextField::new("", command_placeholder(initial_lang), cx));
+        let quick_test_input =
+            cx.new(|cx| TextField::new("amar sOnar bangla", "Try typing Roman Bangla here…", cx));
         let ui_font_field =
             cx.new(|cx| TextField::new(initial_font, "Font family (e.g. Noto Sans Bengali)", cx));
         let phonetic_test_input =
@@ -1085,17 +1080,11 @@ impl gpui::Render for SettingsWindow {
                     })
                     .hover(|s| s.border_color(palette.accent))
                     .on_click(move |_, _, cx| st_mode_btn.update(cx, |s, cx| s.toggle_mode(cx)))
-                    .child(
-                        div()
-                            .w(px(8.))
-                            .h(px(8.))
-                            .rounded_full()
-                            .bg(if bangla_mode {
-                                palette.success
-                            } else {
-                                palette.text_secondary
-                            }),
-                    )
+                    .child(div().w(px(8.)).h(px(8.)).rounded_full().bg(if bangla_mode {
+                        palette.success
+                    } else {
+                        palette.text_secondary
+                    }))
                     .child(
                         div()
                             .text_xs()
@@ -1327,7 +1316,11 @@ impl gpui::Render for SettingsWindow {
                     }),
                 ))
             })
-            .child(status_dot_pill(footer_status_text, footer_status_dot, &palette))
+            .child(status_dot_pill(
+                footer_status_text,
+                footer_status_dot,
+                &palette,
+            ))
             .child(
                 div()
                     .id("btn-reload-icon")
@@ -1510,50 +1503,52 @@ impl gpui::Render for SettingsWindow {
             .text_color(palette.text_primary)
             .flex()
             .overflow_hidden()
-            .on_key_down(cx.listener(move |this, ev: &gpui::KeyDownEvent, window, cx| {
-                let cmd = ev.keystroke.modifiers.control || ev.keystroke.modifiers.platform;
-                let key = ev.keystroke.key.as_str();
-                if this.palette_open {
-                    match key {
-                        "escape" => {
-                            this.palette_open = false;
-                            cx.notify();
-                        }
-                        "down" => {
-                            this.palette_selected =
-                                wrap_selection_index(this.palette_selected, 1, palette_len);
-                            cx.notify();
-                        }
-                        "up" => {
-                            this.palette_selected =
-                                wrap_selection_index(this.palette_selected, -1, palette_len);
-                            cx.notify();
-                        }
-                        "enter" => {
-                            if let Some(item) = palette_items_for_enter.get(palette_sel) {
-                                this.execute_palette_action(item.action, &st_key_exec, cx);
+            .on_key_down(
+                cx.listener(move |this, ev: &gpui::KeyDownEvent, window, cx| {
+                    let cmd = ev.keystroke.modifiers.control || ev.keystroke.modifiers.platform;
+                    let key = ev.keystroke.key.as_str();
+                    if this.palette_open {
+                        match key {
+                            "escape" => {
+                                this.palette_open = false;
+                                cx.notify();
                             }
+                            "down" => {
+                                this.palette_selected =
+                                    wrap_selection_index(this.palette_selected, 1, palette_len);
+                                cx.notify();
+                            }
+                            "up" => {
+                                this.palette_selected =
+                                    wrap_selection_index(this.palette_selected, -1, palette_len);
+                                cx.notify();
+                            }
+                            "enter" => {
+                                if let Some(item) = palette_items_for_enter.get(palette_sel) {
+                                    this.execute_palette_action(item.action, &st_key_exec, cx);
+                                }
+                            }
+                            _ => {}
                         }
-                        _ => {}
+                        return;
                     }
-                    return;
-                }
-                if cmd && key == "k" {
-                    this.palette_open = true;
-                    this.palette_selected = 0;
-                    this.palette_search.update(cx, |f, cx| f.clear(cx));
-                    let fh = this.palette_search.read(cx).focus_handle(cx);
-                    window.focus(&fh, cx);
-                    cx.notify();
-                } else if cmd && key == "f" {
-                    let fh = this.settings_search.read(cx).focus_handle(cx);
-                    window.focus(&fh, cx);
-                    cx.notify();
-                } else if key == "escape" && this.welcome_open {
-                    this.welcome_open = false;
-                    cx.notify();
-                }
-            }))
+                    if cmd && key == "k" {
+                        this.palette_open = true;
+                        this.palette_selected = 0;
+                        this.palette_search.update(cx, |f, cx| f.clear(cx));
+                        let fh = this.palette_search.read(cx).focus_handle(cx);
+                        window.focus(&fh, cx);
+                        cx.notify();
+                    } else if cmd && key == "f" {
+                        let fh = this.settings_search.read(cx).focus_handle(cx);
+                        window.focus(&fh, cx);
+                        cx.notify();
+                    } else if key == "escape" && this.welcome_open {
+                        this.welcome_open = false;
+                        cx.notify();
+                    }
+                }),
+            )
             .child(sidebar)
             .child(
                 div()

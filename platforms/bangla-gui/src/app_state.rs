@@ -1994,15 +1994,13 @@ impl AppState {
                         if let Some(ipc) = self.voice_ipc.as_mut() {
                             ipc.publish(VoiceIpcOp::DeletePrevWord, 0, "", 10_000);
                         }
-                        self.status_message =
-                            Some("Spoken command: আগের শব্দ মুছুন।".to_owned());
+                        self.status_message = Some("Spoken command: আগের শব্দ মুছুন।".to_owned());
                     }
                     VoiceCommand::DeleteLine => {
                         if let Some(ipc) = self.voice_ipc.as_mut() {
                             ipc.publish(VoiceIpcOp::DeleteLine, 0, "", 10_000);
                         }
-                        self.status_message =
-                            Some("Spoken command: বর্তমান লাইন মুছুন।".to_owned());
+                        self.status_message = Some("Spoken command: বর্তমান লাইন মুছুন।".to_owned());
                     }
                     VoiceCommand::StopListening => {
                         stop_after = true;

@@ -175,12 +175,7 @@ pub trait AsrDecoderBackend: Send {
     fn reset_stream(&mut self) {}
 
     /// Supplies optional offline Bengali dictionary and session bigrams for shallow beam fusion.
-    fn set_lexicon_context(
-        &mut self,
-        _dict: Arc<Dict>,
-        _bigrams: HashMap<(String, String), u64>,
-    ) {
-    }
+    fn set_lexicon_context(&mut self, _dict: Arc<Dict>, _bigrams: HashMap<(String, String), u64>) {}
 
     /// Returns per-word mean token confidence scores aligned to the most recent hypothesis.
     fn last_word_confidences(&self) -> &[f32] {
@@ -281,9 +276,19 @@ impl StreamingZipformerState {
         }
     }
 
-    fn build_hypothesis(&self, vocab: &TokenVocab, is_transducer: bool) -> (RawHypothesis, Vec<f32>) {
+    fn build_hypothesis(
+        &self,
+        vocab: &TokenVocab,
+        is_transducer: bool,
+    ) -> (RawHypothesis, Vec<f32>) {
         let (text, mean_prob, blank_ratio, word_confs) = if is_transducer {
-            decode_transducer_tokens_with_word_confs(vocab, &self.token_ids, &self.token_probs, self.total_frames, self.blank_frames)
+            decode_transducer_tokens_with_word_confs(
+                vocab,
+                &self.token_ids,
+                &self.token_probs,
+                self.total_frames,
+                self.blank_frames,
+            )
         } else {
             let (t, mp, br) = vocab.decode_ctc_ids(&self.token_ids, &self.token_probs);
             (t, mp, br, Vec::new())
@@ -1061,7 +1066,13 @@ impl ZipformerCtcEngine {
         };
         if is_transducer {
             // Fast greedy multi-emit for speculative tail previews; committed chunks use beam search.
-            self.advance_transducer_frames_inner(&mut tmp_st, &owned_slice, enc_frames, enc_dim, false)?;
+            self.advance_transducer_frames_inner(
+                &mut tmp_st,
+                &owned_slice,
+                enc_frames,
+                enc_dim,
+                false,
+            )?;
         } else {
             self.advance_ctc_frames(&mut tmp_st, &owned_slice, enc_frames, enc_dim);
         }
@@ -1151,7 +1162,10 @@ impl ZipformerCtcEngine {
             }
             let dec_in = Array2::from_shape_vec((1, 2), ctx.to_vec())
                 .map_err(|e| VoiceError::Inference(e.to_string()))?;
-            let dec_out = dec.run(vec![(dec_in_name.clone(), NnTensor::I64(dec_in.into_dyn()))])?;
+            let dec_out = dec.run(vec![(
+                dec_in_name.clone(),
+                NnTensor::I64(dec_in.into_dyn()),
+            )])?;
             let first_dec = dec_out.first().ok_or_else(|| {
                 VoiceError::Inference("Transducer decoder produced zero outputs".to_owned())
             })?;
@@ -1373,7 +1387,10 @@ impl ZipformerCtcEngine {
             // Deduplicate identical token sequences keeping highest score.
             let mut dedup: Vec<BeamHyp> = Vec::with_capacity(TRANSDUCER_BEAM_SIZE);
             for cand in next_beams {
-                if !dedup.iter().any(|existing| existing.token_ids == cand.token_ids) {
+                if !dedup
+                    .iter()
+                    .any(|existing| existing.token_ids == cand.token_ids)
+                {
                     dedup.push(cand);
                     if dedup.len() >= TRANSDUCER_BEAM_SIZE {
                         break;
@@ -1395,11 +1412,7 @@ impl AsrDecoderBackend for ZipformerCtcEngine {
         !self.streaming_states.is_empty()
     }
 
-    fn set_lexicon_context(
-        &mut self,
-        dict: Arc<Dict>,
-        bigrams: HashMap<(String, String), u64>,
-    ) {
+    fn set_lexicon_context(&mut self, dict: Arc<Dict>, bigrams: HashMap<(String, String), u64>) {
         self.lexicon_dict = Some(dict);
         self.lexicon_bigrams = bigrams;
     }

@@ -287,14 +287,20 @@ mod tests {
             source: DecoderSource::ZipformerCtc,
         };
         let pre = pipe.evaluate_hypotheses(hyp.clone(), None, false, 10);
-        assert!(pre.iter().any(|e| matches!(e, VoicePipelineEvent::Preedit { .. })));
+        assert!(
+            pre.iter()
+                .any(|e| matches!(e, VoicePipelineEvent::Preedit { .. }))
+        );
         let fin = pipe.evaluate_hypotheses(hyp, None, true, 12);
         assert!(
-            fin.iter().any(|e| matches!(e, VoicePipelineEvent::Commit { text, .. } if text.contains("বাংলা"))),
+            fin.iter().any(
+                |e| matches!(e, VoicePipelineEvent::Commit { text, .. } if text.contains("বাংলা"))
+            ),
             "borderline speech in Balanced mode must commit, not wipe: {fin:?}"
         );
         assert!(
-            !fin.iter().any(|e| matches!(e, VoicePipelineEvent::Abstained { .. })),
+            !fin.iter()
+                .any(|e| matches!(e, VoicePipelineEvent::Abstained { .. })),
             "must not emit Abstained/ClearPreedit on clean borderline Bengali speech"
         );
     }
@@ -377,12 +383,16 @@ mod tests {
         let e2 = pipe.evaluate_hypotheses(mk("আমি বাংলা লিখছি এখন"), None, false, 12);
         assert_eq!(e2.len(), 2);
         assert!(matches!(&e2[0], VoicePipelineEvent::Commit { text, .. } if text == "আমি "));
-        assert!(matches!(&e2[1], VoicePipelineEvent::Preedit { text, .. } if text == "বাংলা লিখছি এখন"));
+        assert!(
+            matches!(&e2[1], VoicePipelineEvent::Preedit { text, .. } if text == "বাংলা লিখছি এখন")
+        );
 
         let e3 = pipe.evaluate_hypotheses(mk("আমি বাংলা লিখছি এখন দ্রুত"), None, false, 14);
         assert_eq!(e3.len(), 2);
         assert!(matches!(&e3[0], VoicePipelineEvent::Commit { text, .. } if text == "বাংলা "));
-        assert!(matches!(&e3[1], VoicePipelineEvent::Preedit { text, .. } if text == "লিখছি এখন দ্রুত"));
+        assert!(
+            matches!(&e3[1], VoicePipelineEvent::Preedit { text, .. } if text == "লিখছি এখন দ্রুত")
+        );
 
         let e4 = pipe.evaluate_hypotheses(mk("আমি বাংলা লিখছি এখন দ্রুত"), None, true, 15);
         assert!(

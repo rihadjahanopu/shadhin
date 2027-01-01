@@ -258,8 +258,8 @@ pub fn download_and_install_pack_with_progress(
         for &(local_name, file_url) in spec.multi_files {
             let target_file = pack_dir.join(local_name);
             if target_file.is_file() {
-                completed_bytes =
-                    completed_bytes.saturating_add(fs::metadata(&target_file).map_or(0, |m| m.len()));
+                completed_bytes = completed_bytes
+                    .saturating_add(fs::metadata(&target_file).map_or(0, |m| m.len()));
                 continue;
             }
             let base = completed_bytes;

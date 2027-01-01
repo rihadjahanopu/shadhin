@@ -61,7 +61,11 @@ pub fn render_welcome_wizard(
                     } else {
                         palette.text_secondary
                     })
-                    .child(if done { "✓".to_owned() } else { format!("{}", idx + 1) }),
+                    .child(if done {
+                        "✓".to_owned()
+                    } else {
+                        format!("{}", idx + 1)
+                    }),
             )
             .child(
                 div()
@@ -85,7 +89,11 @@ pub fn render_welcome_wizard(
             let presets = [
                 (
                     "smart",
-                    if is_bn { "স্মার্ট অ্যাসিস্ট্যান্ট" } else { "Smart Assistant" },
+                    if is_bn {
+                        "স্মার্ট অ্যাসিস্ট্যান্ট"
+                    } else {
+                        "Smart Assistant"
+                    },
                     if is_bn {
                         "ইমোজি, ইংরেজি পাস-থ্রু, স্মার্ট র‍্যাঙ্কিং ও অটো লার্নিং।"
                     } else {
@@ -94,7 +102,11 @@ pub fn render_welcome_wizard(
                 ),
                 (
                     "avro",
-                    if is_bn { "অভ্র ক্লাসিক" } else { "Avro Classic" },
+                    if is_bn {
+                        "অভ্র ক্লাসিক"
+                    } else {
+                        "Avro Classic"
+                    },
                     if is_bn {
                         "সাদামাটা ক্লাসিক অভ্র টাইপিং (ইমোজি/প্রেডিকশন ছাড়া)।"
                     } else {
@@ -103,7 +115,11 @@ pub fn render_welcome_wizard(
                 ),
                 (
                     "writer",
-                    if is_bn { "রাইটার / ফোকাস" } else { "Writer / Focus" },
+                    if is_bn {
+                        "রাইটার / ফোকাস"
+                    } else {
+                        "Writer / Focus"
+                    },
                     if is_bn {
                         "শান্ত লেখালিখি: সাজেশন চালু, ইমোজি বন্ধ, অটো-ফেড বার।"
                     } else {
@@ -238,12 +254,11 @@ pub fn render_welcome_wizard(
                             .items_center()
                             .justify_between()
                             .gap_2()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(palette.text_secondary)
-                                    .child(format!("{font_missing} recommended Bengali/Syloti font(s) missing.")),
-                            )
+                            .child(div().text_xs().text_color(palette.text_secondary).child(
+                                format!(
+                                    "{font_missing} recommended Bengali/Syloti font(s) missing."
+                                ),
+                            ))
                             .child(action_button(
                                 "wiz-install-fonts",
                                 "Install Fonts",
@@ -396,7 +411,11 @@ pub fn render_welcome_wizard(
                         )
                         .child(action_button(
                             "wiz-skip",
-                            if is_bn { "এড়িয়ে যান" } else { "Skip" },
+                            if is_bn {
+                                "এড়িয়ে যান"
+                            } else {
+                                "Skip"
+                            },
                             false,
                             palette,
                             move |_, win, cx| skip_cb(win, cx),
@@ -412,8 +431,22 @@ pub fn render_welcome_wizard(
                         .border_b_1()
                         .border_color(palette.border)
                         .child(step_dot(0, if is_bn { "স্টাইল" } else { "Style" }))
-                        .child(step_dot(1, if is_bn { "থিম ও ফন্ট" } else { "Theme" }))
-                        .child(step_dot(2, if is_bn { "প্রস্তুত!" } else { "Ready" })),
+                        .child(step_dot(
+                            1,
+                            if is_bn {
+                                "থিম ও ফন্ট"
+                            } else {
+                                "Theme"
+                            },
+                        ))
+                        .child(step_dot(
+                            2,
+                            if is_bn {
+                                "প্রস্তুত!"
+                            } else {
+                                "Ready"
+                            },
+                        )),
                 )
                 .child(body)
                 .child(
@@ -425,21 +458,23 @@ pub fn render_welcome_wizard(
                         .flex()
                         .items_center()
                         .justify_between()
-                        .child(
-                            div().when(step > 0, |d| {
-                                d.child(action_button(
-                                    "wiz-back",
-                                    if is_bn { "পিছনে" } else { "Back" },
-                                    false,
-                                    palette,
-                                    move |_, win, cx| back_cb(step.saturating_sub(1), win, cx),
-                                ))
-                            }),
-                        )
+                        .child(div().when(step > 0, |d| {
+                            d.child(action_button(
+                                "wiz-back",
+                                if is_bn { "পিছনে" } else { "Back" },
+                                false,
+                                palette,
+                                move |_, win, cx| back_cb(step.saturating_sub(1), win, cx),
+                            ))
+                        }))
                         .child(if step < 2 {
                             action_button(
                                 "wiz-next",
-                                if is_bn { "পরবর্তী" } else { "Continue" },
+                                if is_bn {
+                                    "পরবর্তী"
+                                } else {
+                                    "Continue"
+                                },
                                 true,
                                 palette,
                                 move |_, win, cx| next_cb(step.saturating_add(1), win, cx),
@@ -447,7 +482,11 @@ pub fn render_welcome_wizard(
                         } else {
                             action_button(
                                 "wiz-done",
-                                if is_bn { "টাইপিং শুরু করুন" } else { "Start Typing" },
+                                if is_bn {
+                                    "টাইপিং শুরু করুন"
+                                } else {
+                                    "Start Typing"
+                                },
                                 true,
                                 palette,
                                 move |_, win, cx| done_cb(win, cx),

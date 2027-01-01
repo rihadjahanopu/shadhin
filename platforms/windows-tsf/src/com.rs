@@ -334,19 +334,15 @@ impl BanglaTextService_Impl {
             let frame = &events[idx];
             match frame.op {
                 VoiceIpcOp::UndoLast => {
-                    let expected = self
-                        .inner
-                        .try_borrow_mut()
-                        .ok()
-                        .and_then(|mut st| {
-                            if st.last_voice_focus_epoch == focus_epoch
-                                && !st.last_voice_text.is_empty()
-                            {
-                                Some(core::mem::take(&mut st.last_voice_text))
-                            } else {
-                                None
-                            }
-                        });
+                    let expected = self.inner.try_borrow_mut().ok().and_then(|mut st| {
+                        if st.last_voice_focus_epoch == focus_epoch
+                            && !st.last_voice_text.is_empty()
+                        {
+                            Some(core::mem::take(&mut st.last_voice_text))
+                        } else {
+                            None
+                        }
+                    });
                     if let Some(txt) = expected {
                         let exp_u16: Vec<u16> = txt.encode_utf16().collect();
                         let session: ITfEditSession = UndoLastVoiceEditSession::new(
@@ -364,9 +360,11 @@ impl BanglaTextService_Impl {
                     if let Ok(mut st) = self.inner.try_borrow_mut() {
                         st.last_voice_text.clear();
                     }
-                    let session: ITfEditSession =
-                        UndoLastVoiceEditSession::new_prev_word(context.clone(), Rc::clone(&tracker))
-                            .into();
+                    let session: ITfEditSession = UndoLastVoiceEditSession::new_prev_word(
+                        context.clone(),
+                        Rc::clone(&tracker),
+                    )
+                    .into();
                     request_edit_session(&context, client_id, &session);
                     idx += 1;
                     continue;
