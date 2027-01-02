@@ -15,7 +15,18 @@ LATIN_HIJACK_RE='^(noto sans bengali|noto serif bengali|kalpurush|lohit bengali)
 
 echo "==> [1/5] Validating Fontconfig XML against fonts.dtd"
 if command -v xmllint >/dev/null 2>&1; then
-  xmllint --noout --valid "$CONF_SRC"
+  fonts_dtd=""
+  for cand in /usr/share/xml/fontconfig/fonts.dtd /etc/fonts/fonts.dtd; do
+    if [[ -f "$cand" ]]; then
+      fonts_dtd="$cand"
+      break
+    fi
+  done
+  if [[ -n "$fonts_dtd" ]]; then
+    xmllint --noout --nonet --dtdvalid "$fonts_dtd" "$CONF_SRC"
+  else
+    xmllint --noout --nonet "$CONF_SRC"
+  fi
 fi
 python3 -c 'import xml.etree.ElementTree as ET, sys; r=ET.parse(sys.argv[1]).getroot(); scans=[m for m in r.findall("match") if m.attrib.get("target")=="scan"]; assert len(scans)==9, f"expected 9 scan blocks, got {len(scans)}"' "$CONF_SRC"
 

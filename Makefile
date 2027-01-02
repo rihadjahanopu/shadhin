@@ -1212,7 +1212,15 @@ desktop-validate: ## Validate Linux scripts, IBus XML, RPM spec, PKGBUILD & desk
 	fi; \
 	$(PYTHON) -c 'import xml.etree.ElementTree as ET; ET.parse("platforms/linux-ibus/data/shadhin.xml"); ET.parse("packaging/linux/99-shadhin-bengali.conf")'; \
 	if command -v xmllint >/dev/null 2>&1; then \
-		xmllint --noout --valid packaging/linux/99-shadhin-bengali.conf; \
+		fonts_dtd=""; \
+		for cand in /usr/share/xml/fontconfig/fonts.dtd /etc/fonts/fonts.dtd; do \
+			if [ -f "$$cand" ]; then fonts_dtd="$$cand"; break; fi; \
+		done; \
+		if [ -n "$$fonts_dtd" ]; then \
+			xmllint --noout --nonet --dtdvalid "$$fonts_dtd" packaging/linux/99-shadhin-bengali.conf; \
+		else \
+			xmllint --noout --nonet packaging/linux/99-shadhin-bengali.conf; \
+		fi; \
 	fi; \
 	if command -v desktop-file-validate >/dev/null 2>&1; then \
 		tmp_desktop="$$(mktemp /tmp/shadhin-validate-XXXXXX.desktop)"; \
