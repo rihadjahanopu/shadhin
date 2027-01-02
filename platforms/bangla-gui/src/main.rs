@@ -300,6 +300,7 @@ fn main() {
                         });
                         toast::sync_toast_window(&state_poll, app);
                         transcript_bubble::sync_transcript_bubble(&state_poll, app);
+                        app_state::sync_layout_viewer_closed_state(&state_poll, app);
                         for cmd in ui_cmds {
                             match cmd {
                                 VoiceInboundCommand::ToggleTopBar => {

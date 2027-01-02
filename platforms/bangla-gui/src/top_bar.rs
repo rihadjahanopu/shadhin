@@ -9,7 +9,7 @@ use xgpui_shader::painted;
 
 use crate::app_state::{
     AppState, SettingsTab, dismiss_top_bar_tooltip, open_emoji_picker, open_layout_viewer,
-    open_or_focus_settings,
+    open_or_focus_settings, toggle_virtual_keypad,
 };
 use crate::ui_widgets::shadhin_svg_logo;
 use crate::utility_window::start_floating_window_move;
@@ -679,7 +679,11 @@ impl gpui::Render for TopBarWindow {
         let mouse_btn = self.render_dock_icon(
             TooltipSpec {
                 id: "tb-avro-mouse",
-                title: "Virtual Keypad (Click to Type)".into(),
+                title: if avro_mouse {
+                    "Virtual Keypad ON (Click to Close)".into()
+                } else {
+                    "Virtual Keypad (Click to Type)".into()
+                },
                 shortcut: "",
                 anchor_x: 211.0,
                 anchor_w: 28.0,
@@ -689,7 +693,7 @@ impl gpui::Render for TopBarWindow {
             None,
             false,
             &palette,
-            move |_, _, cx| open_layout_viewer(&st_mouse, true, cx),
+            move |_, _, cx| toggle_virtual_keypad(&st_mouse, cx),
             cx,
         );
 

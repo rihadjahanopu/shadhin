@@ -2511,6 +2511,49 @@ pub fn toggle_top_bar_window(state: &Entity<AppState>, show_only: bool, cx: &mut
     }
 }
 
+/// Toggles the Top Bar's Virtual Keypad (Click-to-Type Pad): opens with `Pad ON` when inactive,
+/// or disables `avro_mouse_mode` and closes the window cleanly when already active.
+pub fn toggle_virtual_keypad(state: &Entity<AppState>, cx: &mut App) {
+    let (existing, pad_on) = {
+        let st = state.read(cx);
+        (st.layout_viewer_window, st.avro_mouse_mode)
+    };
+    if let Some(handle) = existing {
+        let is_open = handle.update(cx, |_, _, _| {}).is_ok();
+        if is_open && pad_on {
+            let _ = handle.update(cx, |_, win, _| win.remove_window());
+            state.update(cx, |st, cx| {
+                st.layout_viewer_window = None;
+                st.avro_mouse_mode = false;
+                cx.notify();
+            });
+            return;
+        }
+        if !is_open {
+            state.update(cx, |st, cx| {
+                st.layout_viewer_window = None;
+                st.avro_mouse_mode = false;
+                cx.notify();
+            });
+        }
+    }
+    open_layout_viewer(state, true, cx);
+}
+
+/// Clears `avro_mouse_mode` if the user closed the Layout Viewer window via the OS close button.
+pub fn sync_layout_viewer_closed_state(state: &Entity<AppState>, cx: &mut App) {
+    let existing = state.read(cx).layout_viewer_window;
+    if let Some(handle) = existing
+        && handle.update(cx, |_, _, _| {}).is_err()
+    {
+        state.update(cx, |st, cx| {
+            st.layout_viewer_window = None;
+            st.avro_mouse_mode = false;
+            cx.notify();
+        });
+    }
+}
+
 /// Opens or brings to front the `wgpu`-accelerated Interactive Keyboard Layout Viewer / Click-to-Type Pad.
 pub fn open_layout_viewer(state: &Entity<AppState>, avro_mouse: bool, cx: &mut App) {
     sync_macos_activation_policy(true, cx);
