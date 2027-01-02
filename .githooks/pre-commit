@@ -95,7 +95,7 @@ if [[ "${SHADHIN_SKIP_RUST:-0}" != "1" && "$HAS_RUST" == "true" ]] && command -v
           ed=2021
           ;;
       esac
-      rustfmt --edition "$ed" --check "$file"
+      rustfmt --edition "$ed" --check --config skip_children=true "$file"
     fi
   done
   if command -v make >/dev/null 2>&1; then
