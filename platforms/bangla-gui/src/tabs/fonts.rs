@@ -344,7 +344,7 @@ pub fn render_fonts_tab(
                     .text_xs()
                     .text_color(palette.text_secondary)
                     .child(
-                        "Use Repair All on Portable/Flatpak builds or to fix missing Linux/Deepin shaping (installs v2 99-shadhin-bengali.conf + global fc-cache -f).",
+                        "Use Repair All on Portable/Flatpak builds or to fix missing Linux/Deepin shaping (installs v4 99-shadhin-bengali.conf + global fc-cache -f).",
                     ),
             )
             .child(action_button(

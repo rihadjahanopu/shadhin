@@ -10,7 +10,7 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CONF_SRC="$REPO_ROOT/packaging/linux/99-shadhin-bengali.conf"
 FONT_DIR="$REPO_ROOT/data/fonts"
-BROKEN_RE='(^|,)(freesans|freemono|freeserif|unifont|unifont jp|unifont upper|droid sans fallback|droid sans fallback full|code2000)(,|$)'
+BROKEN_RE='(^|,)(freesans|freemono|freeserif|[^,]*unifont[^,]*|[^,]*droid sans fallback[^,]*|code2000)(,|$)'
 LATIN_HIJACK_RE='^(noto sans bengali|noto serif bengali|kalpurush|lohit bengali)$'
 
 echo "==> [1/5] Validating Fontconfig XML against fonts.dtd"
@@ -28,7 +28,7 @@ if command -v xmllint >/dev/null 2>&1; then
     xmllint --noout --nonet "$CONF_SRC"
   fi
 fi
-python3 -c 'import xml.etree.ElementTree as ET, sys; r=ET.parse(sys.argv[1]).getroot(); scans=[m for m in r.findall("match") if m.attrib.get("target")=="scan"]; assert len(scans)==9, f"expected 9 scan blocks, got {len(scans)}"' "$CONF_SRC"
+python3 -c 'import xml.etree.ElementTree as ET, sys; r=ET.parse(sys.argv[1]).getroot(); scans=[m for m in r.findall("match") if m.attrib.get("target")=="scan"]; assert len(scans)==6, f"expected 6 scan blocks, got {len(scans)}"' "$CONF_SRC"
 
 verify_env() {
   local mode="$1"
@@ -123,8 +123,7 @@ from gi.repository import Pango, PangoCairo
 
 mode, loc = sys.argv[1:3]
 broken = re.compile(
-    r"^(freesans|freemono|freeserif|unifont|unifont jp|unifont upper|"
-    r"droid sans fallback|droid sans fallback full|code2000)$",
+    r"^(freesans|freemono|freeserif|.*unifont.*|.*droid sans fallback.*|code2000)$",
     re.I,
 )
 font_map = PangoCairo.font_map_get_default()
@@ -151,8 +150,7 @@ from PyQt5.QtGui import QFont, QFontInfo, QTextLayout
 
 mode, loc = sys.argv[1:3]
 broken = re.compile(
-    r"^(freesans|freemono|freeserif|unifont|unifont jp|unifont upper|"
-    r"droid sans fallback|droid sans fallback full|code2000)$",
+    r"^(freesans|freemono|freeserif|.*unifont.*|.*droid sans fallback.*|code2000)$",
     re.I,
 )
 app = QApplication([])

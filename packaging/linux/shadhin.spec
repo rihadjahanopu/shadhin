@@ -99,7 +99,7 @@ fi
 if [ -f /usr/share/shadhin/99-shadhin-bengali.conf ] && [ -d /etc/fonts/conf.d ]; then
   if [ ! -f /etc/fonts/conf.d/99-shadhin-bengali.conf ] || \
      (grep -q 'Shadhin Bengali OpenType shaping policy' /etc/fonts/conf.d/99-shadhin-bengali.conf 2>/dev/null && \
-      ! grep -q 'shadhin-fontconfig-version=3' /etc/fonts/conf.d/99-shadhin-bengali.conf 2>/dev/null); then
+      ! grep -q 'shadhin-fontconfig-version=4' /etc/fonts/conf.d/99-shadhin-bengali.conf 2>/dev/null); then
     cp -f /usr/share/shadhin/99-shadhin-bengali.conf /etc/fonts/conf.d/99-shadhin-bengali.conf || true
     chmod 644 /etc/fonts/conf.d/99-shadhin-bengali.conf || true
   fi

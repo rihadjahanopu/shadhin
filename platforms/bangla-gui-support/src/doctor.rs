@@ -476,7 +476,7 @@ impl ShadhinDoctorReport {
                 score = score.saturating_sub(15);
                 let culprit = conflict_culprit.unwrap_or("FreeFont/Unifont");
                 notes.push(format!(
-                    "Incompatible fallback font ({culprit}) conflicts with Bengali shaping (e.g. রাব্বি); click Settings -> Fonts -> Repair All (installs v3 99-shadhin-bengali.conf + global fc-cache -f)."
+                    "Incompatible fallback font ({culprit}) conflicts with Bengali shaping (e.g. রাব্বি); click Settings -> Fonts -> Repair All (installs v4 99-shadhin-bengali.conf + global fc-cache -f)."
                 ));
             }
             if fontconfig_policy_version
@@ -484,7 +484,7 @@ impl ShadhinDoctorReport {
             {
                 score = score.saturating_sub(10);
                 notes.push(format!(
-                    "Outdated 99-shadhin-bengali.conf detected (v{}); run Settings -> Fonts -> Repair All to upgrade to locale-independent v3.",
+                    "Outdated 99-shadhin-bengali.conf detected (v{}); run Settings -> Fonts -> Repair All to upgrade to locale-independent v4.",
                     fontconfig_policy_version.unwrap_or(1)
                 ));
             }
@@ -791,18 +791,12 @@ fn linux_fc_match_family(pattern: &str) -> String {
 }
 
 fn is_broken_bengali_fallback_font(family: &str) -> bool {
+    let lower = family.trim().to_ascii_lowercase();
     matches!(
-        family.trim().to_ascii_lowercase().as_str(),
-        "freesans"
-            | "freemono"
-            | "freeserif"
-            | "unifont"
-            | "unifont jp"
-            | "unifont upper"
-            | "droid sans fallback"
-            | "droid sans fallback full"
-            | "code2000"
-    )
+        lower.as_str(),
+        "freesans" | "freemono" | "freeserif" | "code2000"
+    ) || lower.contains("unifont")
+        || lower.contains("droid sans fallback")
 }
 
 fn linux_freefont_claims_bengali() -> bool {
@@ -954,7 +948,7 @@ mod tests {
             bengali_sans_font: Some("Noto Sans Bengali"),
             bengali_serif_font: Some("Noto Serif Bengali"),
             freefont_claims_bengali: Some(false),
-            fontconfig_policy_version: Some(Some(3)),
+            fontconfig_policy_version: Some(Some(4)),
             fcitx5_qt_plugin_present: Some(true),
             is_flatpak: Some(false),
             is_snap: Some(false),
@@ -1081,7 +1075,7 @@ mod tests {
             bengali_sans_charset_font: Some("Noto Sans Bengali"),
             bengali_serif_charset_font: Some("Noto Serif Bengali"),
             freefont_claims_bengali: Some(false),
-            fontconfig_policy_version: Some(Some(3)),
+            fontconfig_policy_version: Some(Some(4)),
             fcitx5_qt_plugin_present: Some(true),
             is_flatpak: Some(false),
             is_snap: Some(false),
@@ -1096,6 +1090,7 @@ mod tests {
     #[test]
     fn doctor_flags_unifont_and_droid_fallback_for_bengali() {
         assert!(is_broken_bengali_fallback_font("Unifont"));
+        assert!(is_broken_bengali_fallback_font("Unifont-JP"));
         assert!(is_broken_bengali_fallback_font("Unifont Upper"));
         assert!(is_broken_bengali_fallback_font("Droid Sans Fallback"));
         assert!(is_broken_bengali_fallback_font("Code2000"));
@@ -1120,7 +1115,7 @@ mod tests {
             bengali_serif_font: Some("Noto Serif Bengali"),
             bengali_mono_charset_font: Some("Unifont"),
             freefont_claims_bengali: Some(false),
-            fontconfig_policy_version: Some(Some(3)),
+            fontconfig_policy_version: Some(Some(4)),
             fcitx5_qt_plugin_present: Some(true),
             is_flatpak: Some(false),
             is_snap: Some(false),

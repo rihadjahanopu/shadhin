@@ -353,7 +353,7 @@ pub const LINUX_FONTCONFIG_POLICY: &str =
     include_str!("../../../packaging/linux/99-shadhin-bengali.conf");
 
 /// Current schema version expected in `shadhin-fontconfig-version=<N>`.
-pub const LINUX_FONTCONFIG_VERSION: u32 = 3;
+pub const LINUX_FONTCONFIG_VERSION: u32 = 4;
 
 /// Returns a copy-paste helper command fixing sandboxed Flatpak apps (e.g., FreeTube, NoteCraft)
 /// whose internal Fontconfig ignores the host `~/.config/fontconfig/conf.d/`.
@@ -774,7 +774,7 @@ mod tests {
     }
 
     #[test]
-    fn embedded_linux_fontconfig_policy_is_v3_and_scans_all_broken_fonts() {
+    fn embedded_linux_fontconfig_policy_is_v4_and_scans_all_broken_fonts() {
         assert_eq!(
             parse_fontconfig_policy_version(LINUX_FONTCONFIG_POLICY),
             Some(LINUX_FONTCONFIG_VERSION)
@@ -784,10 +784,7 @@ mod tests {
             "FreeSans",
             "FreeSerif",
             "Unifont",
-            "Unifont JP",
-            "Unifont Upper",
             "Droid Sans Fallback",
-            "Droid Sans Fallback Full",
             "Code2000",
         ] {
             assert!(
@@ -795,6 +792,7 @@ mod tests {
                 "missing broken-font scan block for {family}"
             );
         }
+        assert!(LINUX_FONTCONFIG_POLICY.contains("compare=\"contains\""));
         assert!(LINUX_FONTCONFIG_POLICY.contains("<int>0x0980</int>"));
         assert!(LINUX_FONTCONFIG_POLICY.contains("<int>0x09FF</int>"));
         assert!(LINUX_FONTCONFIG_POLICY.contains("target=\"scan\""));
@@ -802,7 +800,7 @@ mod tests {
     }
 
     #[test]
-    fn fontconfig_policy_upgrades_v1_and_v2_managed_and_preserves_custom_files() {
+    fn fontconfig_policy_upgrades_v1_to_v3_managed_and_preserves_custom_files() {
         let dir = std::env::temp_dir().join(format!("shadhin_fc_test_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let conf_dir = dir.join("fontconfig").join("conf.d");
@@ -820,35 +818,23 @@ mod tests {
             ensure_linux_fontconfig_policy_in(&dir, None, false).expect("current"),
             LinuxFontconfigStatus::Current
         );
-        // 3. Old v1 managed policy (no version marker) -> Upgraded to v3.
-        fs::write(
-            &dest,
+        // 3. Old v1..v3 managed policies -> Upgraded to v4.
+        for old in [
             "<!-- Shadhin Bengali OpenType shaping policy -->\n<fontconfig/>\n",
-        )
-        .expect("write v1");
-        assert_eq!(
-            ensure_linux_fontconfig_policy_in(&dir, None, false).expect("upgrade v1"),
-            LinuxFontconfigStatus::Upgraded
-        );
-        assert_eq!(
-            parse_fontconfig_policy_version(&fs::read_to_string(&dest).expect("read")),
-            Some(3)
-        );
-        // 4. Old v2 managed policy -> Upgraded to v3.
-        fs::write(
-            &dest,
             "<!-- Shadhin Bengali OpenType shaping policy\nshadhin-fontconfig-version=2 -->\n<fontconfig/>\n",
-        )
-        .expect("write v2");
-        assert_eq!(
-            ensure_linux_fontconfig_policy_in(&dir, None, false).expect("upgrade v2"),
-            LinuxFontconfigStatus::Upgraded
-        );
-        assert_eq!(
-            parse_fontconfig_policy_version(&fs::read_to_string(&dest).expect("read")),
-            Some(3)
-        );
-        // 5. Custom user policy (no Shadhin header) -> Preserved.
+            "<!-- Shadhin Bengali OpenType shaping policy\nshadhin-fontconfig-version=3 -->\n<fontconfig/>\n",
+        ] {
+            fs::write(&dest, old).expect("write old");
+            assert_eq!(
+                ensure_linux_fontconfig_policy_in(&dir, None, false).expect("upgrade"),
+                LinuxFontconfigStatus::Upgraded
+            );
+            assert_eq!(
+                parse_fontconfig_policy_version(&fs::read_to_string(&dest).expect("read")),
+                Some(4)
+            );
+        }
+        // 4. Custom user policy (no Shadhin header) -> Preserved.
         let custom = "<fontconfig><!-- user custom --></fontconfig>\n";
         fs::write(&dest, custom).expect("write custom");
         assert_eq!(
