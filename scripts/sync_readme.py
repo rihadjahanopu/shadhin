@@ -1548,7 +1548,7 @@ def build_screenshots_block(bn: bool = False) -> str:
     ]
     if not available:
         return ""
-    heading = "### স্ক্রিনশট গ্যালারি" if bn else "### Screenshots"
+    heading = "## স্ক্রিনশট গ্যালারি" if bn else "### Screenshots"
     lead = (
         "আধুনিক GPUI / `wgpu` ডেস্কটপ সঙ্গী ও Windows 11 Notepad-এ বাংলা ও সিলেটি নাগরী টাইপিংয়ের ঝলক।"
         if bn
