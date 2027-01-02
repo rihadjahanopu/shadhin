@@ -2,6 +2,35 @@
 
 All notable changes to Shadhin will be documented in this file.
 
+## [0.6.0] - 2027-01-02
+
+### Added
+
+- **Dedicated `Updates` (`UPDATE`) Tab with Animated Progress (`platforms/bangla-gui`)**:
+  - Added `platforms/bangla-gui/src/tabs/updates.rs`, `DOWNLOAD` SVG icon, bilingual `UPDATE` / `আপডেট` sidebar group, sidebar accent dot badge, and live `%` progress bar in the update banner and Tray label.
+  - Wired `fetch_url_to_file_with_progress()` and `DownloadVerifying` events through `self_update.rs` and `app_state.rs` with a 4-stage tracker (`Check` → `Download` → `Verify SHA-256` → `Ready ✓`) and animated shimmer progress bar (`MB/s` + ETA).
+  - Removed duplicate `Check for Updates` buttons from `General` and `Output & Converter`, routing Tray update clicks, health pill, search, and `Ctrl+K` directly to `SettingsTab::Updates`.
+- **Dedicated `Fonts` Sidebar Tab (`platforms/bangla-gui`)**:
+  - Moved the SIL OFL Font Pack (`Noto Sans Bengali`, `Kalpurush`, `Noto Sans Syloti Nagri`, `Repair All` / `Install Missing`, `Use as UI`) and Candidate Bar Typography cards into `platforms/bangla-gui/src/tabs/fonts.rs` under `CORE` with a new `TYPE` SVG icon and a warning dot badge when fonts are missing.
+  - Updated `General`'s `Open Font Studio` shortcut and bilingual Settings search to open `SettingsTab::Fonts` directly.
+- **Floating Live Transcript Bubble (`platforms/bangla-gui/src/transcript_bubble.rs`)**:
+  - Added a click-through, non-activating `360 × 52 px` live voice dictation pill (modeled on `toast.rs`) displaying a pulsing 5-bar RMS meter, trailing 44 UTF-8-safe chars of live transcript, and a `1.2 s` commit/abstain flash while Settings is closed.
+- **Community Theme Presets & Hex JSON Copy/Paste (`platforms/bangla-gui/src/tabs/interface.rs`)**:
+  - Added one-click `Nord`, `Dracula`, `Catppuccin`, `Solarized Dark`, and `AMOLED Black` presets wired to `ThemeKind::Custom` (WCAG `>= 4.5:1` contrast) plus dependency-free `Copy Theme JSON` / `Paste Theme JSON` (`<= 512` bytes, strict `#RRGGBB` validation).
+- **Practice Mode Live WPM & Accuracy% (`platforms/bangla-gui/src/layout_viewer.rs`)**:
+  - Added live bounded `WPM`, `Accuracy %`, `Words`, and `Reset Stats` tracking to the ANSI 60% Layout Viewer `Practice` strip.
+- **Read-Only Settings Backup Export (`platforms/bangla-gui/src/tabs/output.rs`)**:
+  - Added `Copy Settings Backup` and non-destructive `Save Backup to Downloads` (`shadhin-backup-YYYY-MM-DD.txt` via `create_new(true)` with `-2..99` suffixing) covering `settings.ini`, `autocorrect.tsv`, and `user_words.tsv`.
+
+### Changed
+
+- Made the Floating Top Bar's `• EN` / `• বা` / `• ꠍꠤ` badge clickable to toggle Bangla/English mode directly without triggering window drag.
+- Added a quick Bengali & Syloti fonts status row (`Repair All Fonts` / `Install Missing Fonts` + `Open Font Studio`) in `General` and added a `"Reload"` text label beside the footer rotate icon button.
+
+### Fixed
+
+- Kept the Floating Top Bar's `• EN` / `• বা` / `• ꠍꠤ` context badge visible on hover so trailing icons stop shifting left and leaving blank space at the right edge of the capsule.
+
 ## [0.5.0] - 2027-01-01
 
 ### Added
