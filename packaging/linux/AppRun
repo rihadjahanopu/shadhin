@@ -75,7 +75,7 @@ case "${1:-}" in
     fc_src="$APPDIR/usr/share/shadhin/99-shadhin-bengali.conf"
     fc_dst="$cfg_home/fontconfig/conf.d/99-shadhin-bengali.conf"
     if [[ -f "$fc_src" ]]; then
-      if [[ ! -f "$fc_dst" ]] || { grep -q 'Shadhin Bengali OpenType shaping policy' "$fc_dst" 2>/dev/null && ! grep -q 'shadhin-fontconfig-version=2' "$fc_dst" 2>/dev/null; }; then
+      if [[ ! -f "$fc_dst" ]] || { grep -q 'Shadhin Bengali OpenType shaping policy' "$fc_dst" 2>/dev/null && ! grep -q 'shadhin-fontconfig-version=3' "$fc_dst" 2>/dev/null; }; then
         mkdir -p "$cfg_home/fontconfig/conf.d" 2>/dev/null || true
         if install -m 644 "$fc_src" "$fc_dst" 2>/dev/null; then
           fc_updated=1
@@ -83,7 +83,12 @@ case "${1:-}" in
       fi
     fi
     if [[ "$fc_updated" -eq 1 ]] && command -v fc-cache >/dev/null 2>&1; then
-      nohup fc-cache -f </dev/null >/dev/null 2>&1 &
+      # Bounded synchronous rebuild prevents first-launch typing from racing an old cache.
+      if command -v timeout >/dev/null 2>&1; then
+        timeout 10 fc-cache -f >/dev/null 2>&1 || true
+      else
+        fc-cache -f >/dev/null 2>&1 || true
+      fi
     fi
     if [[ ! -f "$conf_dir/.session-initialized-v4" && -x "$APPDIR/usr/bin/shadhin-enable-input" ]]; then
       "$APPDIR/usr/bin/shadhin-enable-input" --no-gui >/dev/null 2>&1 || true

@@ -64,6 +64,12 @@ inline bool isQtOrDtkProgram(std::string_view program) {
         "qterminal",
         "featherpad",
         "qtcreator",
+        "kdevelop",
+        "texstudio",
+        "keepassxc",
+        "qownnotes",
+        "falkon",
+        "okular",
     };
     return std::any_of(std::begin(kNeedles), std::end(kNeedles), [&](std::string_view needle) {
         return lower.find(needle) != std::string::npos;

@@ -13,7 +13,7 @@ should_update_fontconfig() {
     return 0
   fi
   if grep -q 'Shadhin Bengali OpenType shaping policy' "$target" 2>/dev/null \
-    && ! grep -q 'shadhin-fontconfig-version=2' "$target" 2>/dev/null; then
+    && ! grep -q 'shadhin-fontconfig-version=3' "$target" 2>/dev/null; then
     return 0
   fi
   return 1

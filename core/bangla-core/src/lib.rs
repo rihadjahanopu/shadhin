@@ -28,9 +28,9 @@ pub use config::{
     load_config_dir_with_report, migrate_legacy_config_if_needed, sanitize_hex_color,
     save_config_dir, save_config_dir_with_revision, str_to_layout, user_words_from_tsv,
     user_words_to_tsv, AppConfig, CandidateScale, CloseAction, ConfigLoadReport, ConfigRevision,
-    FixedLayoutOptions, HotkeyBinding, LocaleVariant, NumeralMode, OutputEncoding, PhoneticOptions,
-    ThemeKind, UiLanguage, VoiceOptions, VoiceStrictness, CONFIG_EPOCH_FILENAME,
-    CONFIG_SCHEMA_VERSION, MAX_AUTOCORRECT_RULES, MAX_CONFIG_BYTES,
+    FixedLayoutOptions, HotkeyBinding, LinuxPreeditMode, LocaleVariant, NumeralMode,
+    OutputEncoding, PhoneticOptions, ThemeKind, UiLanguage, VoiceOptions, VoiceStrictness,
+    CONFIG_EPOCH_FILENAME, CONFIG_SCHEMA_VERSION, MAX_AUTOCORRECT_RULES, MAX_CONFIG_BYTES,
 };
 pub use conjuncts::{search_conjuncts, ConjunctEntry, CONJUNCT_CATALOG};
 pub use dict::{

@@ -1198,12 +1198,14 @@ arch-pkg: ## Stage Arch/Manjaro PKGBUILD bundle under $(DIST_DIR)/arch-pkg (and 
 desktop-validate: ## Validate Linux scripts, IBus XML, RPM spec, PKGBUILD & desktop entries
 	$(Q)$(call log_step,Validating Linux packaging manifests and scripts...); \
 	bash -n scripts/install-linux.sh scripts/shadhin-enable-input.sh scripts/setup-voice-linux.sh scripts/test_runner.sh \
+		scripts/verify_linux_bengali_shaping.sh \
 		packaging/linux/AppRun packaging/linux/shadhin.install packaging/linux/PKGBUILD \
 		packaging/linux/tarball-install.sh packaging/linux/tarball-uninstall.sh \
 		platforms/macos-imk/scripts/build-macos-universal.sh platforms/macos-imk/scripts/package-macos-pkg.sh \
 		.githooks/pre-commit .githooks/pre-push; \
 	if command -v shellcheck >/dev/null 2>&1; then \
 		shellcheck -S warning scripts/install-linux.sh scripts/shadhin-enable-input.sh scripts/setup-voice-linux.sh scripts/test_runner.sh \
+			scripts/verify_linux_bengali_shaping.sh \
 			packaging/linux/AppRun packaging/linux/tarball-install.sh packaging/linux/tarball-uninstall.sh \
 			platforms/macos-imk/scripts/build-macos-universal.sh platforms/macos-imk/scripts/package-macos-pkg.sh \
 			.githooks/pre-commit .githooks/pre-push; \

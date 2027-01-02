@@ -287,7 +287,7 @@ impl ShadhinDoctorReport {
             bengali_serif_font.as_str(),
         ]
         .into_iter()
-        .find(|f| is_freefont_family(f));
+        .find(|f| is_broken_bengali_fallback_font(f));
         let bengali_font_conflict = conflict_culprit.is_some() || freefont_claims_bengali;
         let bengali_noto_installed = probe.bengali_noto_installed.unwrap_or_else(|| {
             crate::font_installer::detect_font(crate::font_installer::font_asset(
@@ -474,9 +474,9 @@ impl ShadhinDoctorReport {
             }
             if bengali_font_conflict {
                 score = score.saturating_sub(15);
-                let culprit = conflict_culprit.unwrap_or("FreeFont");
+                let culprit = conflict_culprit.unwrap_or("FreeFont/Unifont");
                 notes.push(format!(
-                    "GNU FreeFont ({culprit}) conflicts with Bengali shaping (e.g. রাব্বি); click Settings -> Fonts -> Repair All (installs v2 99-shadhin-bengali.conf + global fc-cache -f)."
+                    "Incompatible fallback font ({culprit}) conflicts with Bengali shaping (e.g. রাব্বি); click Settings -> Fonts -> Repair All (installs v3 99-shadhin-bengali.conf + global fc-cache -f)."
                 ));
             }
             if fontconfig_policy_version
@@ -484,7 +484,7 @@ impl ShadhinDoctorReport {
             {
                 score = score.saturating_sub(10);
                 notes.push(format!(
-                    "Outdated 99-shadhin-bengali.conf detected (v{}); run Settings -> Fonts -> Repair All to upgrade to locale-independent v2.",
+                    "Outdated 99-shadhin-bengali.conf detected (v{}); run Settings -> Fonts -> Repair All to upgrade to locale-independent v3.",
                     fontconfig_policy_version.unwrap_or(1)
                 ));
             }
@@ -790,10 +790,18 @@ fn linux_fc_match_family(pattern: &str) -> String {
         .to_owned()
 }
 
-fn is_freefont_family(family: &str) -> bool {
+fn is_broken_bengali_fallback_font(family: &str) -> bool {
     matches!(
         family.trim().to_ascii_lowercase().as_str(),
-        "freesans" | "freemono" | "freeserif"
+        "freesans"
+            | "freemono"
+            | "freeserif"
+            | "unifont"
+            | "unifont jp"
+            | "unifont upper"
+            | "droid sans fallback"
+            | "droid sans fallback full"
+            | "code2000"
     )
 }
 
@@ -809,7 +817,7 @@ fn linux_freefont_claims_bengali() -> bool {
     stdout
         .lines()
         .flat_map(|line| line.split(','))
-        .any(is_freefont_family)
+        .any(is_broken_bengali_fallback_font)
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
@@ -946,7 +954,7 @@ mod tests {
             bengali_sans_font: Some("Noto Sans Bengali"),
             bengali_serif_font: Some("Noto Serif Bengali"),
             freefont_claims_bengali: Some(false),
-            fontconfig_policy_version: Some(Some(2)),
+            fontconfig_policy_version: Some(Some(3)),
             fcitx5_qt_plugin_present: Some(true),
             is_flatpak: Some(false),
             is_snap: Some(false),
@@ -1073,7 +1081,7 @@ mod tests {
             bengali_sans_charset_font: Some("Noto Sans Bengali"),
             bengali_serif_charset_font: Some("Noto Serif Bengali"),
             freefont_claims_bengali: Some(false),
-            fontconfig_policy_version: Some(Some(2)),
+            fontconfig_policy_version: Some(Some(3)),
             fcitx5_qt_plugin_present: Some(true),
             is_flatpak: Some(false),
             is_snap: Some(false),
@@ -1082,6 +1090,45 @@ mod tests {
         let rep = ShadhinDoctorReport::collect_with_probe(&dir, &probe);
         assert!(rep.bengali_font_conflict);
         assert!(rep.notes.iter().any(|n| n.contains("FreeMono")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn doctor_flags_unifont_and_droid_fallback_for_bengali() {
+        assert!(is_broken_bengali_fallback_font("Unifont"));
+        assert!(is_broken_bengali_fallback_font("Unifont Upper"));
+        assert!(is_broken_bengali_fallback_font("Droid Sans Fallback"));
+        assert!(is_broken_bengali_fallback_font("Code2000"));
+        assert!(!is_broken_bengali_fallback_font("Noto Sans Bengali"));
+        assert!(!is_broken_bengali_fallback_font("Kalpurush"));
+
+        let dir =
+            std::env::temp_dir().join(format!("shadhin_doctor_unifont_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = std::fs::write(dir.join("settings.ini"), "layout=phonetic\n");
+        let mut vars = BTreeMap::new();
+        vars.insert("XDG_SESSION_TYPE", "wayland");
+        vars.insert("WAYLAND_DISPLAY", "wayland-0");
+        let probe = DoctorEnvProbe {
+            os: Some("linux"),
+            arch: Some("x86_64"),
+            env_vars: vars,
+            fcitx5_running: Some(true),
+            bengali_font_detected: Some(true),
+            bengali_mono_font: Some("Noto Sans Bengali"),
+            bengali_sans_font: Some("Noto Sans Bengali"),
+            bengali_serif_font: Some("Noto Serif Bengali"),
+            bengali_mono_charset_font: Some("Unifont"),
+            freefont_claims_bengali: Some(false),
+            fontconfig_policy_version: Some(Some(3)),
+            fcitx5_qt_plugin_present: Some(true),
+            is_flatpak: Some(false),
+            is_snap: Some(false),
+            ..DoctorEnvProbe::default()
+        };
+        let rep = ShadhinDoctorReport::collect_with_probe(&dir, &probe);
+        assert!(rep.bengali_font_conflict);
+        assert!(rep.notes.iter().any(|n| n.contains("Unifont")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

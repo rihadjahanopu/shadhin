@@ -1,10 +1,12 @@
-use bangla_core::CandidateScale;
-use gpui::{AnyElement, Entity, Window, div, prelude::*, px};
+use bangla_core::{CandidateScale, LinuxPreeditMode};
+use gpui::{AnyElement, ClipboardItem, Entity, Window, div, prelude::*, px};
 
 use crate::app_state::{AppState, SylotiFontInstallState};
 use crate::text_field::{TextField, render_text_field};
-use crate::ui_widgets::{action_button, pill_chip, section_card};
-use bangla_gui_support::font_installer::FontId;
+use crate::ui_widgets::{action_button, info_banner, pill_chip, section_card};
+use bangla_gui_support::font_installer::{
+    FontId, LINUX_FONTCONFIG_VERSION, flatpak_fontconfig_fix_command,
+};
 use bangla_gui_support::theme::ThemePalette;
 
 pub fn render_fonts_tab(
@@ -74,6 +76,115 @@ pub fn render_fonts_tab(
                 cx,
             ))),
     );
+
+    let mut preedit_chips = div().w_full().min_w_0().flex().flex_wrap().gap_2().pt_1();
+    for &mode in LinuxPreeditMode::ALL {
+        let active = draft.linux_preedit_mode == mode;
+        let st = state.clone();
+        preedit_chips = preedit_chips.child(pill_chip(
+            format!("linux-preedit-{}", mode.as_str()),
+            mode.label(),
+            active,
+            palette,
+            move |_, _, cx| {
+                st.update(cx, |s, cx| {
+                    s.draft.linux_preedit_mode = mode;
+                    s.status_message = Some(format!("Linux preedit mode set to {}.", mode.label()));
+                    cx.notify();
+                });
+            },
+        ));
+    }
+
+    let linux_report = state.read(cx).linux_shaping_report.clone();
+    let linux_issue_msg: Option<String> = linux_report.as_ref().and_then(|rep| {
+        if rep.bengali_font_conflict {
+            Some(format!(
+                "Broken Bengali fallback font detected ({} / {}). Click Fix Linux Shaping to install v{} 99-shadhin-bengali.conf and rebuild fc-cache.",
+                if rep.bengali_mono_font.is_empty() {
+                    "fallback"
+                } else {
+                    rep.bengali_mono_font.as_str()
+                },
+                rep.bengali_sans_font,
+                LINUX_FONTCONFIG_VERSION
+            ))
+        } else if rep
+            .fontconfig_policy_version
+            .is_some_and(|v| v < LINUX_FONTCONFIG_VERSION)
+        {
+            Some(format!(
+                "Outdated 99-shadhin-bengali.conf (v{} -> v{} available). Click Fix Linux Shaping to upgrade safely.",
+                rep.fontconfig_policy_version.unwrap_or(1),
+                LINUX_FONTCONFIG_VERSION
+            ))
+        } else if rep.fcitx5_qt_plugin_present == Some(false) {
+            Some(
+                "Fcitx5 Qt platform plugin missing; install fcitx5-frontend-qt5/qt6 (Debian/Deepin) or fcitx5-qt5/qt6 (Fedora/openSUSE)."
+                    .to_owned(),
+            )
+        } else {
+            None
+        }
+    });
+
+    let st_fix_linux = state.clone();
+    let st_copy_flatpak = state.clone();
+    let linux_card = section_card(
+        "Linux Conjunct Shaping & Preedit Mode (Fcitx5 / IBus)",
+        Some(
+            "Auto uses Plain (no underline) on Qt/DTK editors (deepin-editor, Kate, Konsole) to stop HarfBuzz conjunct splits while typing. Applies immediately via settings.ini.",
+        ),
+        palette,
+    )
+    .when_some(linux_issue_msg, |el, msg| {
+        el.child(info_banner(msg, true, palette)).child(
+            div().flex().flex_wrap().gap_2().child(action_button(
+                "ui-linux-fix-shaping",
+                "Fix Linux Shaping",
+                true,
+                palette,
+                move |_, _, cx| {
+                    st_fix_linux.update(cx, |s, cx| s.install_or_repair_all_fonts(cx));
+                },
+            )),
+        )
+    })
+    .child(
+        div()
+            .flex()
+            .flex_col()
+            .gap_1p5()
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(palette.text_secondary)
+                    .child("Linux Preedit Mode"),
+            )
+            .child(preedit_chips),
+    )
+    .when(cfg!(all(unix, not(target_os = "macos"))), |el| {
+        el.child(
+            div().flex().flex_wrap().items_center().gap_2().child(
+                action_button(
+                    "ui-copy-flatpak-font-fix",
+                    "Copy Flatpak Font Fix",
+                    false,
+                    palette,
+                    move |_, _, cx| {
+                        let cmd = flatpak_fontconfig_fix_command();
+                        cx.write_to_clipboard(ClipboardItem::new_string(cmd.to_owned()));
+                        st_copy_flatpak.update(cx, |s, cx| {
+                            s.status_message = Some(
+                                "Copied Flatpak Fontconfig fix command to clipboard.".to_owned(),
+                            );
+                            cx.notify();
+                        });
+                    },
+                ),
+            ),
+        )
+    });
 
     let (noto_state, kalp_state, syl_font_state, missing_count, active_ui_font) = {
         let s = state.read(cx);
@@ -293,6 +404,7 @@ pub fn render_fonts_tab(
         .flex_col()
         .gap_4()
         .child(fonts_pack_card)
+        .child(linux_card)
         .child(typo_card)
         .into_any_element()
 }

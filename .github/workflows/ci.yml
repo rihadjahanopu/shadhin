@@ -145,64 +145,8 @@ jobs:
           make build-fcitx5
           make test-fcitx5
 
-      - name: Verify Linux Fontconfig v2 & HarfBuzz Bengali conjunct shaping (en_US/C.UTF-8 + FreeFont)
-        run: |
-          set -euo pipefail
-          xmllint --noout --valid packaging/linux/99-shadhin-bengali.conf
-          verify_fc() {
-            local mode="$1"
-            for pat in monospace:charset=09ac sans-serif:charset=09ac serif:charset=09ac monospace:lang=bn sans-serif:lang=bn serif:lang=bn; do
-              local fam
-              fam="$(LC_ALL=C.UTF-8 fc-match --format='%{family}' "$pat" | head -n1 | cut -d',' -f1)"
-              echo "[$mode] $pat -> $fam"
-              case "${fam,,}" in
-                freesans|freemono|freeserif|"")
-                  echo "ERROR [$mode]: $pat resolved to broken/empty font '$fam'" >&2
-                  exit 1
-                  ;;
-              esac
-            done
-            if LC_ALL=C.UTF-8 fc-list :charset=09ac family | grep -Eqi '(^|,)(freesans|freemono|freeserif)(,|$)'; then
-              echo "ERROR [$mode]: FreeFont still claims U+09AC Bengali coverage after target=scan" >&2
-              LC_ALL=C.UTF-8 fc-list :charset=09ac family | grep -i free >&2 || true
-              exit 1
-            fi
-            local latin_mono
-            latin_mono="$(LC_ALL=C.UTF-8 fc-match --format='%{family}' monospace | head -n1 | cut -d',' -f1)"
-            echo "[$mode] monospace (Latin) -> $latin_mono"
-            case "${latin_mono,,}" in
-              "noto sans bengali"|"kalpurush"|"lohit bengali"|"noto serif bengali")
-                echo "ERROR [$mode]: Bengali font hijacked Latin monospace '$latin_mono'" >&2
-                exit 1
-                ;;
-            esac
-            local mono_file
-            mono_file="$(LC_ALL=C.UTF-8 fc-match --format='%{file}' monospace:charset=09ac)"
-            echo "[$mode] hb-shape font: $mono_file"
-            for word in "রাব্বি" "শিক্ষা" "তত্ত্ব" "বুদ্ধি" "বন্ধুত্ব" "বিজ্ঞান" "সঙ্গীত" "প্রত্যাশিত" "স্বাধীন" "র‍্যাব"; do
-              local shaped
-              shaped="$(hb-shape "$mono_file" "$word")"
-              echo "[$mode] hb-shape $word -> $shaped"
-              if printf '%s' "$shaped" | grep -qE '(\.notdef|uni25CC|\bgid0\b)'; then
-                echo "ERROR [$mode]: broken/missing glyph in $word ($shaped)" >&2
-                exit 1
-              fi
-            done
-          }
-          # 1. Test non-root user-level self-healing (AppImage/portable/GUI Repair All path).
-          tmp_root="$(mktemp -d)"
-          trap 'rm -rf "$tmp_root"' EXIT
-          mkdir -p "$tmp_root/data/fonts/shadhin" "$tmp_root/cfg/fontconfig/conf.d" "$tmp_root/cache"
-          cp data/fonts/*.ttf "$tmp_root/data/fonts/shadhin/"
-          cp packaging/linux/99-shadhin-bengali.conf "$tmp_root/cfg/fontconfig/conf.d/99-shadhin-bengali.conf"
-          XDG_DATA_HOME="$tmp_root/data" XDG_CONFIG_HOME="$tmp_root/cfg" XDG_CACHE_HOME="$tmp_root/cache" fc-cache -f
-          XDG_DATA_HOME="$tmp_root/data" XDG_CONFIG_HOME="$tmp_root/cfg" XDG_CACHE_HOME="$tmp_root/cache" verify_fc "user"
-          # 2. Test system-wide install (/etc/fonts/conf.d + /usr/share/fonts/shadhin).
-          sudo mkdir -p /usr/share/fonts/shadhin
-          sudo cp data/fonts/*.ttf /usr/share/fonts/shadhin/
-          sudo cp packaging/linux/99-shadhin-bengali.conf /etc/fonts/conf.d/99-shadhin-bengali.conf
-          sudo fc-cache -f
-          verify_fc "system"
+      - name: Verify Linux Fontconfig v3 & HarfBuzz Bengali conjunct shaping (C.UTF-8 + FreeFont)
+        run: bash scripts/verify_linux_bengali_shaping.sh
 
       - name: Run empirical RSS & IPC benchmark smoke harness
         run: python3 scripts/run_benchmarks.py --quick
@@ -225,6 +169,68 @@ jobs:
             target/dist/shadhin-linux-*.rpm*
             target/dist/shadhin-linux-*.tar.gz*
             target/dist/arch-pkg/PKGBUILD
+
+  linux-font-shaping-matrix:
+    name: Linux Bengali Shaping (${{ matrix.distro }})
+    needs: [lint-and-security]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - distro: debian-12-deepin-base
+            image: debian:12
+          - distro: ubuntu-24-04
+            image: ubuntu:24.04
+          - distro: fedora-latest
+            image: fedora:latest
+          - distro: archlinux-latest
+            image: archlinux:latest
+          - distro: opensuse-tumbleweed
+            image: opensuse/tumbleweed
+    container:
+      image: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install broken fallback fonts & shaping tools (${{ matrix.distro }})
+        run: |
+          set -euo pipefail
+          case "${{ matrix.distro }}" in
+            debian-12-deepin-base|ubuntu-24-04)
+              export DEBIAN_FRONTEND=noninteractive
+              apt-get update
+              apt-get install -y --no-install-recommends \
+                bash coreutils fontconfig python3 libxml2-utils libharfbuzz-bin \
+                fonts-freefont-ttf fonts-freefont-otf fonts-unifont-core fonts-droid-fallback \
+                python3-gi gir1.2-pango-1.0 python3-pyqt5 locales
+              sed -i 's/^# *bn_BD.UTF-8 UTF-8/bn_BD.UTF-8 UTF-8/' /etc/locale.gen || true
+              locale-gen || true
+              ;;
+            fedora-latest)
+              dnf install -y \
+                bash coreutils fontconfig python3 libxml2 harfbuzz \
+                gnu-free-mono-fonts gnu-free-sans-fonts gnu-free-serif-fonts unifont-fonts \
+                glibc-langpack-bn || dnf install -y \
+                bash coreutils fontconfig python3 libxml2 harfbuzz \
+                gnu-free-mono-fonts gnu-free-sans-fonts gnu-free-serif-fonts
+              ;;
+            archlinux-latest)
+              pacman -Syu --noconfirm --needed \
+                bash coreutils fontconfig python libxml2 harfbuzz \
+                gnu-free-fonts ttf-unifont
+              ;;
+            opensuse-tumbleweed)
+              zypper --non-interactive install --no-recommends \
+                bash coreutils fontconfig python3 libxml2-tools harfbuzz-tools \
+                freefont-ttf unifont || zypper --non-interactive install --no-recommends \
+                bash coreutils fontconfig python3 libxml2-tools harfbuzz-tools
+              ;;
+          esac
+
+      - name: Verify strict Bengali conjunct shaping across user/system & locales
+        run: bash scripts/verify_linux_bengali_shaping.sh
 
   windows-tsf:
     needs: [lint-and-security]

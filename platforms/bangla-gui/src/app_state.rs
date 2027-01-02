@@ -376,6 +376,9 @@ pub struct AppState {
     font_install_rx: Option<mpsc::Receiver<FontInstallResult>>,
     font_probe_rx: Option<mpsc::Receiver<Vec<(FontId, FontStatus)>>>,
     syloti_font_probe_started: bool,
+    pub linux_shaping_report: Option<bangla_gui_support::doctor::ShadhinDoctorReport>,
+    linux_shaping_rx: Option<mpsc::Receiver<bangla_gui_support::doctor::ShadhinDoctorReport>>,
+    linux_shaping_probe_started: bool,
     pub toast_window: Option<WindowHandle<ToastWindow>>,
     pub transcript_bubble_window: Option<WindowHandle<TranscriptBubbleWindow>>,
     pub transcript_bubble_flash_until: Option<Instant>,
@@ -484,6 +487,9 @@ impl AppState {
             font_install_rx: None,
             font_probe_rx: None,
             syloti_font_probe_started: false,
+            linux_shaping_report: None,
+            linux_shaping_rx: None,
+            linux_shaping_probe_started: false,
             toast_window: None,
             transcript_bubble_window: None,
             transcript_bubble_flash_until: None,
@@ -1513,6 +1519,8 @@ impl AppState {
                     for id in &ids {
                         *self.font_state_mut(*id) = SylotiFontInstallState::Installed;
                     }
+                    self.linux_shaping_probe_started = false;
+                    self.ensure_linux_shaping_probe();
                     self.status_message = Some(if paths.len() == 1 {
                         format!("Installed font ({}) — ready to use!", paths[0].display())
                     } else {
@@ -1541,6 +1549,20 @@ impl AppState {
                         }
                     }
                     changed = true;
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
+
+        if let Some(rx) = self.linux_shaping_rx.as_ref() {
+            match rx.try_recv() {
+                Ok(rep) => {
+                    self.linux_shaping_rx = None;
+                    self.linux_shaping_report = Some(rep);
+                    changed = true;
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.linux_shaping_rx = None;
                 }
                 Err(mpsc::TryRecvError::Empty) => {}
             }
@@ -1756,6 +1778,7 @@ impl AppState {
             || self.voice_load_rx.is_some()
             || self.voice_download_rx.is_some()
             || self.font_install_rx.is_some()
+            || self.linux_shaping_rx.is_some()
             || self.font_probe_rx.is_some()
             || self.gpu_info_rx.is_some()
             || self.voice_devices_rx.is_some()
@@ -1838,6 +1861,30 @@ impl AppState {
             }
         }
         cx.notify();
+    }
+
+    /// Starts an off-thread Linux shaping health check (`fc-match`, `fc-list`, v3 policy, Qt plugin).
+    pub fn ensure_linux_shaping_probe(&mut self) {
+        if !cfg!(all(unix, not(target_os = "macos")))
+            || self.linux_shaping_probe_started
+            || self.linux_shaping_rx.is_some()
+        {
+            return;
+        }
+        self.linux_shaping_probe_started = true;
+        let cfg_dir = self.config_dir.clone();
+        let (tx, rx) = mpsc::channel();
+        self.linux_shaping_rx = Some(rx);
+        if std::thread::Builder::new()
+            .name("shadhin-linux-shaping-probe".to_owned())
+            .spawn(move || {
+                let rep = bangla_gui_support::doctor::ShadhinDoctorReport::collect(Some(&cfg_dir));
+                let _ = tx.send(rep);
+            })
+            .is_err()
+        {
+            self.linux_shaping_rx = None;
+        }
     }
 
     /// Convenience wrapper installing or repairing `Noto Sans Syloti Nagri`.
@@ -2378,6 +2425,7 @@ pub fn open_or_focus_settings(state: &Entity<AppState>, tab: Option<SettingsTab>
         st.ensure_shader_surface();
         st.ensure_gpu_info_probe();
         st.ensure_syloti_font_probe();
+        st.ensure_linux_shaping_probe();
         if let Some(t) = tab {
             st.active_tab = t;
         }

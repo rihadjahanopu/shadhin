@@ -66,6 +66,7 @@ pub struct IbusSessionState {
     lookup_visible: bool,
     focused: bool,
     secure_input: bool,
+    client_program: String,
     focus_epoch: u64,
     last_voice_chars: u32,
     last_voice_text: String,
@@ -79,10 +80,15 @@ impl Default for IbusSessionState {
 }
 
 impl IbusSessionState {
-    fn lookup_table_style(&self) -> (bool, u32) {
+    fn lookup_table_style(&self) -> (bool, u32, bool) {
+        let cfg = self.engine.config();
+        let underline = cfg
+            .linux_preedit_mode
+            .should_underline_for_program(&self.client_program);
         (
-            self.engine.config().phonetic.horizontal_candidates,
-            self.engine.config().max_candidates as u32,
+            cfg.phonetic.horizontal_candidates,
+            cfg.max_candidates as u32,
+            underline,
         )
     }
 
@@ -102,6 +108,7 @@ impl IbusSessionState {
             lookup_visible: false,
             focused: false,
             secure_input: false,
+            client_program: String::new(),
             focus_epoch: 0,
             last_voice_chars: 0,
             last_voice_text: String::new(),
@@ -481,8 +488,9 @@ impl BanglaIbusEngine {
     async fn emit_commands(
         emitter: &SignalEmitter<'_>,
         cmds: Vec<IbusCommand>,
-        lookup_style: (bool, u32),
+        lookup_style: (bool, u32, bool),
     ) -> zbus::fdo::Result<()> {
+        let (horizontal, page_size, underline_preedit) = lookup_style;
         for cmd in cmds {
             match cmd {
                 IbusCommand::HideLookupTable => {
@@ -492,7 +500,7 @@ impl BanglaIbusEngine {
                     Self::hide_preedit_text(emitter).await?;
                 }
                 IbusCommand::UpdatePreedit { text, cursor } => {
-                    let ibus_text = encode_ibus_text(&text, !text.is_empty())
+                    let ibus_text = encode_ibus_text(&text, underline_preedit && !text.is_empty())
                         .map_err(|e| zbus::fdo::Error::Failed(e.to_string()))?;
                     let visible = !text.is_empty();
                     Self::update_preedit_text(
@@ -513,7 +521,6 @@ impl BanglaIbusEngine {
                     Self::delete_surrounding_text(emitter, offset, n_chars).await?;
                 }
                 IbusCommand::UpdateLookupTable { candidates, cursor } => {
-                    let (horizontal, page_size) = lookup_style;
                     let table =
                         encode_ibus_lookup_table_styled(&candidates, cursor, horizontal, page_size)
                             .map_err(|e| zbus::fdo::Error::Failed(e.to_string()))?;
@@ -599,8 +606,9 @@ impl BanglaIbusEngine {
         Ok(())
     }
 
-    async fn focus_in_id(&self, _object_path: &str, _client: &str) -> zbus::fdo::Result<()> {
+    async fn focus_in_id(&self, _object_path: &str, client: &str) -> zbus::fdo::Result<()> {
         if let Ok(mut guard) = self.state.lock() {
+            guard.client_program = client.to_owned();
             guard.sync_config();
         }
         Ok(())
@@ -1069,5 +1077,29 @@ mod tests {
             crate::keymap::IBUS_CONTROL_MASK | crate::keymap::IBUS_MOD1_MASK,
         );
         assert!(emoji_hk_consumed);
+    }
+
+    #[test]
+    fn linux_preedit_mode_controls_ibus_underline_attr() {
+        let mut session = IbusSessionState::new();
+        session.client_program = "firefox".to_owned();
+        assert!(session.lookup_table_style().2);
+
+        session.client_program = "deepin-editor".to_owned();
+        assert!(!session.lookup_table_style().2);
+
+        let mut cfg = session.engine.config().clone();
+        cfg.linux_preedit_mode = bangla_core::LinuxPreeditMode::Inline;
+        session.engine.apply_config(&cfg);
+        assert!(session.lookup_table_style().2);
+
+        cfg.linux_preedit_mode = bangla_core::LinuxPreeditMode::Plain;
+        session.engine.apply_config(&cfg);
+        session.client_program = "firefox".to_owned();
+        assert!(!session.lookup_table_style().2);
+
+        let plain = encode_ibus_text("রাব্বি", false).expect("plain IBusText");
+        let underlined = encode_ibus_text("রাব্বি", true).expect("underlined IBusText");
+        assert_ne!(format!("{plain:?}"), format!("{underlined:?}"));
     }
 }

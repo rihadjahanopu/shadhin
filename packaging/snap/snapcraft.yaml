@@ -62,6 +62,7 @@ parts:
       install -Dm755 packaging/activation/linux-activate.sh "$CRAFT_PART_INSTALL/usr/bin/shadhin-activate"
       install -Dm644 target/bn_seed.fst "$CRAFT_PART_INSTALL/usr/share/shadhin/bn_seed.fst"
       install -Dm644 packaging/linux/99-shadhin-bengali.conf "$CRAFT_PART_INSTALL/usr/share/shadhin/99-shadhin-bengali.conf"
+      install -Dm644 packaging/linux/99-shadhin-bengali.conf "$CRAFT_PART_INSTALL/etc/fonts/conf.d/99-shadhin-bengali.conf"
       install -Dm644 data/fonts/NotoSansBengali-Regular.ttf "$CRAFT_PART_INSTALL/usr/share/fonts/shadhin/NotoSansBengali-Regular.ttf"
       install -Dm644 data/fonts/NotoSansBengali-Bold.ttf "$CRAFT_PART_INSTALL/usr/share/fonts/shadhin/NotoSansBengali-Bold.ttf"
       install -Dm644 data/fonts/OFL-NotoSansBengali.txt "$CRAFT_PART_INSTALL/usr/share/fonts/shadhin/OFL-NotoSansBengali.txt"

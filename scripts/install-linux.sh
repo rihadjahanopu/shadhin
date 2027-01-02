@@ -167,7 +167,7 @@ should_update_fontconfig() {
     return 0
   fi
   if grep -q 'Shadhin Bengali OpenType shaping policy' "$target" 2>/dev/null \
-    && ! grep -q 'shadhin-fontconfig-version=2' "$target" 2>/dev/null; then
+    && ! grep -q 'shadhin-fontconfig-version=3' "$target" 2>/dev/null; then
     return 0
   fi
   return 1
@@ -177,13 +177,13 @@ need_bn_fontconfig=0
 fc_dst="$XDG_CONFIG_HOME/fontconfig/conf.d/99-shadhin-bengali.conf"
 if should_update_fontconfig "$fc_dst"; then
   need_bn_fontconfig=1
-elif command -v fc-list >/dev/null 2>&1 && fc-list :charset=09ac family 2>/dev/null | grep -Eqi 'freesans|freemono|freeserif'; then
+elif command -v fc-list >/dev/null 2>&1 && fc-list :charset=09ac family 2>/dev/null | grep -Eqi 'freesans|freemono|freeserif|unifont|droid sans fallback|code2000'; then
   need_bn_fontconfig=1
 elif command -v fc-match >/dev/null 2>&1; then
   for pat in monospace:charset=09ac sans-serif:charset=09ac serif:charset=09ac monospace:lang=bn sans-serif:lang=bn serif:lang=bn; do
     matched="$(fc-match --format='%{family}' "$pat" 2>/dev/null | head -n1 | cut -d',' -f1 || true)"
     case "${matched,,}" in
-      *freesans*|*freemono*|*freeserif*) need_bn_fontconfig=1 ;;
+      *freesans*|*freemono*|*freeserif*|*unifont*|*"droid sans fallback"*|*code2000*) need_bn_fontconfig=1 ;;
     esac
   done
 fi

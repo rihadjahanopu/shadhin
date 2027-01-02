@@ -52,6 +52,7 @@ std::string settingsIniPath() {
 PreeditMode configuredPreeditMode() {
     static std::string cachedPath;
     static long long cachedMtimeSec = -1;
+    static long long cachedMtimeNsec = -1;
     static off_t cachedSize = -1;
     static PreeditMode cachedMode = PreeditMode::Auto;
 
@@ -63,12 +64,20 @@ PreeditMode configuredPreeditMode() {
     if (::stat(path.c_str(), &st) != 0) {
         cachedPath = path;
         cachedMtimeSec = -1;
+        cachedMtimeNsec = -1;
         cachedSize = -1;
         cachedMode = PreeditMode::Auto;
         return PreeditMode::Auto;
     }
+#if defined(__linux__)
+    const long long mtimeSec = static_cast<long long>(st.st_mtim.tv_sec);
+    const long long mtimeNsec = static_cast<long long>(st.st_mtim.tv_nsec);
+#else
     const long long mtimeSec = static_cast<long long>(st.st_mtime);
-    if (path == cachedPath && mtimeSec == cachedMtimeSec && st.st_size == cachedSize) {
+    const long long mtimeNsec = 0;
+#endif
+    if (path == cachedPath && mtimeSec == cachedMtimeSec && mtimeNsec == cachedMtimeNsec &&
+        st.st_size == cachedSize) {
         return cachedMode;
     }
     PreeditMode parsed = PreeditMode::Auto;
@@ -90,6 +99,7 @@ PreeditMode configuredPreeditMode() {
     }
     cachedPath = path;
     cachedMtimeSec = mtimeSec;
+    cachedMtimeNsec = mtimeNsec;
     cachedSize = st.st_size;
     cachedMode = parsed;
     return cachedMode;
@@ -481,24 +491,31 @@ void BanglaEnginePlugin::deactivate(const fcitx::InputMethodEntry& entry, fcitx:
 }
 
 void BanglaEnginePlugin::applyOutput(fcitx::InputContext* ic, BanglaSession* session, const BanglaOutput& out) {
-    // Clear preedit atomically before commit for GTK4 / XWayland safety.
+    // Clear preedit atomically before commit for GTK4 / XWayland / Qt safety.
     ic->inputPanel().reset();
 
+    bool clearedPreedit = false;
     if (out.commit_utf8 && out.commit_len > 0) {
         fcitx::Text emptyPreedit;
         ic->inputPanel().setClientPreedit(emptyPreedit);
+        ic->inputPanel().setPreedit(emptyPreedit);
         ic->updatePreedit();
+        clearedPreedit = true;
         ic->commitString(std::string(reinterpret_cast<const char*>(out.commit_utf8), out.commit_len));
     }
 
-    if (out.preedit_utf8 && out.preedit_len > 0) {
+    const bool hasPreedit = (out.preedit_utf8 && out.preedit_len > 0);
+    if (hasPreedit) {
         std::string preeditStr(reinterpret_cast<const char*>(out.preedit_utf8), out.preedit_len);
         applyPreeditText(ic, preeditStr, utf8ByteOffsetForChars(preeditStr, out.cursor_chars));
     }
 
     applyCandidateList(ic, &factory_, session, out);
 
-    ic->updatePreedit();
+    // Avoid sending a redundant empty QInputMethodEvent immediately after Space commit.
+    if (hasPreedit || !clearedPreedit) {
+        ic->updatePreedit();
+    }
     ic->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
 }
 

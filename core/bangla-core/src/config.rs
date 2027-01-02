@@ -126,6 +126,88 @@ pub enum UiLanguage {
     Bengali,
 }
 
+/// Linux preedit rendering mode shared by Fcitx5, IBus, and Settings UI (`settings.ini`).
+/// Keeps `bangla_core.h` FFI ABI untouched while preventing Qt/DTK underline shaping breaks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LinuxPreeditMode {
+    /// Automatic per-app selection: Plain (no underline) for Qt/DTK editors, Inline elsewhere.
+    #[default]
+    Auto,
+    /// Classic underlined inline client preedit everywhere.
+    Inline,
+    /// Inline client preedit without underline (preserves HarfBuzz Indic shaping).
+    Plain,
+    /// External IM popup panel (avoids inline preedit events entirely).
+    Panel,
+}
+
+impl LinuxPreeditMode {
+    pub const ALL: &'static [Self] = &[Self::Auto, Self::Inline, Self::Plain, Self::Panel];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Inline => "inline",
+            Self::Plain => "plain",
+            Self::Panel => "panel",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto (Recommended)",
+            Self::Inline => "Inline (Underline)",
+            Self::Plain => "Plain (No Underline)",
+            Self::Panel => "Panel (Popup)",
+        }
+    }
+
+    pub fn from_config_str(val: &str) -> Self {
+        match val.trim().to_ascii_lowercase().as_str() {
+            "inline" | "underline" => Self::Inline,
+            "plain" | "no_underline" | "nounderline" => Self::Plain,
+            "panel" | "external" | "popup" => Self::Panel,
+            _ => Self::Auto,
+        }
+    }
+
+    /// Returns true if `program` identifies a Qt/DTK editor where underlined inline preedit
+    /// can split HarfBuzz Indic conjunct shaping.
+    pub fn is_qt_or_dtk_program(program: &str) -> bool {
+        if program.is_empty() {
+            return false;
+        }
+        let lower = program.to_ascii_lowercase();
+        const NEEDLES: &[&str] = &[
+            "deepin-editor",
+            "dde-",
+            "dtk",
+            "kate",
+            "kwrite",
+            "konsole",
+            "qterminal",
+            "featherpad",
+            "qtcreator",
+            "kdevelop",
+            "texstudio",
+            "keepassxc",
+            "qownnotes",
+            "falkon",
+            "okular",
+        ];
+        NEEDLES.iter().any(|n| lower.contains(n))
+    }
+
+    /// Resolves whether inline preedit should attach an underline attribute for `program`.
+    pub fn should_underline_for_program(self, program: &str) -> bool {
+        match self {
+            Self::Auto => !Self::is_qt_or_dtk_program(program),
+            Self::Inline => true,
+            Self::Plain | Self::Panel => false,
+        }
+    }
+}
+
 impl UiLanguage {
     pub fn as_str(self) -> &'static str {
         match self {
@@ -647,6 +729,7 @@ pub struct AppConfig {
     pub candidate_scale: CandidateScale,
     pub ui_font: String,
     pub syloti_font: String,
+    pub linux_preedit_mode: LinuxPreeditMode,
 
     // Global Hotkeys
     pub enable_mode_hotkey: bool,
@@ -707,6 +790,7 @@ impl Default for AppConfig {
             candidate_scale: CandidateScale::Standard,
             ui_font: "Noto Sans Bengali".to_owned(),
             syloti_font: "Noto Sans Syloti Nagri".to_owned(),
+            linux_preedit_mode: LinuxPreeditMode::Auto,
             enable_mode_hotkey: true,
             mode_hotkey: HotkeyBinding::F12,
             cycle_layout_hotkey: HotkeyBinding::CtrlShiftL,
@@ -792,6 +876,10 @@ impl AppConfig {
             self.onboarding_completed
         ));
         out.push_str(&format!("numeral_mode={}\n", self.numeral_mode.as_str()));
+        out.push_str(&format!(
+            "linux_preedit_mode={}\n",
+            self.linux_preedit_mode.as_str()
+        ));
         out.push_str(&format!(
             "top_bar_opacity_pct={}\n",
             self.top_bar_opacity_pct.clamp(25, 100)
@@ -1212,6 +1300,9 @@ impl AppConfig {
                     cfg.onboarding_completed = parse_bool(val, cfg.onboarding_completed)
                 }
                 "numeral_mode" => cfg.numeral_mode = NumeralMode::from_config_str(val),
+                "linux_preedit_mode" => {
+                    cfg.linux_preedit_mode = LinuxPreeditMode::from_config_str(val)
+                }
                 "phonetic.smart_emoji_enabled" => {
                     cfg.phonetic.smart_emoji_enabled =
                         parse_bool(val, cfg.phonetic.smart_emoji_enabled)
@@ -1840,5 +1931,29 @@ mod tests {
         assert!(!load_config_dir(&dir).auto_apply_settings);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn linux_preedit_mode_roundtrips_and_detects_qt_editors() {
+        let mut cfg = AppConfig::default();
+        assert_eq!(cfg.linux_preedit_mode, LinuxPreeditMode::Auto);
+        assert!(!LinuxPreeditMode::Auto.should_underline_for_program("deepin-editor"));
+        assert!(!LinuxPreeditMode::Auto.should_underline_for_program("org.kde.kate"));
+        assert!(LinuxPreeditMode::Auto.should_underline_for_program("firefox"));
+        assert!(LinuxPreeditMode::Inline.should_underline_for_program("deepin-editor"));
+        assert!(!LinuxPreeditMode::Plain.should_underline_for_program("firefox"));
+        assert!(!LinuxPreeditMode::Panel.should_underline_for_program("firefox"));
+
+        cfg.linux_preedit_mode = LinuxPreeditMode::Plain;
+        let parsed = AppConfig::from_ini(&cfg.to_ini());
+        assert_eq!(parsed.linux_preedit_mode, LinuxPreeditMode::Plain);
+        assert_eq!(
+            LinuxPreeditMode::from_config_str("PANEL"),
+            LinuxPreeditMode::Panel
+        );
+        assert_eq!(
+            LinuxPreeditMode::from_config_str("garbage"),
+            LinuxPreeditMode::Auto
+        );
     }
 }

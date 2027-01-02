@@ -40,6 +40,7 @@ modules:
       - install -Dm755 packaging/activation/linux-activate.sh /app/bin/shadhin-activate
       - install -Dm644 target/bn_seed.fst /app/share/shadhin/bn_seed.fst
       - install -Dm644 packaging/linux/99-shadhin-bengali.conf /app/share/shadhin/99-shadhin-bengali.conf
+      - install -Dm644 packaging/linux/99-shadhin-bengali.conf /app/etc/fonts/conf.d/99-shadhin-bengali.conf
       - install -Dm644 data/fonts/NotoSansBengali-Regular.ttf /app/share/fonts/shadhin/NotoSansBengali-Regular.ttf
       - install -Dm644 data/fonts/NotoSansBengali-Bold.ttf /app/share/fonts/shadhin/NotoSansBengali-Bold.ttf
       - install -Dm644 data/fonts/OFL-NotoSansBengali.txt /app/share/fonts/shadhin/OFL-NotoSansBengali.txt
