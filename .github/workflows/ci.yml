@@ -195,6 +195,7 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Install broken fallback fonts & shaping tools (${{ matrix.distro }})
+        shell: bash
         run: |
           set -euo pipefail
           case "${{ matrix.distro }}" in
@@ -219,7 +220,7 @@ jobs:
             archlinux-latest)
               pacman -Syu --noconfirm --needed \
                 bash coreutils fontconfig python libxml2 harfbuzz \
-                gnu-free-fonts ttf-unifont
+                gnu-free-fonts
               ;;
             opensuse-tumbleweed)
               zypper --non-interactive install --no-recommends \
