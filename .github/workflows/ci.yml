@@ -204,7 +204,7 @@ jobs:
               apt-get update
               apt-get install -y --no-install-recommends \
                 bash coreutils fontconfig python3 libxml2-utils libharfbuzz-bin \
-                fonts-freefont-ttf fonts-freefont-otf fonts-unifont-core fonts-droid-fallback \
+                fonts-freefont-ttf fonts-freefont-otf fonts-unifont fonts-droid-fallback \
                 python3-gi gir1.2-pango-1.0 python3-pyqt5 locales
               sed -i 's/^# *bn_BD.UTF-8 UTF-8/bn_BD.UTF-8 UTF-8/' /etc/locale.gen || true
               locale-gen || true
