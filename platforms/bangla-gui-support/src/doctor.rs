@@ -36,7 +36,12 @@ pub struct ShadhinDoctorReport {
     pub fcitx5_running: bool,
     pub bengali_font_detected: bool,
     pub bengali_mono_font: String,
+    pub bengali_sans_font: String,
+    pub bengali_serif_font: String,
     pub bengali_font_conflict: bool,
+    pub freefont_claims_bengali: bool,
+    pub fontconfig_policy_version: Option<u32>,
+    pub fcitx5_qt_plugin_present: Option<bool>,
     pub bengali_noto_installed: bool,
     pub kalpurush_installed: bool,
     pub syloti_font_detected: bool,
@@ -66,6 +71,13 @@ pub struct DoctorEnvProbe<'a> {
     pub bengali_font_detected: Option<bool>,
     pub bengali_mono_font: Option<&'a str>,
     pub bengali_sans_font: Option<&'a str>,
+    pub bengali_serif_font: Option<&'a str>,
+    pub bengali_mono_charset_font: Option<&'a str>,
+    pub bengali_sans_charset_font: Option<&'a str>,
+    pub bengali_serif_charset_font: Option<&'a str>,
+    pub freefont_claims_bengali: Option<bool>,
+    pub fontconfig_policy_version: Option<Option<u32>>,
+    pub fcitx5_qt_plugin_present: Option<bool>,
     pub bengali_noto_installed: Option<bool>,
     pub kalpurush_installed: Option<bool>,
     pub syloti_font_detected: Option<bool>,
@@ -186,22 +198,97 @@ impl ShadhinDoctorReport {
         } else {
             true
         };
-        let (bengali_mono_font, bengali_sans_font) = if is_linux {
+        let (
+            bengali_mono_font,
+            bengali_sans_font,
+            bengali_serif_font,
+            bengali_mono_charset_font,
+            bengali_sans_charset_font,
+            bengali_serif_charset_font,
+            freefont_claims_bengali,
+            fontconfig_policy_version,
+            fcitx5_qt_plugin_present,
+        ) = if is_linux {
+            let user_cfg_root = config_dir.parent();
+            let mono_bn = probe
+                .bengali_mono_font
+                .map(str::to_owned)
+                .unwrap_or_else(|| linux_fc_match_family("monospace:lang=bn"));
+            let sans_bn = probe
+                .bengali_sans_font
+                .map(str::to_owned)
+                .unwrap_or_else(|| linux_fc_match_family("sans-serif:lang=bn"));
+            let serif_bn = probe
+                .bengali_serif_font
+                .map(str::to_owned)
+                .unwrap_or_else(|| linux_fc_match_family("serif:lang=bn"));
+            let mono_cs = probe
+                .bengali_mono_charset_font
+                .map(str::to_owned)
+                .unwrap_or_else(|| {
+                    if probe.bengali_mono_font.is_some() {
+                        String::new()
+                    } else {
+                        linux_fc_match_family("monospace:charset=09ac")
+                    }
+                });
+            let sans_cs = probe
+                .bengali_sans_charset_font
+                .map(str::to_owned)
+                .unwrap_or_else(|| {
+                    if probe.bengali_sans_font.is_some() {
+                        String::new()
+                    } else {
+                        linux_fc_match_family("sans-serif:charset=09ac")
+                    }
+                });
+            let serif_cs = probe
+                .bengali_serif_charset_font
+                .map(str::to_owned)
+                .unwrap_or_else(|| {
+                    if probe.bengali_serif_font.is_some() {
+                        String::new()
+                    } else {
+                        linux_fc_match_family("serif:charset=09ac")
+                    }
+                });
+            let claims_bn = probe
+                .freefont_claims_bengali
+                .unwrap_or_else(linux_freefont_claims_bengali);
+            let fc_ver = probe.fontconfig_policy_version.unwrap_or_else(|| {
+                crate::font_installer::detect_linux_fontconfig_version(user_cfg_root)
+            });
+            let qt_plugin = probe
+                .fcitx5_qt_plugin_present
+                .or_else(detect_linux_fcitx5_qt_plugin);
             (
-                probe
-                    .bengali_mono_font
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| linux_fc_match_family("monospace:lang=bn")),
-                probe
-                    .bengali_sans_font
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| linux_fc_match_family("sans-serif:lang=bn")),
+                mono_bn, sans_bn, serif_bn, mono_cs, sans_cs, serif_cs, claims_bn, fc_ver,
+                qt_plugin,
             )
         } else {
-            (String::new(), String::new())
+            (
+                String::new(),
+                String::new(),
+                String::new(),
+                String::new(),
+                String::new(),
+                String::new(),
+                false,
+                None,
+                None,
+            )
         };
-        let bengali_font_conflict =
-            is_freefont_family(&bengali_mono_font) || is_freefont_family(&bengali_sans_font);
+        let conflict_culprit = [
+            bengali_mono_charset_font.as_str(),
+            bengali_sans_charset_font.as_str(),
+            bengali_serif_charset_font.as_str(),
+            bengali_mono_font.as_str(),
+            bengali_sans_font.as_str(),
+            bengali_serif_font.as_str(),
+        ]
+        .into_iter()
+        .find(|f| is_freefont_family(f));
+        let bengali_font_conflict = conflict_culprit.is_some() || freefont_claims_bengali;
         let bengali_noto_installed = probe.bengali_noto_installed.unwrap_or_else(|| {
             crate::font_installer::detect_font(crate::font_installer::font_asset(
                 crate::font_installer::FontId::BengaliSansRegular,
@@ -387,25 +474,38 @@ impl ShadhinDoctorReport {
             }
             if bengali_font_conflict {
                 score = score.saturating_sub(15);
-                let culprit = if is_freefont_family(&bengali_mono_font) {
-                    &bengali_mono_font
-                } else {
-                    &bengali_sans_font
-                };
+                let culprit = conflict_culprit.unwrap_or("FreeFont");
                 notes.push(format!(
-                    "fc-match resolved broken GNU FreeFont ({culprit}) for Bengali; install Noto Sans Bengali via Settings -> Interface -> Repair All (or 99-shadhin-bengali.conf + fc-cache -f)."
+                    "GNU FreeFont ({culprit}) conflicts with Bengali shaping (e.g. রাব্বি); click Settings -> Fonts -> Repair All (installs v2 99-shadhin-bengali.conf + global fc-cache -f)."
+                ));
+            }
+            if fontconfig_policy_version
+                .is_some_and(|v| v < crate::font_installer::LINUX_FONTCONFIG_VERSION)
+            {
+                score = score.saturating_sub(10);
+                notes.push(format!(
+                    "Outdated 99-shadhin-bengali.conf detected (v{}); run Settings -> Fonts -> Repair All to upgrade to locale-independent v2.",
+                    fontconfig_policy_version.unwrap_or(1)
                 ));
             }
             let de_lower = desktop_env.to_ascii_lowercase();
-            if fcitx5_running
-                && (de_lower.contains("dde")
-                    || de_lower.contains("deepin")
-                    || de_lower.contains("kde"))
-            {
-                notes.push(
-                    "Qt/Deepin tip: ensure fcitx5-frontend-qt5/qt6 and fonts-noto-core are installed; set SHADHIN_FCITX5_EXTERNAL_PREEDIT=1 only if conjuncts break while underlined."
-                        .to_owned(),
-                );
+            let is_qt_de = de_lower.contains("dde")
+                || de_lower.contains("deepin")
+                || de_lower.contains("kde")
+                || de_lower.contains("lxqt");
+            if fcitx5_running && is_qt_de {
+                if fcitx5_qt_plugin_present == Some(false) {
+                    score = score.saturating_sub(10);
+                    notes.push(
+                        "Fcitx5 Qt platform plugin missing; install fcitx5-frontend-qt5/qt6 (Debian/Deepin) or fcitx5-qt5/qt6 (Fedora/openSUSE)."
+                            .to_owned(),
+                    );
+                } else {
+                    notes.push(
+                        "Qt/Deepin tip: auto plain preedit is active for Qt/DTK editors; set linux_preedit_mode=panel in settings.ini (or SHADHIN_FCITX5_EXTERNAL_PREEDIT=1) if an app still breaks underlined preedit."
+                            .to_owned(),
+                    );
+                }
             }
         }
         if !syloti_font_detected && cfg_report.config.enabled_sylheti_phonetic {
@@ -444,7 +544,12 @@ impl ShadhinDoctorReport {
             fcitx5_running,
             bengali_font_detected,
             bengali_mono_font,
+            bengali_sans_font,
+            bengali_serif_font,
             bengali_font_conflict,
+            freefont_claims_bengali,
+            fontconfig_policy_version,
+            fcitx5_qt_plugin_present,
             bengali_noto_installed,
             kalpurush_installed,
             syloti_font_detected,
@@ -494,7 +599,7 @@ impl ShadhinDoctorReport {
         );
         if self.os == "linux" {
             out.push_str(&format!(
-                "Linux IME  : session='{}' de='{}' wayland='{}' display='{}' flatpak={} snap={} gtk='{}' qt='{}' xmod='{}' ibus={} fcitx5={} bn_font={} bn_mono='{}' freefont_conflict={} noto_bn={} kalpurush={} syloti={}\n",
+                "Linux IME  : session='{}' de='{}' wayland='{}' display='{}' flatpak={} snap={} gtk='{}' qt='{}' xmod='{}' ibus={} fcitx5={} bn_font={} bn_mono='{}' bn_sans='{}' bn_serif='{}' freefont_conflict={} freefont_claims_bn={} fc_policy={:?} fcitx5_qt_plugin={:?} noto_bn={} kalpurush={} syloti={}\n",
                 self.session_type,
                 self.desktop_env,
                 self.wayland_display,
@@ -508,7 +613,12 @@ impl ShadhinDoctorReport {
                 self.fcitx5_running,
                 self.bengali_font_detected,
                 self.bengali_mono_font,
+                self.bengali_sans_font,
+                self.bengali_serif_font,
                 self.bengali_font_conflict,
+                self.freefont_claims_bengali,
+                self.fontconfig_policy_version,
+                self.fcitx5_qt_plugin_present,
                 self.bengali_noto_installed,
                 self.kalpurush_installed,
                 self.syloti_font_detected,
@@ -538,7 +648,7 @@ impl ShadhinDoctorReport {
             .map(|n| format!("    \"{}\"", json_escape(n)))
             .collect();
         format!(
-            "{{\n  \"schema_version\": {},\n  \"version\": \"{}\",\n  \"os\": \"{}\",\n  \"arch\": \"{}\",\n  \"overall_score\": {},\n  \"config_dir\": \"{}\",\n  \"config_schema_version\": {},\n  \"config_recovered_from_backup\": {},\n  \"config_corrupt_preserved\": {},\n  \"settings_ini_present\": {},\n  \"user_dict_present\": {},\n  \"embedded_dict_words\": {},\n  \"voice_models_dir_present\": {},\n  \"session_type\": \"{}\",\n  \"desktop_env\": \"{}\",\n  \"wayland_display\": \"{}\",\n  \"x11_display\": \"{}\",\n  \"is_flatpak\": {},\n  \"is_snap\": {},\n  \"gtk_im_module\": \"{}\",\n  \"qt_im_module\": \"{}\",\n  \"xmodifiers\": \"{}\",\n  \"ibus_running\": {},\n  \"fcitx5_running\": {},\n  \"bengali_font_detected\": {},\n  \"bengali_mono_font\": \"{}\",\n  \"bengali_font_conflict\": {},\n  \"bengali_noto_installed\": {},\n  \"kalpurush_installed\": {},\n  \"syloti_font_detected\": {},\n  \"autostart_backend\": \"{}\",\n  \"windows_tsf_registered\": {},\n  \"windows_input_override_active\": {},\n  \"macos_imk_bundle_present\": {},\n  \"auto_activate_enabled\": {},\n  \"respect_secure_fields\": {},\n  \"activation_state\": \"{}\",\n  \"active_tier\": \"{}\",\n  \"last_error_code\": \"{}\",\n  \"cooldown_remaining_ms\": {},\n  \"override_count\": {},\n  \"notes\": [\n{}\n  ]\n}}\n",
+            "{{\n  \"schema_version\": {},\n  \"version\": \"{}\",\n  \"os\": \"{}\",\n  \"arch\": \"{}\",\n  \"overall_score\": {},\n  \"config_dir\": \"{}\",\n  \"config_schema_version\": {},\n  \"config_recovered_from_backup\": {},\n  \"config_corrupt_preserved\": {},\n  \"settings_ini_present\": {},\n  \"user_dict_present\": {},\n  \"embedded_dict_words\": {},\n  \"voice_models_dir_present\": {},\n  \"session_type\": \"{}\",\n  \"desktop_env\": \"{}\",\n  \"wayland_display\": \"{}\",\n  \"x11_display\": \"{}\",\n  \"is_flatpak\": {},\n  \"is_snap\": {},\n  \"gtk_im_module\": \"{}\",\n  \"qt_im_module\": \"{}\",\n  \"xmodifiers\": \"{}\",\n  \"ibus_running\": {},\n  \"fcitx5_running\": {},\n  \"bengali_font_detected\": {},\n  \"bengali_mono_font\": \"{}\",\n  \"bengali_sans_font\": \"{}\",\n  \"bengali_serif_font\": \"{}\",\n  \"bengali_font_conflict\": {},\n  \"freefont_claims_bengali\": {},\n  \"fontconfig_policy_version\": {},\n  \"fcitx5_qt_plugin_present\": {},\n  \"bengali_noto_installed\": {},\n  \"kalpurush_installed\": {},\n  \"syloti_font_detected\": {},\n  \"autostart_backend\": \"{}\",\n  \"windows_tsf_registered\": {},\n  \"windows_input_override_active\": {},\n  \"macos_imk_bundle_present\": {},\n  \"auto_activate_enabled\": {},\n  \"respect_secure_fields\": {},\n  \"activation_state\": \"{}\",\n  \"active_tier\": \"{}\",\n  \"last_error_code\": \"{}\",\n  \"cooldown_remaining_ms\": {},\n  \"override_count\": {},\n  \"notes\": [\n{}\n  ]\n}}\n",
             self.schema_version,
             json_escape(&self.version),
             json_escape(&self.os),
@@ -565,7 +675,14 @@ impl ShadhinDoctorReport {
             self.fcitx5_running,
             self.bengali_font_detected,
             json_escape(&self.bengali_mono_font),
+            json_escape(&self.bengali_sans_font),
+            json_escape(&self.bengali_serif_font),
             self.bengali_font_conflict,
+            self.freefont_claims_bengali,
+            self.fontconfig_policy_version
+                .map_or_else(|| "null".to_owned(), |v| v.to_string()),
+            self.fcitx5_qt_plugin_present
+                .map_or_else(|| "null".to_owned(), |b| b.to_string()),
             self.bengali_noto_installed,
             self.kalpurush_installed,
             self.syloti_font_detected,
@@ -680,6 +797,61 @@ fn is_freefont_family(family: &str) -> bool {
     )
 }
 
+fn linux_freefont_claims_bengali() -> bool {
+    let Some((ok, stdout)) =
+        run_cmd_with_timeout("fc-list", &[":charset=09ac", "family"], PROBE_TIMEOUT)
+    else {
+        return false;
+    };
+    if !ok {
+        return false;
+    }
+    stdout
+        .lines()
+        .flat_map(|line| line.split(','))
+        .any(is_freefont_family)
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn detect_linux_fcitx5_qt_plugin() -> Option<bool> {
+    const PLUGIN_NAME: &str = "libfcitx5platforminputcontextplugin.so";
+    let roots = ["/usr/lib", "/usr/lib64"];
+    let mut saw_qt_dir = false;
+    for root in roots {
+        let root_path = Path::new(root);
+        let Ok(entries) = std::fs::read_dir(root_path) else {
+            continue;
+        };
+        let mut candidates = vec![root_path.to_path_buf()];
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if name.contains("linux-gnu") || name.contains("linux-musl") {
+                    candidates.push(p);
+                }
+            }
+        }
+        for base in candidates {
+            for qt in ["qt5", "qt6"] {
+                let pdir = base.join(qt).join("plugins").join("platforminputcontexts");
+                if pdir.is_dir() {
+                    saw_qt_dir = true;
+                    if pdir.join(PLUGIN_NAME).is_file() {
+                        return Some(true);
+                    }
+                }
+            }
+        }
+    }
+    saw_qt_dir.then_some(false)
+}
+
+#[cfg(not(all(unix, not(target_os = "macos"))))]
+fn detect_linux_fcitx5_qt_plugin() -> Option<bool> {
+    None
+}
+
 #[cfg(target_os = "windows")]
 fn detect_windows_tsf_clsid() -> bool {
     run_cmd_with_timeout(
@@ -770,6 +942,12 @@ mod tests {
             ibus_running: Some(false),
             fcitx5_running: Some(true),
             bengali_font_detected: Some(true),
+            bengali_mono_font: Some("Noto Sans Bengali"),
+            bengali_sans_font: Some("Noto Sans Bengali"),
+            bengali_serif_font: Some("Noto Serif Bengali"),
+            freefont_claims_bengali: Some(false),
+            fontconfig_policy_version: Some(Some(2)),
+            fcitx5_qt_plugin_present: Some(true),
             is_flatpak: Some(false),
             is_snap: Some(false),
             activation: Some(ActivationDiagnostic {
@@ -811,6 +989,9 @@ mod tests {
             bengali_font_detected: Some(true),
             bengali_mono_font: Some("Noto Sans Bengali"),
             bengali_sans_font: Some("Noto Sans Bengali"),
+            bengali_serif_font: Some("Noto Serif Bengali"),
+            freefont_claims_bengali: Some(false),
+            fontconfig_policy_version: Some(Some(2)),
             ..DoctorEnvProbe::default()
         };
         let rep = ShadhinDoctorReport::collect_with_probe(&dir, &probe);
@@ -838,6 +1019,10 @@ mod tests {
             bengali_font_detected: Some(true),
             bengali_mono_font: Some("FreeMono"),
             bengali_sans_font: Some("Noto Sans Bengali"),
+            bengali_serif_font: Some("Noto Serif Bengali"),
+            freefont_claims_bengali: Some(true),
+            fontconfig_policy_version: Some(Some(1)),
+            fcitx5_qt_plugin_present: Some(false),
             is_flatpak: Some(false),
             is_snap: Some(false),
             ..DoctorEnvProbe::default()
@@ -845,13 +1030,58 @@ mod tests {
         let rep = ShadhinDoctorReport::collect_with_probe(&dir, &probe);
         assert!(rep.bengali_font_conflict);
         assert_eq!(rep.bengali_mono_font, "FreeMono");
-        assert!(rep.overall_score <= 85);
+        assert!(rep.overall_score <= 75);
         assert!(rep.notes.iter().any(|n| n.contains("FreeMono")));
+        assert!(
+            rep.notes
+                .iter()
+                .any(|n| n.contains("Outdated 99-shadhin-bengali.conf"))
+        );
         assert!(rep.notes.iter().any(|n| n.contains("fcitx5-frontend-qt5")));
+        assert!(
+            rep.notes
+                .iter()
+                .any(|n| n.contains("Settings -> Fonts -> Repair All"))
+        );
         assert!(
             rep.to_json_pretty()
                 .contains("\"bengali_font_conflict\": true")
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn doctor_catches_en_us_charset_freefont_even_when_lang_bn_is_clean() {
+        let dir =
+            std::env::temp_dir().join(format!("shadhin_doctor_enus_ff_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = std::fs::write(dir.join("settings.ini"), "layout=phonetic\n");
+        let mut vars = BTreeMap::new();
+        vars.insert("XDG_SESSION_TYPE", "wayland");
+        vars.insert("WAYLAND_DISPLAY", "wayland-0");
+        vars.insert("XDG_CURRENT_DESKTOP", "KDE");
+        let probe = DoctorEnvProbe {
+            os: Some("linux"),
+            arch: Some("x86_64"),
+            env_vars: vars,
+            fcitx5_running: Some(true),
+            bengali_font_detected: Some(true),
+            bengali_mono_font: Some("Noto Sans Bengali"),
+            bengali_sans_font: Some("Noto Sans Bengali"),
+            bengali_serif_font: Some("Noto Serif Bengali"),
+            bengali_mono_charset_font: Some("FreeMono"),
+            bengali_sans_charset_font: Some("Noto Sans Bengali"),
+            bengali_serif_charset_font: Some("Noto Serif Bengali"),
+            freefont_claims_bengali: Some(false),
+            fontconfig_policy_version: Some(Some(2)),
+            fcitx5_qt_plugin_present: Some(true),
+            is_flatpak: Some(false),
+            is_snap: Some(false),
+            ..DoctorEnvProbe::default()
+        };
+        let rep = ShadhinDoctorReport::collect_with_probe(&dir, &probe);
+        assert!(rep.bengali_font_conflict);
+        assert!(rep.notes.iter().any(|n| n.contains("FreeMono")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

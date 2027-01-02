@@ -919,13 +919,20 @@ uninstall: ## Remove installed artifacts under $(DESTDIR)$(PREFIX)
 		"$(DESTDIR)$(INCLUDEDIR)/bangla_core.h" \
 		"$(DESTDIR)$(DATADIR)/shadhin/bn_seed.fst" \
 		"$(DESTDIR)$(DATADIR)/shadhin/99-shadhin-bengali.conf" \
+		"$(DESTDIR)$(DATADIR)/fonts/shadhin/NotoSansBengali-Regular.ttf" \
+		"$(DESTDIR)$(DATADIR)/fonts/shadhin/NotoSansBengali-Bold.ttf" \
+		"$(DESTDIR)$(DATADIR)/fonts/shadhin/OFL-NotoSansBengali.txt" \
+		"$(DESTDIR)$(DATADIR)/fonts/shadhin/Kalpurush.ttf" \
+		"$(DESTDIR)$(DATADIR)/fonts/shadhin/OFL-Kalpurush.txt" \
+		"$(DESTDIR)$(DATADIR)/fonts/shadhin/NotoSansSylotiNagri-Regular.ttf" \
+		"$(DESTDIR)$(DATADIR)/fonts/shadhin/OFL-NotoSansSylotiNagri.txt" \
 		"$(DESTDIR)$(DATADIR)/ibus/component/shadhin.xml" \
 		"$(DESTDIR)$(DATADIR)/icons/hicolor/scalable/apps/shadhin.svg" \
 		"$(DESTDIR)$(DATADIR)/icons/hicolor/scalable/status/shadhin.svg" \
 		"$(DESTDIR)$(DATADIR)/icons/hicolor/scalable/apps/fcitx-shadhin.svg" \
 		"$(DESTDIR)$(DATADIR)/pixmaps/shadhin.svg" \
 		"$(DESTDIR)$(DATADIR)/applications/shadhin.desktop"
-	$(Q)rmdir "$(DESTDIR)$(LIBDIR)/shadhin" "$(DESTDIR)$(DATADIR)/shadhin" 2>/dev/null || true
+	$(Q)rmdir "$(DESTDIR)$(LIBDIR)/shadhin" "$(DESTDIR)$(DATADIR)/shadhin" "$(DESTDIR)$(DATADIR)/fonts/shadhin" 2>/dev/null || true
 	$(Q)$(call log_ok,Uninstall complete)
 
 .PHONY: dist
@@ -1201,7 +1208,10 @@ desktop-validate: ## Validate Linux scripts, IBus XML, RPM spec, PKGBUILD & desk
 			platforms/macos-imk/scripts/build-macos-universal.sh platforms/macos-imk/scripts/package-macos-pkg.sh \
 			.githooks/pre-commit .githooks/pre-push; \
 	fi; \
-	$(PYTHON) -c 'import xml.etree.ElementTree as ET; ET.parse("platforms/linux-ibus/data/shadhin.xml")'; \
+	$(PYTHON) -c 'import xml.etree.ElementTree as ET; ET.parse("platforms/linux-ibus/data/shadhin.xml"); ET.parse("packaging/linux/99-shadhin-bengali.conf")'; \
+	if command -v xmllint >/dev/null 2>&1; then \
+		xmllint --noout --valid packaging/linux/99-shadhin-bengali.conf; \
+	fi; \
 	if command -v desktop-file-validate >/dev/null 2>&1; then \
 		tmp_desktop="$$(mktemp /tmp/shadhin-validate-XXXXXX.desktop)"; \
 		printf '[Desktop Entry]\nType=Application\nName=Shadhin\nComment=Offline Bengali Input Method & Voice\nExec=shadhin\nIcon=shadhin\nTerminal=false\nCategories=Utility;\nStartupWMClass=shadhin\n' > "$$tmp_desktop"; \

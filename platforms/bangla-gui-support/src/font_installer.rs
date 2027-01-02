@@ -348,6 +348,182 @@ pub fn stage_font_for_user(asset: &FontAsset, src_ttf: &Path) -> Result<PathBuf,
     Ok(dest)
 }
 
+/// Embedded single-source-of-truth Linux Fontconfig shaping policy (`99-shadhin-bengali.conf`).
+pub const LINUX_FONTCONFIG_POLICY: &str =
+    include_str!("../../../packaging/linux/99-shadhin-bengali.conf");
+
+/// Current schema version expected in `shadhin-fontconfig-version=<N>`.
+pub const LINUX_FONTCONFIG_VERSION: u32 = 2;
+
+const MANAGED_FONTCONFIG_HEADER: &str = "Shadhin Bengali OpenType shaping policy";
+const FONTCONFIG_VERSION_PREFIX: &str = "shadhin-fontconfig-version=";
+
+/// Outcome of inspecting or upgrading the per-user Linux Fontconfig shaping policy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinuxFontconfigStatus {
+    NotApplicable,
+    Current,
+    Installed,
+    Upgraded,
+    CustomPreserved,
+}
+
+/// Parses `shadhin-fontconfig-version=<N>` from a `99-shadhin-bengali.conf` body.
+pub fn parse_fontconfig_policy_version(content: &str) -> Option<u32> {
+    if let Some(idx) = content.find(FONTCONFIG_VERSION_PREFIX) {
+        let rest = &content[idx + FONTCONFIG_VERSION_PREFIX.len()..];
+        let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+        return digits.parse::<u32>().ok();
+    }
+    if is_managed_shadhin_fontconfig(content) {
+        return Some(1);
+    }
+    None
+}
+
+/// Returns true if the XML file carries Shadhin's managed Fontconfig header banner.
+pub fn is_managed_shadhin_fontconfig(content: &str) -> bool {
+    content.contains(MANAGED_FONTCONFIG_HEADER)
+}
+
+/// Returns true when the policy should be written (missing or older managed Shadhin version).
+/// User-edited files lacking Shadhin's header banner are never overwritten.
+pub fn should_upgrade_fontconfig_policy(existing: Option<&str>) -> bool {
+    match existing {
+        None => true,
+        Some(body) => {
+            is_managed_shadhin_fontconfig(body)
+                && parse_fontconfig_policy_version(body).unwrap_or(1) < LINUX_FONTCONFIG_VERSION
+        }
+    }
+}
+
+/// Detects the highest installed Shadhin Fontconfig policy version across system and user paths.
+pub fn detect_linux_fontconfig_version(user_config_root: Option<&Path>) -> Option<u32> {
+    let mut best: Option<u32> = None;
+    let sys_path = Path::new("/etc/fonts/conf.d/99-shadhin-bengali.conf");
+    if let Ok(body) = fs::read_to_string(sys_path) {
+        best = best.max(parse_fontconfig_policy_version(&body));
+    }
+    if let Some(root) = user_config_root {
+        let user_path = root
+            .join("fontconfig")
+            .join("conf.d")
+            .join("99-shadhin-bengali.conf");
+        if let Ok(body) = fs::read_to_string(user_path) {
+            best = best.max(parse_fontconfig_policy_version(&body));
+        }
+    }
+    best
+}
+
+/// Installs or upgrades `99-shadhin-bengali.conf` under `<config_root>/fontconfig/conf.d/`.
+pub fn ensure_linux_fontconfig_policy_in(
+    config_root: &Path,
+    system_conf: Option<&Path>,
+    run_cache: bool,
+) -> Result<LinuxFontconfigStatus, String> {
+    if let Some(sys) = system_conf
+        && let Ok(sys_body) = fs::read_to_string(sys)
+        && parse_fontconfig_policy_version(&sys_body).is_some_and(|v| v >= LINUX_FONTCONFIG_VERSION)
+    {
+        return Ok(LinuxFontconfigStatus::Current);
+    }
+
+    let conf_dir = config_root.join("fontconfig").join("conf.d");
+    let dest = conf_dir.join("99-shadhin-bengali.conf");
+    let existing = fs::read_to_string(&dest).ok();
+    let status = match existing.as_deref() {
+        None => LinuxFontconfigStatus::Installed,
+        Some(body) if should_upgrade_fontconfig_policy(Some(body)) => {
+            LinuxFontconfigStatus::Upgraded
+        }
+        Some(body) if is_managed_shadhin_fontconfig(body) => {
+            return Ok(LinuxFontconfigStatus::Current);
+        }
+        Some(_) => return Ok(LinuxFontconfigStatus::CustomPreserved),
+    };
+
+    fs::create_dir_all(&conf_dir)
+        .map_err(|e| format!("Failed creating {}: {e}", conf_dir.display()))?;
+    let tmp = conf_dir.join(format!(
+        ".99-shadhin-bengali.conf.tmp.{}",
+        std::process::id()
+    ));
+    fs::write(&tmp, LINUX_FONTCONFIG_POLICY.as_bytes())
+        .map_err(|e| format!("Failed writing Fontconfig policy: {e}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o644));
+    }
+    if let Err(err) = fs::rename(&tmp, &dest) {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("Failed activating {}: {err}", dest.display()));
+    }
+    if run_cache {
+        run_global_fc_cache_bounded();
+    }
+    Ok(status)
+}
+
+/// Ensures the active Linux host has Shadhin's v2 locale-independent Fontconfig shaping policy.
+pub fn ensure_linux_fontconfig_policy() -> Result<LinuxFontconfigStatus, String> {
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let cfg_root = std::env::var_os("XDG_CONFIG_HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("HOME")
+                    .filter(|v| !v.is_empty())
+                    .map(|h| PathBuf::from(h).join(".config"))
+            })
+            .ok_or_else(|| "Unable to resolve XDG_CONFIG_HOME or HOME".to_owned())?;
+        ensure_linux_fontconfig_policy_in(
+            &cfg_root,
+            Some(Path::new("/etc/fonts/conf.d/99-shadhin-bengali.conf")),
+            true,
+        )
+    }
+    #[cfg(not(all(unix, not(target_os = "macos"))))]
+    {
+        Ok(LinuxFontconfigStatus::NotApplicable)
+    }
+}
+
+fn run_global_fc_cache_bounded() {
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        use std::process::{Command, Stdio};
+        use std::time::{Duration, Instant};
+
+        let Ok(mut child) = Command::new("fc-cache")
+            .arg("-f")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        else {
+            return;
+        };
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            match child.try_wait() {
+                Ok(Some(_)) => return,
+                Ok(None) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(25));
+                }
+                _ => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return;
+                }
+            }
+        }
+    }
+}
+
 /// Refreshes OS font caches once after staging one or more fonts.
 pub fn finalize_font_batch(installed: &[PathBuf]) -> Result<(), String> {
     if installed.is_empty() {
@@ -368,10 +544,11 @@ pub fn finalize_font_batch(installed: &[PathBuf]) -> Result<(), String> {
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        if let Some(dir) = installed.first().and_then(|p| p.parent()) {
-            let _ = std::process::Command::new("fc-cache")
-                .args(["-f", &dir.to_string_lossy()])
-                .status();
+        // Install/upgrade v2 locale-independent Fontconfig shaping policy and always rebuild
+        // globally so `target="scan"` rules neutralize GNU FreeFont Bengali coverage.
+        match ensure_linux_fontconfig_policy() {
+            Ok(LinuxFontconfigStatus::Installed | LinuxFontconfigStatus::Upgraded) => {}
+            _ => run_global_fc_cache_bounded(),
         }
     }
     #[cfg(target_os = "macos")]
@@ -588,5 +765,66 @@ mod tests {
         if let Some(d) = user_fonts_dir() {
             assert!(d.to_string_lossy().to_ascii_lowercase().contains("fonts"));
         }
+    }
+
+    #[test]
+    fn embedded_linux_fontconfig_policy_is_v2_and_scans_all_freefonts() {
+        assert_eq!(
+            parse_fontconfig_policy_version(LINUX_FONTCONFIG_POLICY),
+            Some(LINUX_FONTCONFIG_VERSION)
+        );
+        for family in ["FreeMono", "FreeSans", "FreeSerif"] {
+            assert!(
+                LINUX_FONTCONFIG_POLICY.contains(&format!("<string>{family}</string>")),
+                "missing FreeFont scan block for {family}"
+            );
+        }
+        assert!(LINUX_FONTCONFIG_POLICY.contains("<int>0x0980</int>"));
+        assert!(LINUX_FONTCONFIG_POLICY.contains("<int>0x09FF</int>"));
+        assert!(LINUX_FONTCONFIG_POLICY.contains("target=\"scan\""));
+    }
+
+    #[test]
+    fn fontconfig_policy_upgrades_v1_managed_and_preserves_custom_files() {
+        let dir = std::env::temp_dir().join(format!("shadhin_fc_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let conf_dir = dir.join("fontconfig").join("conf.d");
+        fs::create_dir_all(&conf_dir).expect("mkdir");
+        let dest = conf_dir.join("99-shadhin-bengali.conf");
+
+        // 1. Missing -> Installed.
+        assert_eq!(
+            ensure_linux_fontconfig_policy_in(&dir, None, false).expect("install"),
+            LinuxFontconfigStatus::Installed
+        );
+        assert!(dest.is_file());
+        // 2. Re-run -> Current.
+        assert_eq!(
+            ensure_linux_fontconfig_policy_in(&dir, None, false).expect("current"),
+            LinuxFontconfigStatus::Current
+        );
+        // 3. Old v1 managed policy (no version marker) -> Upgraded.
+        fs::write(
+            &dest,
+            "<!-- Shadhin Bengali OpenType shaping policy -->\n<fontconfig/>\n",
+        )
+        .expect("write v1");
+        assert_eq!(
+            ensure_linux_fontconfig_policy_in(&dir, None, false).expect("upgrade"),
+            LinuxFontconfigStatus::Upgraded
+        );
+        assert_eq!(
+            parse_fontconfig_policy_version(&fs::read_to_string(&dest).expect("read")),
+            Some(2)
+        );
+        // 4. Custom user policy (no Shadhin header) -> Preserved.
+        let custom = "<fontconfig><!-- user custom --></fontconfig>\n";
+        fs::write(&dest, custom).expect("write custom");
+        assert_eq!(
+            ensure_linux_fontconfig_policy_in(&dir, None, false).expect("preserve"),
+            LinuxFontconfigStatus::CustomPreserved
+        );
+        assert_eq!(fs::read_to_string(&dest).expect("read custom"), custom);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

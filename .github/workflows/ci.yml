@@ -119,7 +119,7 @@ jobs:
       - name: Install C / Fcitx5 & Linux GPUI build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential cmake pkg-config libfcitx5core-dev libfcitx5utils-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev rpm desktop-file-utils squashfs-tools
+          sudo apt-get install -y build-essential cmake pkg-config libfcitx5core-dev libfcitx5utils-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev rpm desktop-file-utils squashfs-tools fontconfig fonts-freefont-ttf libxml2-utils libharfbuzz-bin
 
       - name: Fetch Cargo dependencies
         run: cargo fetch --locked
@@ -144,6 +144,65 @@ jobs:
         run: |
           make build-fcitx5
           make test-fcitx5
+
+      - name: Verify Linux Fontconfig v2 & HarfBuzz Bengali conjunct shaping (en_US/C.UTF-8 + FreeFont)
+        run: |
+          set -euo pipefail
+          xmllint --noout --valid packaging/linux/99-shadhin-bengali.conf
+          verify_fc() {
+            local mode="$1"
+            for pat in monospace:charset=09ac sans-serif:charset=09ac serif:charset=09ac monospace:lang=bn sans-serif:lang=bn serif:lang=bn; do
+              local fam
+              fam="$(LC_ALL=C.UTF-8 fc-match --format='%{family}' "$pat" | head -n1 | cut -d',' -f1)"
+              echo "[$mode] $pat -> $fam"
+              case "${fam,,}" in
+                freesans|freemono|freeserif|"")
+                  echo "ERROR [$mode]: $pat resolved to broken/empty font '$fam'" >&2
+                  exit 1
+                  ;;
+              esac
+            done
+            if LC_ALL=C.UTF-8 fc-list :charset=09ac family | grep -Eqi '(^|,)(freesans|freemono|freeserif)(,|$)'; then
+              echo "ERROR [$mode]: FreeFont still claims U+09AC Bengali coverage after target=scan" >&2
+              LC_ALL=C.UTF-8 fc-list :charset=09ac family | grep -i free >&2 || true
+              exit 1
+            fi
+            local latin_mono
+            latin_mono="$(LC_ALL=C.UTF-8 fc-match --format='%{family}' monospace | head -n1 | cut -d',' -f1)"
+            echo "[$mode] monospace (Latin) -> $latin_mono"
+            case "${latin_mono,,}" in
+              "noto sans bengali"|"kalpurush"|"lohit bengali"|"noto serif bengali")
+                echo "ERROR [$mode]: Bengali font hijacked Latin monospace '$latin_mono'" >&2
+                exit 1
+                ;;
+            esac
+            local mono_file
+            mono_file="$(LC_ALL=C.UTF-8 fc-match --format='%{file}' monospace:charset=09ac)"
+            echo "[$mode] hb-shape font: $mono_file"
+            for word in "রাব্বি" "শিক্ষা" "তত্ত্ব" "বুদ্ধি" "বন্ধুত্ব" "বিজ্ঞান" "সঙ্গীত" "প্রত্যাশিত" "স্বাধীন" "র‍্যাব"; do
+              local shaped
+              shaped="$(hb-shape "$mono_file" "$word")"
+              echo "[$mode] hb-shape $word -> $shaped"
+              if printf '%s' "$shaped" | grep -qE '(\.notdef|uni25CC|\bgid0\b)'; then
+                echo "ERROR [$mode]: broken/missing glyph in $word ($shaped)" >&2
+                exit 1
+              fi
+            done
+          }
+          # 1. Test non-root user-level self-healing (AppImage/portable/GUI Repair All path).
+          tmp_root="$(mktemp -d)"
+          trap 'rm -rf "$tmp_root"' EXIT
+          mkdir -p "$tmp_root/data/fonts/shadhin" "$tmp_root/cfg/fontconfig/conf.d" "$tmp_root/cache"
+          cp data/fonts/*.ttf "$tmp_root/data/fonts/shadhin/"
+          cp packaging/linux/99-shadhin-bengali.conf "$tmp_root/cfg/fontconfig/conf.d/99-shadhin-bengali.conf"
+          XDG_DATA_HOME="$tmp_root/data" XDG_CONFIG_HOME="$tmp_root/cfg" XDG_CACHE_HOME="$tmp_root/cache" fc-cache -f
+          XDG_DATA_HOME="$tmp_root/data" XDG_CONFIG_HOME="$tmp_root/cfg" XDG_CACHE_HOME="$tmp_root/cache" verify_fc "user"
+          # 2. Test system-wide install (/etc/fonts/conf.d + /usr/share/fonts/shadhin).
+          sudo mkdir -p /usr/share/fonts/shadhin
+          sudo cp data/fonts/*.ttf /usr/share/fonts/shadhin/
+          sudo cp packaging/linux/99-shadhin-bengali.conf /etc/fonts/conf.d/99-shadhin-bengali.conf
+          sudo fc-cache -f
+          verify_fc "system"
 
       - name: Run empirical RSS & IPC benchmark smoke harness
         run: python3 scripts/run_benchmarks.py --quick

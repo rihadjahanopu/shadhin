@@ -54,6 +54,37 @@ esac
 case "${1:-}" in
   ""|--tray|--top-bar|--settings|--emoji-picker)
     conf_dir="${XDG_CONFIG_HOME:-$HOME/.config}/shadhin"
+    data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
+    cfg_home="${XDG_CONFIG_HOME:-$HOME/.config}"
+    # Self-heal bundled static hinted Bengali/Syloti fonts and v2 Fontconfig shaping policy
+    # (neutralizes FreeFont U+0980..U+09FF on en_US.UTF-8 locales without sudo).
+    fc_updated=0
+    if [[ -d "$APPDIR/usr/share/fonts/shadhin" ]]; then
+      mkdir -p "$data_home/fonts/shadhin" 2>/dev/null || true
+      for font_asset in "$APPDIR/usr/share/fonts/shadhin/"*; do
+        [[ -f "$font_asset" ]] || continue
+        base="$(basename "$font_asset")"
+        dst="$data_home/fonts/shadhin/$base"
+        if [[ ! -f "$dst" ]] || ! cmp -s "$font_asset" "$dst"; then
+          if install -m 644 "$font_asset" "$dst" 2>/dev/null; then
+            fc_updated=1
+          fi
+        fi
+      done
+    fi
+    fc_src="$APPDIR/usr/share/shadhin/99-shadhin-bengali.conf"
+    fc_dst="$cfg_home/fontconfig/conf.d/99-shadhin-bengali.conf"
+    if [[ -f "$fc_src" ]]; then
+      if [[ ! -f "$fc_dst" ]] || { grep -q 'Shadhin Bengali OpenType shaping policy' "$fc_dst" 2>/dev/null && ! grep -q 'shadhin-fontconfig-version=2' "$fc_dst" 2>/dev/null; }; then
+        mkdir -p "$cfg_home/fontconfig/conf.d" 2>/dev/null || true
+        if install -m 644 "$fc_src" "$fc_dst" 2>/dev/null; then
+          fc_updated=1
+        fi
+      fi
+    fi
+    if [[ "$fc_updated" -eq 1 ]] && command -v fc-cache >/dev/null 2>&1; then
+      nohup fc-cache -f </dev/null >/dev/null 2>&1 &
+    fi
     if [[ ! -f "$conf_dir/.session-initialized-v4" && -x "$APPDIR/usr/bin/shadhin-enable-input" ]]; then
       "$APPDIR/usr/bin/shadhin-enable-input" --no-gui >/dev/null 2>&1 || true
     fi

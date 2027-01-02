@@ -16,7 +16,10 @@ Requires:       libxkbcommon0
 Requires:       libxkbcommon-x11-0
 Requires:       hicolor-icon-theme
 Recommends:     fcitx5
+Recommends:     fcitx5-qt5
+Recommends:     fcitx5-qt6
 Recommends:     noto-sans-bengali-fonts
+Suggests:       noto-serif-bengali-fonts
 Suggests:       ibus
 %else
 Requires:       libxcb
@@ -24,6 +27,11 @@ Requires:       libxkbcommon
 Requires:       libxkbcommon-x11
 Requires:       hicolor-icon-theme
 Recommends:     fcitx5
+%if 0%{?fedora}
+Recommends:     fcitx5-qt5
+Recommends:     fcitx5-qt6
+Suggests:       google-noto-serif-bengali-fonts
+%endif
 Recommends:     google-noto-sans-bengali-fonts
 Suggests:       ibus
 %endif
@@ -88,6 +96,14 @@ fi
 if command -v gtk-update-icon-cache >/dev/null 2>&1; then
   gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor >/dev/null 2>&1 || true
 fi
+if [ -f /usr/share/shadhin/99-shadhin-bengali.conf ] && [ -d /etc/fonts/conf.d ]; then
+  if [ ! -f /etc/fonts/conf.d/99-shadhin-bengali.conf ] || \
+     (grep -q 'Shadhin Bengali OpenType shaping policy' /etc/fonts/conf.d/99-shadhin-bengali.conf 2>/dev/null && \
+      ! grep -q 'shadhin-fontconfig-version=2' /etc/fonts/conf.d/99-shadhin-bengali.conf 2>/dev/null); then
+    cp -f /usr/share/shadhin/99-shadhin-bengali.conf /etc/fonts/conf.d/99-shadhin-bengali.conf || true
+    chmod 644 /etc/fonts/conf.d/99-shadhin-bengali.conf || true
+  fi
+fi
 if command -v fc-cache >/dev/null 2>&1; then
   fc-cache -f >/dev/null 2>&1 || true
 fi
@@ -116,6 +132,14 @@ if command -v update-desktop-database >/dev/null 2>&1; then
 fi
 if command -v gtk-update-icon-cache >/dev/null 2>&1; then
   gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor >/dev/null 2>&1 || true
+fi
+if [ -f /usr/share/shadhin/99-shadhin-bengali.conf ] && [ -d /etc/fonts/conf.d ]; then
+  if [ ! -f /etc/fonts/conf.d/99-shadhin-bengali.conf ] || \
+     (grep -q 'Shadhin Bengali OpenType shaping policy' /etc/fonts/conf.d/99-shadhin-bengali.conf 2>/dev/null && \
+      ! grep -q 'shadhin-fontconfig-version=2' /etc/fonts/conf.d/99-shadhin-bengali.conf 2>/dev/null); then
+    cp -f /usr/share/shadhin/99-shadhin-bengali.conf /etc/fonts/conf.d/99-shadhin-bengali.conf || true
+    chmod 644 /etc/fonts/conf.d/99-shadhin-bengali.conf || true
+  fi
 fi
 if command -v fc-cache >/dev/null 2>&1; then
   fc-cache -f >/dev/null 2>&1 || true

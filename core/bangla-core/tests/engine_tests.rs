@@ -1544,3 +1544,59 @@ fn syloti_nagri_never_leaks_into_bengali_suggestions() {
     }
     assert!(engine.candidates().iter().any(|c| c == "ꠍꠤꠟꠐꠤ"));
 }
+
+#[test]
+fn hard_conjunct_and_matra_clusters_commit_exact_nfc_on_space() {
+    // Covers geminates + trailing pre-base `ি` (the exact class broken by GNU FreeFont),
+    // primary ligatures (`ক্ষ`), and multi-consonant conjuncts in both default literal-first
+    // and smart-dict modes.
+    let cases: &[(&str, &str)] = &[
+        ("rabbi", "রাব্বি"),
+        ("abbu", "আব্বু"),
+        ("nobboi", "নব্বই"),
+        ("shikkha", "শিক্ষা"),
+        ("buddhi", "বুদ্ধি"),
+        ("bappa", "বাপ্পা"),
+        ("jannat", "জান্নাত"),
+    ];
+    for smart in [false, true] {
+        let mut engine = if smart {
+            smart_dict_engine()
+        } else {
+            Engine::new()
+        };
+        for &(roman, expected) in cases {
+            engine.reset();
+            for ch in roman.chars() {
+                engine.process_key(press_char(ch));
+            }
+            let pre = engine.preedit().to_owned();
+            assert_eq!(
+                pre, expected,
+                "preedit mismatch for `{roman}` (smart={smart})"
+            );
+            let sp = engine.process_key(press_code(KeyCode::Space));
+            assert_eq!(
+                sp.commit,
+                format!("{expected} "),
+                "Space must commit verbatim NFC `{expected} ` for `{roman}` (smart={smart})"
+            );
+            assert!(
+                !sp.commit.contains('\u{200C}') && !sp.commit.contains('\u{200D}'),
+                "stray ZWJ/ZWNJ emitted for `{roman}`: {:?}",
+                sp.commit.chars().map(|c| c as u32).collect::<Vec<_>>()
+            );
+        }
+    }
+    // Verify exact NFC sequence of রাব্বি (`র + া + ব + ্ + ব + ি + ' '`).
+    let mut engine = Engine::new();
+    for ch in "rabbi".chars() {
+        engine.process_key(press_char(ch));
+    }
+    let sp = engine.process_key(press_code(KeyCode::Space));
+    let cps: Vec<u32> = sp.commit.chars().map(|c| c as u32).collect();
+    assert_eq!(
+        cps,
+        vec![0x09B0, 0x09BE, 0x09AC, 0x09CD, 0x09AC, 0x09BF, 0x0020]
+    );
+}

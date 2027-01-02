@@ -15,8 +15,10 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <fstream>
 #include <memory>
 #include <string>
+#include <sys/stat.h>
 #include <vector>
 
 namespace bangla_fcitx5 {
@@ -25,7 +27,7 @@ namespace {
 
 // Opt-in escape hatch for Qt/DTK editors (e.g. older deepin-editor DPlainTextEdit)
 // where underlined client preedit interrupts OpenType Indic conjunct shaping until commit.
-bool preferExternalPreedit() noexcept {
+bool envForceExternalPreedit() noexcept {
     static const bool enabled = []() noexcept {
         const char* val = std::getenv("SHADHIN_FCITX5_EXTERNAL_PREEDIT");
         return val != nullptr &&
@@ -33,6 +35,96 @@ bool preferExternalPreedit() noexcept {
                 std::strcmp(val, "yes") == 0);
     }();
     return enabled;
+}
+
+std::string settingsIniPath() {
+    if (const char* xdg = std::getenv("XDG_CONFIG_HOME"); xdg != nullptr && xdg[0] != '\0') {
+        return std::string(xdg) + "/shadhin/settings.ini";
+    }
+    if (const char* home = std::getenv("HOME"); home != nullptr && home[0] != '\0') {
+        return std::string(home) + "/.config/shadhin/settings.ini";
+    }
+    return {};
+}
+
+// Reads optional `linux_preedit_mode=auto|inline|plain|panel` from settings.ini with
+// mtime/size caching so there is zero disk overhead per keystroke and zero FFI ABI churn.
+PreeditMode configuredPreeditMode() {
+    static std::string cachedPath;
+    static long long cachedMtimeSec = -1;
+    static off_t cachedSize = -1;
+    static PreeditMode cachedMode = PreeditMode::Auto;
+
+    const std::string path = settingsIniPath();
+    if (path.empty()) {
+        return PreeditMode::Auto;
+    }
+    struct stat st{};
+    if (::stat(path.c_str(), &st) != 0) {
+        cachedPath = path;
+        cachedMtimeSec = -1;
+        cachedSize = -1;
+        cachedMode = PreeditMode::Auto;
+        return PreeditMode::Auto;
+    }
+    const long long mtimeSec = static_cast<long long>(st.st_mtime);
+    if (path == cachedPath && mtimeSec == cachedMtimeSec && st.st_size == cachedSize) {
+        return cachedMode;
+    }
+    PreeditMode parsed = PreeditMode::Auto;
+    std::ifstream file(path);
+    std::string line;
+    while (std::getline(file, line)) {
+        const std::string_view trimmed = trimAscii(line);
+        if (trimmed.empty() || trimmed.front() == '#' || trimmed.front() == ';') {
+            continue;
+        }
+        const size_t eq = trimmed.find('=');
+        if (eq == std::string_view::npos) {
+            continue;
+        }
+        if (toLowerAscii(trimAscii(trimmed.substr(0, eq))) == "linux_preedit_mode") {
+            parsed = parsePreeditMode(trimmed.substr(eq + 1));
+            break;
+        }
+    }
+    cachedPath = path;
+    cachedMtimeSec = mtimeSec;
+    cachedSize = st.st_size;
+    cachedMode = parsed;
+    return cachedMode;
+}
+
+void applyPreeditText(
+    fcitx::InputContext* ic,
+    const std::string& preeditStr,
+    int cursorBytes) {
+    if (!ic) {
+        return;
+    }
+    if (preeditStr.empty()) {
+        fcitx::Text emptyPreedit;
+        ic->inputPanel().setClientPreedit(emptyPreedit);
+        ic->inputPanel().setPreedit(emptyPreedit);
+        return;
+    }
+    const PreeditMode eff = resolveEffectivePreeditMode(
+        configuredPreeditMode(),
+        envForceExternalPreedit(),
+        ic->program());
+    fcitx::Text preedit;
+    const bool useClient =
+        ic->capabilityFlags().test(fcitx::CapabilityFlag::Preedit) && eff != PreeditMode::Panel;
+    const auto fmt = (useClient && eff == PreeditMode::Plain)
+                         ? fcitx::TextFormatFlag::NoFlag
+                         : fcitx::TextFormatFlag::Underline;
+    preedit.append(preeditStr, fmt);
+    preedit.setCursor(cursorBytes);
+    if (useClient) {
+        ic->inputPanel().setClientPreedit(preedit);
+    } else {
+        ic->inputPanel().setPreedit(preedit);
+    }
 }
 
 class BanglaCandidateWord final : public fcitx::CandidateWord {
@@ -401,14 +493,7 @@ void BanglaEnginePlugin::applyOutput(fcitx::InputContext* ic, BanglaSession* ses
 
     if (out.preedit_utf8 && out.preedit_len > 0) {
         std::string preeditStr(reinterpret_cast<const char*>(out.preedit_utf8), out.preedit_len);
-        fcitx::Text preedit;
-        preedit.append(preeditStr, fcitx::TextFormatFlag::Underline);
-        preedit.setCursor(utf8ByteOffsetForChars(preeditStr, out.cursor_chars));
-        if (ic->capabilityFlags().test(fcitx::CapabilityFlag::Preedit) && !preferExternalPreedit()) {
-            ic->inputPanel().setClientPreedit(preedit);
-        } else {
-            ic->inputPanel().setPreedit(preedit);
-        }
+        applyPreeditText(ic, preeditStr, utf8ByteOffsetForChars(preeditStr, out.cursor_chars));
     }
 
     applyCandidateList(ic, &factory_, session, out);
@@ -437,6 +522,9 @@ std::string BanglaEnginePlugin::subMode(const fcitx::InputMethodEntry&, fcitx::I
 std::string BanglaEnginePlugin::subModeLabelImpl(const fcitx::InputMethodEntry&, fcitx::InputContext& ic) {
     auto* session = ic.propertyFor(&factory_);
     if (session && session->handle() && bangla_engine_get_bangla_mode(session->handle()) == 1) {
+        if (bangla_engine_get_layout(session->handle()) == BANGLA_LAYOUT_SYLHETI_PHONETIC) {
+            return "\xea\xa0\x8d\xea\xa0\xa4"; // "ꠍꠤ"
+        }
         return "বা";
     }
     return "EN";
@@ -454,24 +542,13 @@ void BanglaEnginePlugin::pollVoiceEvents(fcitx::InputContext* ic) {
             txt.assign(reinterpret_cast<const char*>(vev.text_utf8), vev.text_len);
         }
         if (vev.op == BANGLA_VOICE_PREEDIT) {
-            fcitx::Text preedit;
-            if (!txt.empty()) {
-                preedit.append(txt, fcitx::TextFormatFlag::Underline);
-                preedit.setCursor(static_cast<int>(txt.size()));
-            }
-            if (ic->capabilityFlags().test(fcitx::CapabilityFlag::Preedit)) {
-                ic->inputPanel().setClientPreedit(preedit);
-            } else {
-                ic->inputPanel().setPreedit(preedit);
-            }
+            applyPreeditText(ic, txt, static_cast<int>(txt.size()));
             ic->updatePreedit();
         } else if (vev.op == BANGLA_VOICE_CLEAR_PREEDIT) {
-            fcitx::Text emptyPreedit;
-            ic->inputPanel().setClientPreedit(emptyPreedit);
+            applyPreeditText(ic, "", 0);
             ic->updatePreedit();
         } else if (vev.op == BANGLA_VOICE_COMMIT) {
-            fcitx::Text emptyPreedit;
-            ic->inputPanel().setClientPreedit(emptyPreedit);
+            applyPreeditText(ic, "", 0);
             ic->updatePreedit();
             if (!txt.empty()) {
                 ic->commitString(txt);

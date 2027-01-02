@@ -7,6 +7,18 @@ if [[ "${1:-}" == "--system" ]]; then
   MODE="system"
 fi
 
+should_update_fontconfig() {
+  local target="$1"
+  if [[ ! -f "$target" ]]; then
+    return 0
+  fi
+  if grep -q 'Shadhin Bengali OpenType shaping policy' "$target" 2>/dev/null \
+    && ! grep -q 'shadhin-fontconfig-version=2' "$target" 2>/dev/null; then
+    return 0
+  fi
+  return 1
+}
+
 if [[ "$MODE" == "system" ]]; then
   PREFIX="${PREFIX:-/usr/local}"
   BIN="$PREFIX/bin"
@@ -47,7 +59,7 @@ if [[ "$MODE" == "system" ]]; then
     OFL-Kalpurush.txt \
     NotoSansSylotiNagri-Regular.ttf \
     OFL-NotoSansSylotiNagri.txt; do
-    if [[ -f "$HERE/share/fonts/shadhin/$font_asset" && ! -f "$SHARE/fonts/shadhin/$font_asset" ]]; then
+    if [[ -f "$HERE/share/fonts/shadhin/$font_asset" ]] && { [[ ! -f "$SHARE/fonts/shadhin/$font_asset" ]] || ! cmp -s "$HERE/share/fonts/shadhin/$font_asset" "$SHARE/fonts/shadhin/$font_asset"; }; then
       install -m 644 "$HERE/share/fonts/shadhin/$font_asset" "$SHARE/fonts/shadhin/$font_asset"
       fonts_updated=1
     fi
@@ -56,7 +68,7 @@ if [[ "$MODE" == "system" ]]; then
   if [[ -f "$HERE/share/shadhin/99-shadhin-bengali.conf" ]]; then
     install -m 644 "$HERE/share/shadhin/99-shadhin-bengali.conf" "$SHARE/shadhin/99-shadhin-bengali.conf"
     SYSCONFDIR="${SYSCONFDIR:-/etc}"
-    if [[ -d "$SYSCONFDIR/fonts/conf.d" && ! -f "$SYSCONFDIR/fonts/conf.d/99-shadhin-bengali.conf" ]]; then
+    if [[ -d "$SYSCONFDIR/fonts/conf.d" ]] && should_update_fontconfig "$SYSCONFDIR/fonts/conf.d/99-shadhin-bengali.conf"; then
       install -m 644 "$HERE/share/shadhin/99-shadhin-bengali.conf" "$SYSCONFDIR/fonts/conf.d/99-shadhin-bengali.conf"
       fonts_updated=1
     fi
@@ -132,7 +144,7 @@ else
   if [[ -f "$HERE/share/shadhin/99-shadhin-bengali.conf" ]]; then
     install -m 644 "$HERE/share/shadhin/99-shadhin-bengali.conf" "$SHARE/shadhin/99-shadhin-bengali.conf"
     mkdir -p "$CFG/fontconfig/conf.d"
-    if [[ ! -f "$CFG/fontconfig/conf.d/99-shadhin-bengali.conf" ]]; then
+    if should_update_fontconfig "$CFG/fontconfig/conf.d/99-shadhin-bengali.conf"; then
       install -m 644 "$HERE/share/shadhin/99-shadhin-bengali.conf" "$CFG/fontconfig/conf.d/99-shadhin-bengali.conf"
       fonts_updated=1
     fi
@@ -148,7 +160,7 @@ else
     OFL-Kalpurush.txt \
     NotoSansSylotiNagri-Regular.ttf \
     OFL-NotoSansSylotiNagri.txt; do
-    if [[ -f "$HERE/share/fonts/shadhin/$font_asset" && ! -f "$SHARE/fonts/shadhin/$font_asset" ]]; then
+    if [[ -f "$HERE/share/fonts/shadhin/$font_asset" ]] && { [[ ! -f "$SHARE/fonts/shadhin/$font_asset" ]] || ! cmp -s "$HERE/share/fonts/shadhin/$font_asset" "$SHARE/fonts/shadhin/$font_asset"; }; then
       install -m 644 "$HERE/share/fonts/shadhin/$font_asset" "$SHARE/fonts/shadhin/$font_asset"
       fonts_updated=1
     fi

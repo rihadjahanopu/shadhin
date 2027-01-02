@@ -102,9 +102,29 @@ install -m 755 target/release/bangla-ibus "$XDG_BIN_HOME/bangla-ibus"
 install -m 755 target/release/bangla-wayland "$XDG_BIN_HOME/bangla-wayland"
 install -m 755 scripts/shadhin-enable-input.sh "$XDG_BIN_HOME/shadhin-enable-input"
 install -m 644 target/bn_seed.fst "$XDG_DATA_HOME/shadhin/bn_seed.fst"
+install -m 644 packaging/linux/99-shadhin-bengali.conf "$XDG_DATA_HOME/shadhin/99-shadhin-bengali.conf"
 install -m 644 data/icons/shadhin.svg "$XDG_DATA_HOME/icons/hicolor/scalable/apps/shadhin.svg"
 install -m 644 data/icons/shadhin.svg "$XDG_DATA_HOME/icons/hicolor/scalable/status/shadhin.svg"
 install -m 644 data/icons/shadhin.svg "$XDG_DATA_HOME/icons/hicolor/scalable/apps/fcitx-shadhin.svg"
+
+# Install bundled SIL OFL static hinted Bengali/Syloti fonts if missing or updated.
+fonts_updated=0
+install -d "$XDG_DATA_HOME/fonts/shadhin"
+for font_asset in \
+  NotoSansBengali-Regular.ttf \
+  NotoSansBengali-Bold.ttf \
+  OFL-NotoSansBengali.txt \
+  Kalpurush.ttf \
+  OFL-Kalpurush.txt \
+  NotoSansSylotiNagri-Regular.ttf \
+  OFL-NotoSansSylotiNagri.txt; do
+  src_font="data/fonts/$font_asset"
+  dst_font="$XDG_DATA_HOME/fonts/shadhin/$font_asset"
+  if [[ -f "$src_font" ]] && { [[ ! -f "$dst_font" ]] || ! cmp -s "$src_font" "$dst_font"; }; then
+    install -m 644 "$src_font" "$dst_font"
+    fonts_updated=1
+  fi
+done
 
 sed -e "s|/usr/lib/shadhin/bangla-ibus|$XDG_BIN_HOME/bangla-ibus|g" \
   -e "s|@SHADHIN_VERSION@|$SHADHIN_VERSION|g" \
@@ -141,67 +161,39 @@ if command -v gtk-update-icon-cache >/dev/null 2>&1; then
   gtk-update-icon-cache -q -t -f "$XDG_DATA_HOME/icons/hicolor" 2>/dev/null || true
 fi
 
+should_update_fontconfig() {
+  local target="$1"
+  if [[ ! -f "$target" ]]; then
+    return 0
+  fi
+  if grep -q 'Shadhin Bengali OpenType shaping policy' "$target" 2>/dev/null \
+    && ! grep -q 'shadhin-fontconfig-version=2' "$target" 2>/dev/null; then
+    return 0
+  fi
+  return 1
+}
+
 need_bn_fontconfig=0
-if command -v fc-list >/dev/null 2>&1 && [[ -z "$(fc-list :lang=bn 2>/dev/null || true)" ]]; then
+fc_dst="$XDG_CONFIG_HOME/fontconfig/conf.d/99-shadhin-bengali.conf"
+if should_update_fontconfig "$fc_dst"; then
+  need_bn_fontconfig=1
+elif command -v fc-list >/dev/null 2>&1 && fc-list :charset=09ac family 2>/dev/null | grep -Eqi 'freesans|freemono|freeserif'; then
   need_bn_fontconfig=1
 elif command -v fc-match >/dev/null 2>&1; then
-  bn_mono="$(fc-match --format='%{family}' monospace:lang=bn 2>/dev/null | head -n1 | cut -d',' -f1 || true)"
-  bn_sans="$(fc-match --format='%{family}' sans-serif:lang=bn 2>/dev/null | head -n1 | cut -d',' -f1 || true)"
-  case "${bn_mono,,}:${bn_sans,,}" in
-    *freesans*|*freemono*|*freeserif*) need_bn_fontconfig=1 ;;
-  esac
+  for pat in monospace:charset=09ac sans-serif:charset=09ac serif:charset=09ac monospace:lang=bn sans-serif:lang=bn serif:lang=bn; do
+    matched="$(fc-match --format='%{family}' "$pat" 2>/dev/null | head -n1 | cut -d',' -f1 || true)"
+    case "${matched,,}" in
+      *freesans*|*freemono*|*freeserif*) need_bn_fontconfig=1 ;;
+    esac
+  done
 fi
-if [[ "$need_bn_fontconfig" -eq 1 && ! -f "$XDG_CONFIG_HOME/fontconfig/conf.d/99-shadhin-bengali.conf" ]]; then
+if [[ "$need_bn_fontconfig" -eq 1 ]] && should_update_fontconfig "$fc_dst"; then
   mkdir -p "$XDG_CONFIG_HOME/fontconfig/conf.d"
-  if [[ -f "$XDG_DATA_HOME/shadhin/99-shadhin-bengali.conf" ]]; then
-    cp "$XDG_DATA_HOME/shadhin/99-shadhin-bengali.conf" "$XDG_CONFIG_HOME/fontconfig/conf.d/99-shadhin-bengali.conf"
-  else
-    cat > "$XDG_CONFIG_HOME/fontconfig/conf.d/99-shadhin-bengali.conf" <<'EOF'
-<?xml version="1.0"?>
-<!DOCTYPE fontconfig SYSTEM "fonts.dtd">
-<fontconfig>
-  <match target="pattern">
-    <test name="lang" compare="contains"><string>bn</string></test>
-    <test qual="any" name="family"><string>monospace</string></test>
-    <edit name="family" mode="prepend" binding="strong">
-      <string>Noto Sans Bengali</string>
-      <string>Kalpurush</string>
-      <string>Lohit Bengali</string>
-    </edit>
-  </match>
-  <match target="pattern">
-    <test name="lang" compare="contains"><string>bn</string></test>
-    <test qual="any" name="family"><string>sans-serif</string></test>
-    <edit name="family" mode="prepend" binding="strong">
-      <string>Noto Sans Bengali</string>
-      <string>Kalpurush</string>
-      <string>Lohit Bengali</string>
-    </edit>
-  </match>
-  <match target="pattern">
-    <test name="lang" compare="contains"><string>bn</string></test>
-    <test qual="any" name="family"><string>FreeMono</string></test>
-    <edit name="family" mode="assign" binding="strong">
-      <string>Noto Sans Bengali</string>
-      <string>Kalpurush</string>
-      <string>Lohit Bengali</string>
-    </edit>
-  </match>
-  <match target="pattern">
-    <test name="lang" compare="contains"><string>bn</string></test>
-    <test qual="any" name="family"><string>FreeSans</string></test>
-    <edit name="family" mode="assign" binding="strong">
-      <string>Noto Sans Bengali</string>
-      <string>Kalpurush</string>
-      <string>Lohit Bengali</string>
-    </edit>
-  </match>
-</fontconfig>
-EOF
-  fi
-  if command -v fc-cache >/dev/null 2>&1; then
-    fc-cache -f >/dev/null 2>&1 || true
-  fi
+  install -m 644 packaging/linux/99-shadhin-bengali.conf "$fc_dst"
+  fonts_updated=1
+fi
+if [[ "$fonts_updated" -eq 1 ]] && command -v fc-cache >/dev/null 2>&1; then
+  fc-cache -f >/dev/null 2>&1 || true
 fi
 
 echo "==> [4/4] Activating zero-setup F12 typing in your desktop session..."
