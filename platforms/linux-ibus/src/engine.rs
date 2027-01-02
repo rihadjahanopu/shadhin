@@ -1088,8 +1088,10 @@ mod tests {
         session.client_program = "deepin-editor".to_owned();
         assert!(!session.lookup_table_style().2);
 
-        let mut cfg = session.engine.config().clone();
-        cfg.linux_preedit_mode = bangla_core::LinuxPreeditMode::Inline;
+        let mut cfg = bangla_core::AppConfig {
+            linux_preedit_mode: bangla_core::LinuxPreeditMode::Inline,
+            ..Default::default()
+        };
         session.engine.apply_config(&cfg);
         assert!(session.lookup_table_style().2);
 

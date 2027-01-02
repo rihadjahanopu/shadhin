@@ -10,7 +10,7 @@ use unicode_normalization::UnicodeNormalization;
 use crate::config::{
     config_dir_mtime, config_dir_revision, default_config_dir, load_config_dir,
     migrate_legacy_config_if_needed, AppConfig, ConfigRevision, FixedLayoutOptions, HotkeyBinding,
-    LocaleVariant, NumeralMode, PhoneticOptions, MAX_AUTOCORRECT_RULES,
+    LinuxPreeditMode, LocaleVariant, NumeralMode, PhoneticOptions, MAX_AUTOCORRECT_RULES,
 };
 use crate::dict::{
     fold_bengali_key, BigramModel, Dict, BIGRAM_FILENAME, USER_OVERLAY_FST_FILENAME,
@@ -129,6 +129,7 @@ pub struct EngineConfig {
     pub enabled_probhat: bool,
     pub enabled_jatiya: bool,
     pub respect_secure_fields: bool,
+    pub linux_preedit_mode: LinuxPreeditMode,
 }
 
 impl Default for EngineConfig {
@@ -153,6 +154,7 @@ impl Default for EngineConfig {
             enabled_probhat: true,
             enabled_jatiya: true,
             respect_secure_fields: true,
+            linux_preedit_mode: LinuxPreeditMode::Auto,
         }
     }
 }
@@ -561,6 +563,7 @@ impl Engine {
         self.config.enabled_probhat = cfg.enabled_probhat;
         self.config.enabled_jatiya = cfg.enabled_jatiya;
         self.config.respect_secure_fields = cfg.activation.respect_secure_fields;
+        self.config.linux_preedit_mode = cfg.linux_preedit_mode;
         if !self.startup_mode_applied && self.sync_live_ipc {
             self.bangla_mode = cfg.start_bangla_mode;
             self.startup_mode_applied = true;
