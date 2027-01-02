@@ -83,7 +83,7 @@ Shadhin is a native Bengali Input Method Engine (IME) and offline voice-dictatio
     </td>
     <td width="50%" valign="top">
       <strong>✨ Modern Native Desktop Companion</strong><br>
-      Compact <code>348&times;44</code> floating Top Bar with crisp vector <code>১২</code>/<code>12</code> toggle, click-through mode toast, 5 themes (including Custom Hex builder), full-color Direct2D emojis on Windows, Smart Tools tab, and VS Code-style in-app self-update.
+      Compact <code>382&times;44</code> floating Top Bar with crisp vector <code>১২</code>/<code>12</code> toggle, click-through mode toast, 5 themes (including Custom Hex builder), full-color Direct2D emojis on Windows, Smart Tools tab, and VS Code-style in-app self-update.
     </td>
   </tr>
 </table>
@@ -97,6 +97,24 @@ Shadhin is a native Bengali Input Method Engine (IME) and offline voice-dictatio
 </p>
 
 <!-- AUTO:SCREENSHOTS:START -->
+### Screenshots
+
+Real captures of Shadhin's GPUI / `wgpu` desktop companion and live Bengali & Syloti Nagri typing.
+
+<table>
+  <tr>
+    <td width="50%" align="center" valign="top"><img src="data/screenshots/settings-general.png" alt="Settings — General (v0.6.0)" width="100%"><br><strong>Settings — General (v0.6.0)</strong><br><sub>One-click starter presets, bilingual UI, live auto-apply & grouped navigation.</sub></td>
+    <td width="50%" align="center" valign="top"><img src="data/screenshots/settings-themes.png" alt="Appearance & Theme Builder" width="100%"><br><strong>Appearance & Theme Builder</strong><br><sub>Live miniature previews plus Nord, Dracula, Catppuccin, Solarized & AMOLED presets.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%" align="center" valign="top"><img src="data/screenshots/layout-viewer-ansi60.png" alt="Interactive ANSI 60% Layout Viewer" width="100%"><br><strong>Interactive ANSI 60% Layout Viewer</strong><br><sub>3D PBT keycaps, live LEDs, Practice mode, finger zones & multi-key cheat chips.</sub></td>
+    <td width="50%" align="center" valign="top"><img src="data/screenshots/typing-bangla-notepad.png" alt="Live Bengali Typing (Windows 11 Notepad)" width="100%"><br><strong>Live Bengali Typing (Windows 11 Notepad)</strong><br><sub>Smart NFC output with ranked offline FST dictionary suggestions & English hints.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%" align="center" valign="top"><img src="data/screenshots/typing-sylheti-notepad.png" alt="Syloti Nagri Script Support (ꠍꠤꠟꠐꠤ ꠘꠣꠉꠞꠤ)" width="100%"><br><strong>Syloti Nagri Script Support (ꠍꠤꠟꠐꠤ ꠘꠣꠉꠞꠤ)</strong><br><sub>Avro-aligned Sylheti Phonetic typing with dedicated 95k Syloti Nagri suggestions.</sub></td>
+    <td width="50%" align="center" valign="top"><img src="data/screenshots/top-bar-floating.png" alt="Floating Translucent Top Bar (382×44)" width="100%"><br><strong>Floating Translucent Top Bar (382×44)</strong><br><sub>Always-accessible compact dock with mode, layout, numeral, voice & context pill.</sub></td>
+  </tr>
+</table>
 <!-- AUTO:SCREENSHOTS:END -->
 
 ### Shadhin vs. Traditional Desktop IMEs

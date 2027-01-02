@@ -56,10 +56,48 @@ FONT_MONO = (
 )
 
 SCREENSHOT_SLOTS = (
-    ("top-bar-compact.png", "Compact Floating Top Bar (348×44)", "ভাসমান কমপ্যাক্ট টপ বার (348×44)"),
-    ("color-emoji-popup.png", "Full-Color Direct2D Emoji Popup", "রঙিন ইমোজি পপআপ (Direct2D)"),
-    ("sonni-non-forcing.png", "Non-Forcing Literal #1 Candidate Bar", "নিজস্ব বানান সুরক্ষা (সন্নি #1)"),
-    ("mode-toast.png", "Click-Through F12 Mode Switch Toast", "ক্লিক-থ্রু F12 মোড টোস্ট"),
+    (
+        "settings-general.png",
+        "Settings — General (v0.6.0)",
+        "One-click starter presets, bilingual UI, live auto-apply & grouped navigation.",
+        "সেটিংস — সাধারণ (v0.6.0)",
+        "স্টার্টার প্রিসেট, বাংলা/ইংরেজি UI, লাইভ অটো-অ্যাপ্লাই ও গোছানো সাইডবার।",
+    ),
+    (
+        "settings-themes.png",
+        "Appearance & Theme Builder",
+        "Live miniature previews plus Nord, Dracula, Catppuccin, Solarized & AMOLED presets.",
+        "থিম ও কাস্টম কালার বিল্ডার",
+        "লাইভ থিম প্রিভিউ এবং Nord, Dracula, Catppuccin, Solarized ও AMOLED প্রিসেট।",
+    ),
+    (
+        "layout-viewer-ansi60.png",
+        "Interactive ANSI 60% Layout Viewer",
+        "3D PBT keycaps, live LEDs, Practice mode, finger zones & multi-key cheat chips.",
+        "ইন্টার‍্যাক্টিভ ANSI 60% কিবোর্ড ভিউয়ার",
+        "3D PBT কি-ক্যাপ, লাইভ LED, প্র্যাকটিস মোড, ফিঙ্গার জোন ও শর্টকাট চিপ।",
+    ),
+    (
+        "typing-bangla-notepad.png",
+        "Live Bengali Typing (Windows 11 Notepad)",
+        "Smart NFC output with ranked offline FST dictionary suggestions & English hints.",
+        "লাইভ বাংলা টাইপিং (Windows 11 Notepad)",
+        "নির্ভুল ইউনিকোড আউটপুট ও র‍্যাঙ্কড অফলাইন ডিকশনারি সাজেশন।",
+    ),
+    (
+        "typing-sylheti-notepad.png",
+        "Syloti Nagri Script Support (ꠍꠤꠟꠐꠤ ꠘꠣꠉꠞꠤ)",
+        "Avro-aligned Sylheti Phonetic typing with dedicated 95k Syloti Nagri suggestions.",
+        "সিলেটি নাগরী সাপোর্ট (ꠍꠤꠟꠐꠤ ꠘꠣꠉꠞꠤ)",
+        "অভ্র-সমঞ্জস সিলেটি ফোনেটিক টাইপিং ও আলাদা ৯৫ হাজার শব্দের সাজেশন।",
+    ),
+    (
+        "top-bar-floating.png",
+        "Floating Translucent Top Bar (382×44)",
+        "Always-accessible compact dock with mode, layout, numeral, voice & context pill.",
+        "ভাসমান টপ বার (382×44)",
+        "মোড, লেআউট, সংখ্যা, ভয়েস ও EN/বা ব্যাজসহ কমপ্যাক্ট ফ্লোটিং ডক।",
+    ),
 )
 
 
@@ -1504,19 +1542,27 @@ def build_conjuncts_table(conjuncts: list[tuple[str, str, str, str]]) -> str:
 
 def build_screenshots_block(bn: bool = False) -> str:
     available = [
-        (name, label_bn if bn else label_en)
-        for name, label_en, label_bn in SCREENSHOT_SLOTS
+        (name, title_bn if bn else title_en, desc_bn if bn else desc_en)
+        for name, title_en, desc_en, title_bn, desc_bn in SCREENSHOT_SLOTS
         if (SCREENSHOTS_DIR / name).is_file()
     ]
     if not available:
         return ""
     heading = "### স্ক্রিনশট গ্যালারি" if bn else "### Screenshots"
-    rows = [heading, "", "<table>"]
+    lead = (
+        "আধুনিক GPUI / `wgpu` ডেস্কটপ সঙ্গী ও Windows 11 Notepad-এ বাংলা ও সিলেটি নাগরী টাইপিংয়ের ঝলক।"
+        if bn
+        else "Real captures of Shadhin's GPUI / `wgpu` desktop companion and live Bengali & Syloti Nagri typing."
+    )
+    rows = [heading, "", lead, "", "<table>"]
     for i in range(0, len(available), 2):
         rows.append("  <tr>")
-        for name, label in available[i : i + 2]:
+        for name, title, desc in available[i : i + 2]:
             rows.append(
-                f'    <td width="50%" align="center"><img src="data/screenshots/{name}" alt="{label}" width="100%"><br><sub>{label}</sub></td>'
+                f'    <td width="50%" align="center" valign="top">'
+                f'<img src="data/screenshots/{name}" alt="{title}" width="100%">'
+                f'<br><strong>{title}</strong>'
+                f'<br><sub>{desc}</sub></td>'
             )
         rows.append("  </tr>")
     rows.append("</table>")

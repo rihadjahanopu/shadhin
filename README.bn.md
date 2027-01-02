@@ -58,13 +58,31 @@
 </p>
 
 <!-- AUTO:SCREENSHOTS_BN:START -->
+### স্ক্রিনশট গ্যালারি
+
+আধুনিক GPUI / `wgpu` ডেস্কটপ সঙ্গী ও Windows 11 Notepad-এ বাংলা ও সিলেটি নাগরী টাইপিংয়ের ঝলক।
+
+<table>
+  <tr>
+    <td width="50%" align="center" valign="top"><img src="data/screenshots/settings-general.png" alt="সেটিংস — সাধারণ (v0.6.0)" width="100%"><br><strong>সেটিংস — সাধারণ (v0.6.0)</strong><br><sub>স্টার্টার প্রিসেট, বাংলা/ইংরেজি UI, লাইভ অটো-অ্যাপ্লাই ও গোছানো সাইডবার।</sub></td>
+    <td width="50%" align="center" valign="top"><img src="data/screenshots/settings-themes.png" alt="থিম ও কাস্টম কালার বিল্ডার" width="100%"><br><strong>থিম ও কাস্টম কালার বিল্ডার</strong><br><sub>লাইভ থিম প্রিভিউ এবং Nord, Dracula, Catppuccin, Solarized ও AMOLED প্রিসেট।</sub></td>
+  </tr>
+  <tr>
+    <td width="50%" align="center" valign="top"><img src="data/screenshots/layout-viewer-ansi60.png" alt="ইন্টার‍্যাক্টিভ ANSI 60% কিবোর্ড ভিউয়ার" width="100%"><br><strong>ইন্টার‍্যাক্টিভ ANSI 60% কিবোর্ড ভিউয়ার</strong><br><sub>3D PBT কি-ক্যাপ, লাইভ LED, প্র্যাকটিস মোড, ফিঙ্গার জোন ও শর্টকাট চিপ।</sub></td>
+    <td width="50%" align="center" valign="top"><img src="data/screenshots/typing-bangla-notepad.png" alt="লাইভ বাংলা টাইপিং (Windows 11 Notepad)" width="100%"><br><strong>লাইভ বাংলা টাইপিং (Windows 11 Notepad)</strong><br><sub>নির্ভুল ইউনিকোড আউটপুট ও র‍্যাঙ্কড অফলাইন ডিকশনারি সাজেশন।</sub></td>
+  </tr>
+  <tr>
+    <td width="50%" align="center" valign="top"><img src="data/screenshots/typing-sylheti-notepad.png" alt="সিলেটি নাগরী সাপোর্ট (ꠍꠤꠟꠐꠤ ꠘꠣꠉꠞꠤ)" width="100%"><br><strong>সিলেটি নাগরী সাপোর্ট (ꠍꠤꠟꠐꠤ ꠘꠣꠉꠞꠤ)</strong><br><sub>অভ্র-সমঞ্জস সিলেটি ফোনেটিক টাইপিং ও আলাদা ৯৫ হাজার শব্দের সাজেশন।</sub></td>
+    <td width="50%" align="center" valign="top"><img src="data/screenshots/top-bar-floating.png" alt="ভাসমান টপ বার (382×44)" width="100%"><br><strong>ভাসমান টপ বার (382×44)</strong><br><sub>মোড, লেআউট, সংখ্যা, ভয়েস ও EN/বা ব্যাজসহ কমপ্যাক্ট ফ্লোটিং ডক।</sub></td>
+  </tr>
+</table>
 <!-- AUTO:SCREENSHOTS_BN:END -->
 
 ## কেন স্বাধীন ব্যবহার করবেন?
 
 - **আপনার লেখা জোর করে বদলায় না:** যেমন `sonni` লিখলে `1. সন্নি` সবার আগে সুরক্ষিত থাকে, আর `2. সনি` / `3. শনি` পাশে সাজেশন হিসেবে দেখায়।
 - **সম্পূর্ণ অফলাইন ভয়েস ডিকটেশন:** কোনো ক্লাউড API ছাড়াই লোকাল `pure_nn` (Silero VAD + Zipformer BN + ঐচ্ছিক Whisper) দিয়ে বাংলায় কথা বলে লেখা যায়।
-- **আধুনিক ছোট টপ বার (`348×44`):** এক ক্লিকে `EN ↔ বা`, **`১২` ↔ `12`** সংখ্যা বদল, লেআউট পরিবর্তন, ইমোজি ও ভয়েস চালু; <kbd>F12</kbd> চাপলে ক্লিক-থ্রু টোস্টে মোড দেখায়।
+- **আধুনিক ছোট টপ বার (`382×44`):** এক ক্লিকে `EN ↔ বা`, **`১২` ↔ `12`** সংখ্যা বদল, লেআউট পরিবর্তন, ইমোজি ও ভয়েস চালু; <kbd>F12</kbd> চাপলে ক্লিক-থ্রু টোস্টে মোড দেখায়।
 - **৫টি থিম + কাস্টম কালার বিল্ডার:** *Graphite Dark*, *Avro Classic Blue*, *Emerald Bangla*, *Daylight Paper* এবং নিজের পছন্দের Hex থিম।
 - **উপকারী Smart Tools:** বানান যাচাই, যুক্তবর্ণ খোঁজার টুল, কোটি-লক্ষ সংখ্যার বানান কনভার্টার, RAM-only ক্লিপবোর্ড হিস্ট্রি এবং **Unicode ↔ Bijoy ANSI** কনভার্টার।
 
