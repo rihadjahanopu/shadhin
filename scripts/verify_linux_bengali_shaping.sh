@@ -146,7 +146,7 @@ PY
     LC_ALL="$loc" QT_QPA_PLATFORM=offscreen python3 - "$mode" "$loc" <<'PY'
 import re, sys
 from PyQt5.QtWidgets import QApplication
-from PyQt5.QtGui import QFont, QFontInfo, QTextLayout
+from PyQt5.QtGui import QFont, QTextLayout
 
 mode, loc = sys.argv[1:3]
 broken = re.compile(
@@ -156,16 +156,33 @@ broken = re.compile(
 app = QApplication([])
 for fam_req in ("monospace", "sans-serif", "serif"):
     font = QFont(fam_req, 12)
-    resolved = QFontInfo(font).family()
-    layout = QTextLayout("রাব্বি শিক্ষা তত্ত্ব বুদ্ধি", font)
-    layout.beginLayout()
-    line = layout.createLine()
-    layout.endLayout()
-    if not line.isValid():
-        raise SystemExit(f"ERROR [{mode}|{loc}]: Qt5 QTextLayout invalid for {fam_req}")
-    if broken.match(resolved.strip()):
-        raise SystemExit(f"ERROR [{mode}|{loc}]: Qt5 resolved broken font '{resolved}' for {fam_req}")
-    print(f"  [{mode}|{loc}] Qt5 QTextLayout OK {fam_req} -> {resolved}")
+    for word in ("রাব্বি", "শিক্ষা", "তত্ত্ব", "বুদ্ধি"):
+        layout = QTextLayout(word, font)
+        layout.beginLayout()
+        line = layout.createLine()
+        line.setLineWidth(4096)
+        layout.endLayout()
+        if not line.isValid():
+            raise SystemExit(f"ERROR [{mode}|{loc}]: Qt5 QTextLayout invalid for {fam_req} / {word}")
+        runs = layout.glyphRuns()
+        if not runs:
+            raise SystemExit(f"ERROR [{mode}|{loc}]: Qt5 returned zero glyph runs for {fam_req} / {word}")
+        fams = []
+        glyph_total = 0
+        for run in runs:
+            fam = (run.rawFont().familyName() or "").strip()
+            fams.append(fam)
+            glyph_total += len(run.glyphIndexes())
+            if broken.match(fam):
+                raise SystemExit(
+                    f"ERROR [{mode}|{loc}]: Qt5 shaped '{word}' with broken font '{fam}' for {fam_req}"
+                )
+        if glyph_total >= len(word):
+            raise SystemExit(
+                f"ERROR [{mode}|{loc}]: Qt5 did not form Bengali conjuncts in '{word}' for {fam_req} "
+                f"(glyphs={glyph_total} >= scalars={len(word)}, fams={fams})"
+            )
+    print(f"  [{mode}|{loc}] Qt5 OK {fam_req} -> {sorted(set(fams))} (রাব্বি/শিক্ষা/তত্ত্ব/বুদ্ধি ligated)")
 PY
   fi
 }
